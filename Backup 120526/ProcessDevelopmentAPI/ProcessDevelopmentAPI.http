@@ -1,0 +1,6 @@
+@ProcessDevelopmentAPI_HostAddress = http://localhost:5088
+
+GET {{ProcessDevelopmentAPI_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###

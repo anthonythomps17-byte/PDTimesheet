@@ -1,0 +1,182 @@
+/* ── Existing cost cards ─────────────────────────────────────────────────── */
+.cost-banner {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 18px;
+  box-shadow: var(--shadow);
+  margin-bottom: 14px;
+}
+
+.cost-controls-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.cost-control-card,
+.cost-ledger-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 16px;
+  box-shadow: var(--shadow);
+}
+
+.cost-ledger-card {
+  width: 100%;
+}
+
+.ledger-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.ledger-table th,
+.ledger-table td {
+  padding: 8px 9px;
+  border-bottom: 1px solid #e2e8f0;
+  font-size: 12px;
+  text-align: left;
+}
+
+/* ── Summary tiles ───────────────────────────────────────────────────────── */
+.cost-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.cost-summary-tile {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 6px solid var(--blue);
+  border-radius: 18px;
+  padding: 14px;
+  box-shadow: var(--shadow);
+}
+
+.cost-summary-tile span {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 900;
+  text-transform: uppercase;
+}
+
+.cost-summary-tile strong {
+  display: block;
+  margin-top: 6px;
+  font-size: 22px;
+  color: var(--text);
+}
+
+.cost-summary-tile small {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* ── Insights card ───────────────────────────────────────────────────────── */
+.cost-insights-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+  box-shadow: var(--shadow);
+  display: grid;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.cost-insight { color: var(--muted); font-size: 13px; }
+.cost-insight b { color: var(--text); }
+
+/* ── Form and filter grids ───────────────────────────────────────────────── */
+.cost-form-grid,
+.cost-filter-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.cost-form-grid label,
+.cost-filter-grid label {
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 900;
+}
+
+.cost-form-grid .wide,
+.cost-filter-grid .wide { grid-column: 1 / -1; }
+
+.cost-form-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+/* ── Ledger collapsible ──────────────────────────────────────────────────── */
+.cost-ledger-card > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 0;
+}
+
+.cost-ledger-card > summary::-webkit-details-marker { display: none; }
+
+.cost-ledger-scroll {
+  overflow-x: auto;
+  margin-top: 10px;
+}
+
+/* ── Typeahead ───────────────────────────────────────────────────────────── */
+.cost-typeahead-list {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  z-index: 200;
+  max-height: 240px;
+  overflow-y: auto;
+  margin-top: 2px;
+}
+
+.cost-typeahead-item {
+  padding: 9px 12px;
+  cursor: pointer;
+  font-size: 13px;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.cost-typeahead-item:last-child { border-bottom: none; }
+.cost-typeahead-item:hover { background: #eff6ff; }
+.cost-typeahead-item strong { color: var(--blue); }
+
+/* ── Responsive ──────────────────────────────────────────────────────────── */
+@media (max-width: 1100px) {
+  .cost-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 900px) {
+  .cost-controls-grid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 750px) {
+  .cost-summary-grid,
+  .cost-form-grid,
+  .cost-filter-grid { grid-column: 1fr; }
+}

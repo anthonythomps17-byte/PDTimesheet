@@ -1,0 +1,95 @@
+# ---------------------------------------------------------------------------
+# .NET / Visual Studio build output
+# ---------------------------------------------------------------------------
+[Bb]in/
+[Oo]bj/
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+[Ww][Ii][Nn]32/
+[Aa][Rr][Mm]/
+[Aa][Rr][Mm]64/
+build/
+bld/
+[Oo]ut/
+msbuild.log
+msbuild.err
+msbuild.wrn
+
+# Visual Studio / Rider / VS Code
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.rsuser
+*_i.c
+*_p.c
+*_h.h
+
+# ---------------------------------------------------------------------------
+# Secrets & local config (kept OUT of history)
+#   These hold the live DB connection string and JWT signing key.
+#   Committed as *.example instead. See appsettings.example.json.
+# ---------------------------------------------------------------------------
+# Ignore any appsettings.json / appsettings.<env>.json in any folder,
+# but always keep the sanitized example templates.
+appsettings.json
+appsettings.*.json
+!appsettings.example.json
+!**/appsettings.example.json
+secrets.json
+*.pfx
+*.key
+
+# ---------------------------------------------------------------------------
+# NuGet
+# ---------------------------------------------------------------------------
+*.nupkg
+*.snupkg
+**/[Pp]ackages/*
+!**/[Pp]ackages/build/
+project.lock.json
+project.fragment.lock.json
+artifacts/
+
+# ---------------------------------------------------------------------------
+# EF Core / SQL
+# ---------------------------------------------------------------------------
+*.mdf
+*.ldf
+*.ndf
+
+# ---------------------------------------------------------------------------
+# Logs & temp
+# ---------------------------------------------------------------------------
+*.log
+*.tmp
+*.temp
+[Tt]humbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+*~
+
+# ---------------------------------------------------------------------------
+# OS files
+# ---------------------------------------------------------------------------
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# ---------------------------------------------------------------------------
+# Node (frontend tooling, if ever added)
+# ---------------------------------------------------------------------------
+node_modules/
+npm-debug.log*
+yarn-error.log*
+
+# ---------------------------------------------------------------------------
+# Misc backups
+# ---------------------------------------------------------------------------
+*.bak

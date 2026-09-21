@@ -1,0 +1,4974 @@
+using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
+using System.Text;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.IdentityModel.Tokens;
+using QuestPDF.Fluent;
+using QuestPDF.Helpers;
+using QuestPDF.Infrastructure;
+
+// QuestPDF Community licence (free for small orgs / <$1M revenue)
+QuestPDF.Settings.License = LicenseType.Community;
+
+var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddDbContext<AppDbContext>(options =>
+    options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection"),
+        sql => sql.CommandTimeout(120)));
+
+builder.Services.AddCors(options =>
+{
+    options.AddPolicy("AllowLocalFrontend", policy =>
+    {
+        policy.AllowAnyOrigin()
+            .AllowAnyHeader()
+            .AllowAnyMethod();
+    });
+});
+
+var jwtKey = builder.Configuration["Jwt:Key"]!;
+var jwtIssuer = builder.Configuration["Jwt:Issuer"]!;
+var jwtAudience = builder.Configuration["Jwt:Audience"]!;
+
+builder.Services.AddAuthentication(options =>
+{
+    options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
+    options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
+})
+.AddJwtBearer(options =>
+{
+    options.TokenValidationParameters = new TokenValidationParameters
+    {
+        ValidateIssuer = true,
+        ValidateAudience = true,
+        ValidateLifetime = true,
+        ValidateIssuerSigningKey = true,
+        ValidIssuer = jwtIssuer,
+        ValidAudience = jwtAudience,
+        IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey))
+    };
+});
+
+builder.Services.AddAuthorization();
+builder.Services.AddControllers();
+
+var app = builder.Build();
+
+app.UseCors("AllowLocalFrontend");
+app.UseAuthentication();
+app.UseAuthorization();
+
+app.MapControllers();
+
+app.MapGet("/api/health", () =>
+{
+    return Results.Ok(new
+    {
+        status = "ok",
+        message = "Process Development API is running"
+    });
+});
+
+// ============================================================
+// AUTH
+// ============================================================
+
+app.MapPost("/api/auth/login", async (LoginRequest request, AppDbContext db) =>
+{
+    var user = await db.Users
+        .FirstOrDefaultAsync(u => u.Username == request.Username && u.IsActive);
+
+    if (user == null)
+    {
+        return Results.Unauthorized();
+    }
+
+    bool passwordOk;
+
+    if (!string.IsNullOrWhiteSpace(user.PasswordHash) && user.PasswordHash.StartsWith("$2"))
+    {
+        passwordOk = BCrypt.Net.BCrypt.Verify(request.Password, user.PasswordHash);
+    }
+    else
+    {
+        passwordOk = user.PasswordHash == request.Password;
+
+        if (passwordOk)
+        {
+            user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.Password);
+            await db.SaveChangesAsync();
+        }
+    }
+
+    if (!passwordOk)
+    {
+        return Results.Unauthorized();
+    }
+
+    var roles = await db.UserRoles
+        .Where(ur => ur.UserId == user.UserId)
+        .Join(db.Roles,
+            ur => ur.RoleId,
+            r => r.RoleId,
+            (ur, r) => r.RoleName)
+        .ToListAsync();
+
+    var claims = new List<Claim>
+    {
+        new Claim(ClaimTypes.NameIdentifier, user.UserId.ToString()),
+        new Claim(ClaimTypes.Name, user.Username),
+        new Claim("fullName", user.FullName)
+    };
+
+    foreach (var role in roles)
+    {
+        claims.Add(new Claim(ClaimTypes.Role, role));
+    }
+
+    var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey));
+    var credentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
+
+    var token = new JwtSecurityToken(
+        issuer: jwtIssuer,
+        audience: jwtAudience,
+        claims: claims,
+        expires: DateTime.UtcNow.AddHours(8),
+        signingCredentials: credentials);
+
+    var tokenString = new JwtSecurityTokenHandler().WriteToken(token);
+
+    return Results.Ok(new
+    {
+        token = tokenString,
+        user = new
+        {
+            user.UserId,
+            user.Username,
+            user.FullName,
+            user.Email,
+            user.DepartmentId,
+            user.WorkingPatternId,
+            roles
+        }
+    });
+});
+
+// ============================================================
+
+app.MapGet("/api/projects/financial-dashboard", async (AppDbContext db) =>
+{
+    var projects = await db.Projects.OrderBy(p => p.IsActive ? 0 : 1).ThenBy(p => p.ProjectName).ToListAsync();
+    var users = await db.Users.ToListAsync();
+    // All entries regardless of submission so card matches detail panel
+    var timeEntries = await db.TimesheetEntries.Where(e => e.ProjectId != null).ToListAsync();
+    // Only load costs relevant to projects (linked by ProjectId or by internal order).
+    // Pure OPEX rows (thousands) are excluded here so this doesn't scan the whole table.
+    var costs = await db.CostReports
+        .Where(c => c.ProjectId != null || c.InternalAccountNumber != null)
+        .ToListAsync();
+
+    // Which projects have a SUBMITTED update for the current month (for "needs update" flag)
+    var curMonth = DateTime.Today.ToString("yyyy-MM");
+    var submittedThisMonth = (await db.ProjectUpdates
+        .Where(u => u.MonthYear == curMonth && u.IsSubmitted)
+        .Select(u => u.ProjectId).ToListAsync()).ToHashSet();
+
+    var cards = projects.Select(p =>
+    {
+        var actualHours = timeEntries.Where(e => e.ProjectId == p.ProjectId).Sum(e => e.Hours);
+        var linkedCost = costs.Where(c => c.ProjectId == p.ProjectId).Sum(c => c.Amount);
+        // Only count internal order costs that are NOT already linked by ProjectId
+        // to avoid double-counting when both ProjectId and InternalAccountNumber are set
+        var orderCost = !string.IsNullOrWhiteSpace(p.InternalOrderNumber)
+            ? costs.Where(c => c.InternalAccountNumber == p.InternalOrderNumber
+                            && (c.ProjectId == null || c.ProjectId != p.ProjectId))
+                   .Sum(c => c.Amount)
+            : 0m;
+        var actualCost = linkedCost + orderCost;
+        var budgetHours = p.BudgetHours ?? 0;
+        var budgetCost = p.BudgetCost ?? 0;
+        var hoursPercent = budgetHours > 0 ? Math.Round((actualHours / budgetHours) * 100, 1) : 0;
+        var costPercent = budgetCost > 0 ? Math.Round((actualCost / budgetCost) * 100, 1) : 0;
+        var worst = Math.Max(hoursPercent, costPercent);
+        var colour = worst >= 100 ? "red" : worst >= 75 ? "amber" : "green";
+        var risk = colour == "red" ? "At risk" : colour == "amber" ? "Potential risk" : "No risk";
+        var manager = p.ProjectManagerUserId.HasValue ? users.FirstOrDefault(u => u.UserId == p.ProjectManagerUserId.Value) : null;
+        return new
+        {
+            p.ProjectId,
+            p.ProjectCode,
+            p.ProjectNumber,
+            p.ProjectName,
+            p.InternalOrderNumber,
+            p.StartDate,
+            p.TargetEndDate,
+            p.Status,
+            p.ProjectFolderUrl,
+            p.LifecycleStage,
+            p.ProjectType,
+            p.StartFY,
+            p.EndFY,
+            p.IsActive,
+            ProjectManagerUserId = p.ProjectManagerUserId,
+            ProjectManagerName = manager?.FullName ?? "",
+            BudgetHours = budgetHours,
+            ActualHours = decimal.Round(actualHours, 2),
+            RemainingHours = decimal.Round(budgetHours - actualHours, 2),
+            HoursPercentUsed = hoursPercent,
+            BudgetCost = budgetCost,
+            ActualCost = decimal.Round(actualCost, 2),
+            LinkedCost = decimal.Round(linkedCost, 2),
+            InternalOrderCost = decimal.Round(orderCost, 2),
+            RemainingCost = decimal.Round(budgetCost - actualCost, 2),
+            CostPercentUsed = costPercent,
+            RiskLevel = risk,
+            RiskColour = colour,
+            CurrentMonthUpdated = submittedThisMonth.Contains(p.ProjectId)
+        };
+    }).ToList();
+
+    // ── Resource loading per person ───────────────────────────────────────────
+    // Available hours = 52w × 37.5h − 26 days AL × 7.5h − 8 bank holidays × 7.5h = 1,695h
+    const decimal NET_AVAILABLE = 1695m;
+
+    // Per-person allocations across all active projects (replaces manager-gets-all).
+    var activeProjectIds = cards.Where(p => p.IsActive).Select(p => p.ProjectId).ToHashSet();
+    var allAllocations = await db.ProjectAllocations.ToListAsync();
+    var loadByUser = allAllocations
+        .Where(a => activeProjectIds.Contains(a.ProjectId))
+        .GroupBy(a => a.UserId)
+        .ToDictionary(g => g.Key, g => g.Sum(a => a.AllocatedHours));
+
+    var userLoading = users
+        .Where(u => u.IsActive && loadByUser.ContainsKey(u.UserId))
+        .Select(u =>
+        {
+            var allocated = loadByUser[u.UserId];
+            var pct       = Math.Round((allocated / NET_AVAILABLE) * 100, 1);
+            return new
+            {
+                u.UserId,
+                FullName        = u.FullName,
+                AvailableHours  = NET_AVAILABLE,
+                AllocatedHours  = allocated,
+                LoadingPercent  = pct,
+                UnallocatedHours = Math.Max(0, NET_AVAILABLE - allocated)
+            };
+        })
+        .OrderByDescending(u => u.LoadingPercent)
+        .ToList();
+
+    return Results.Ok(new
+    {
+        totalProjects = cards.Count,
+        totalBudgetHours = cards.Sum(c => c.BudgetHours),
+        totalActualHours = cards.Sum(c => c.ActualHours),
+        totalBudgetCost = cards.Sum(c => c.BudgetCost),
+        totalActualCost = cards.Sum(c => c.ActualCost),
+        atRiskCount = cards.Count(c => c.RiskColour == "red"),
+        potentialRiskCount = cards.Count(c => c.RiskColour == "amber"),
+        projects = cards,
+        userLoading
+    });
+});
+
+// LOOKUPS
+// ============================================================
+
+
+app.MapGet("/api/admin/overview", async (AppDbContext db) =>
+{
+    var users = await db.Users.Where(u => u.IsActive).OrderBy(u => u.FullName).ToListAsync();
+    var caps = await db.DepartmentHolidayCaps.Where(c => c.IsActive).OrderBy(c => c.HolidayGroupName).ToListAsync();
+    var groupUsers = await db.HolidayGroupUsers.Where(g => g.IsActive).ToListAsync();
+
+    var groups = caps.Select(c =>
+    {
+        var assignedIds = groupUsers
+            .Where(gu => gu.DepartmentHolidayCapId == c.DepartmentHolidayCapId)
+            .Select(gu => gu.UserId)
+            .ToList();
+
+        var members = users
+            .Where(u => assignedIds.Contains(u.UserId))
+            .Select(u => new { u.UserId, u.FullName, u.Username, u.Email })
+            .ToList();
+
+        return new
+        {
+            c.DepartmentHolidayCapId,
+            c.HolidayGroupName,
+            c.MaxPeopleOff,
+            c.IsActive,
+            Members = members,
+            UserIds = assignedIds
+        };
+    }).ToList();
+
+    var unassignedUsers = users
+        .Where(u => !groupUsers.Any(gu => gu.UserId == u.UserId && gu.IsActive))
+        .Select(u => new { u.UserId, u.FullName, u.Username, u.Email })
+        .ToList();
+
+    var apiInfo = new
+    {
+        status = "ok",
+        api = "Process Development API",
+        environment = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT") ?? "Unknown",
+        serverTimeUtc = DateTime.UtcNow,
+        extraHoursLogic = "Extra hours are calculated per day: daily worked hours above that day allocation. Bank holidays/annual leave days have zero allocation, so any permitted worked hours on those days accrue as extra hours.",
+        endpoints = new[]
+        {
+            "/api/health",
+            "/api/auth/login",
+            "/api/admin/overview",
+            "/api/admin/holiday-groups/save",
+            "/api/timesheets/replace-week",
+            "/api/projects/financial-dashboard",
+            "/api/costs/reports"
+        }
+    };
+
+    return Results.Ok(new { apiInfo, users, groups, unassignedUsers });
+});
+
+app.MapGet("/api/departments", async (AppDbContext db) =>
+{
+    var departments = await db.Departments
+        .Where(d => d.IsActive)
+        .OrderBy(d => d.DepartmentName)
+        .ToListAsync();
+
+    return Results.Ok(departments);
+});
+
+app.MapGet("/api/users", async (AppDbContext db) =>
+{
+    var users = await db.Users
+        .Where(u => u.IsActive)
+        .OrderBy(u => u.FullName)
+        .Select(u => new
+        {
+            u.UserId,
+            u.Username,
+            u.FullName,
+            u.Email,
+            u.DepartmentId,
+            u.WorkingPatternId,
+            u.IsActive,
+            u.CreatedAt
+        })
+        .ToListAsync();
+
+    return Results.Ok(users);
+});
+
+app.MapGet("/api/working-patterns", async (AppDbContext db) =>
+{
+    var patterns = await db.WorkingPatterns
+        .Where(w => w.IsActive)
+        .OrderBy(w => w.PatternName)
+        .ToListAsync();
+
+    return Results.Ok(patterns);
+});
+
+app.MapGet("/api/bank-holidays", async (DateTime? from, DateTime? to, AppDbContext db) =>
+{
+    var dateFrom = (from ?? new DateTime(DateTime.Today.Year, 1, 1)).Date;
+    var dateTo = (to ?? new DateTime(DateTime.Today.Year, 12, 31)).Date;
+
+    var bankHolidays = await db.BankHolidays
+        .Where(b => b.HolidayDate >= dateFrom && b.HolidayDate <= dateTo)
+        .OrderBy(b => b.HolidayDate)
+        .ToListAsync();
+
+    return Results.Ok(bankHolidays);
+});
+
+// ============================================================
+// ADMIN - DEPARTMENT HOLIDAY CAPS
+// ============================================================
+
+app.MapGet("/api/admin/department-holiday-caps", async (AppDbContext db) =>
+{
+    var caps = await db.DepartmentHolidayCaps
+        .Where(c => c.IsActive)
+        .OrderBy(c => c.HolidayGroupName)
+        .ToListAsync();
+
+    return Results.Ok(caps);
+});
+
+app.MapPost("/api/admin/department-holiday-caps/save", async (SaveDepartmentHolidayCapsRequest request, AppDbContext db) =>
+{
+    foreach (var item in request.Caps)
+    {
+        if (string.IsNullOrWhiteSpace(item.HolidayGroupName))
+        {
+            continue;
+        }
+
+        var cap = await db.DepartmentHolidayCaps
+            .FirstOrDefaultAsync(c => c.HolidayGroupName == item.HolidayGroupName);
+
+        if (cap == null)
+        {
+            db.DepartmentHolidayCaps.Add(new DepartmentHolidayCap
+            {
+                HolidayGroupName = item.HolidayGroupName,
+                MaxPeopleOff = item.MaxPeopleOff,
+                IsActive = true,
+                CreatedAt = DateTime.UtcNow
+            });
+        }
+        else
+        {
+            cap.MaxPeopleOff = item.MaxPeopleOff;
+            cap.IsActive = true;
+            cap.UpdatedAt = DateTime.UtcNow;
+        }
+    }
+
+    await db.SaveChangesAsync();
+
+    return Results.Ok(new
+    {
+        success = true,
+        message = "Department holiday caps saved."
+    });
+});
+
+// ============================================================
+// PROJECTS
+// ============================================================
+
+app.MapGet("/api/projects", async (AppDbContext db) =>
+{
+    var projects = await db.Projects
+        .OrderBy(p => p.ProjectName)
+        .ToListAsync();
+
+    return Results.Ok(projects);
+});
+
+app.MapPost("/api/projects/create", async (ProjectSaveRequest request, AppDbContext db) =>
+{
+    if (string.IsNullOrWhiteSpace(request.ProjectName))
+    {
+        return Results.BadRequest(new { success = false, message = "Project name is required." });
+    }
+
+    // Budget hours = sum of per-person allocations (falls back to any explicit value)
+    var allocList = request.Allocations ?? new List<ProjectAllocationInput>();
+    decimal? budgetFromAlloc = allocList.Any() ? allocList.Sum(a => a.AllocatedHours) : request.BudgetHours;
+
+    // Next continuous sequence number (PD-NNN-YY)
+    var maxSeq = await db.Projects.MaxAsync(p => (int?)p.ProjectSeq) ?? 0;
+    var nextSeq = maxSeq + 1;
+    var now = DateTime.UtcNow;
+    var projNumber = $"PD-{nextSeq:D3}-{now:yy}";
+
+    var project = new Project
+    {
+        ProjectCode = request.ProjectCode,
+        ProjectNumber = projNumber,
+        ProjectSeq = nextSeq,
+        ProjectName = request.ProjectName,
+        ProjectManagerUserId = request.ProjectManagerUserId,
+        BudgetHours = budgetFromAlloc,
+        BudgetCost = request.BudgetCost,
+        InternalOrderNumber = request.InternalOrderNumber,
+        StartDate = request.StartDate,
+        TargetEndDate = request.TargetEndDate,
+        Status = request.Status ?? "Active",
+        ProjectFolderUrl = request.ProjectFolderUrl,
+        LifecycleStage = request.LifecycleStage,
+        ProjectType = request.ProjectType,
+        StartFY = DeriveFY(request.StartDate),
+        EndFY = DeriveFY(request.TargetEndDate ?? request.StartDate),
+        IsActive = true,
+        CreatedAt = now
+    };
+
+    db.Projects.Add(project);
+    await db.SaveChangesAsync();
+
+    // Save allocations
+    foreach (var a in allocList.Where(a => a.UserId > 0))
+    {
+        db.ProjectAllocations.Add(new ProjectAllocation
+        {
+            ProjectId = project.ProjectId,
+            UserId = a.UserId,
+            AllocatedHours = a.AllocatedHours,
+            CreatedAt = DateTime.UtcNow
+        });
+    }
+    if (allocList.Any(a => a.UserId > 0)) await db.SaveChangesAsync();
+
+    return Results.Ok(new
+    {
+        success = true,
+        message = "Project created successfully.",
+        project.ProjectId
+    });
+});
+
+// Per-person planned (allocations) vs actual (booked project time) across ALL active projects.
+// Feeds the resource-loading and time-spent charts as a planned-vs-actual pair.
+app.MapGet("/api/resource-loading", async (AppDbContext db) =>
+{
+    const decimal NET_AVAILABLE = 1695m;   // yearly capacity per person (planned scale)
+
+    // Financial year start (1 April) and elapsed working-day window
+    var today = DateTime.Today;
+    var fyStart = new DateTime(today.Month >= 4 ? today.Year : today.Year - 1, 4, 1);
+
+    var projectsAll = await db.Projects.ToListAsync();
+    var activeSet = projectsAll.Where(p => p.IsActive).Select(p => p.ProjectId).ToHashSet();
+    // On-hold projects stay active (their booked time still counts as actual),
+    // but they drop out of PLANNED capacity so people are freed up for other work.
+    var onHoldSet = projectsAll.Where(p => p.IsActive && p.Status == "On Hold")
+        .Select(p => p.ProjectId).ToHashSet();
+    var plannedSet = activeSet.Where(id => !onHoldSet.Contains(id)).ToHashSet();
+    var projName = projectsAll.ToDictionary(p => p.ProjectId, p => p.ProjectName);
+
+    // Planned allocations exclude on-hold projects
+    var allocations = await db.ProjectAllocations
+        .Where(a => plannedSet.Contains(a.ProjectId)).ToListAsync();
+    var standing = await db.StandingAllocations.Where(s => s.IsActive).ToListAsync();
+
+    var weekUser = await db.TimesheetWeeks
+        .ToDictionaryAsync(w => w.TimesheetWeekId, w => w.UserId);
+    var allEntries = await db.TimesheetEntries.ToListAsync();
+
+    var users = await db.Users.Where(u => u.IsActive).ToListAsync();
+    var patterns = await db.WorkingPatterns.ToListAsync();
+    var defaultPattern = patterns.FirstOrDefault(p => p.IsDefault && p.IsActive);
+
+    // Holidays booked since 1 April (to deduct from expected capacity), and bank holidays.
+    var fyHolidays = await db.HolidayRequests
+        .Where(h => h.Status == "Booked" && !h.UsesExtraHoursWorked && h.EndDate >= fyStart)
+        .ToListAsync();
+    var bankHolidayDates = (await db.BankHolidays
+        .Where(b => b.HolidayDate >= fyStart && b.HolidayDate <= today)
+        .Select(b => b.HolidayDate)
+        .ToListAsync())
+        .Select(d => d.Date).ToHashSet();
+
+    // Helper: a user's working pattern (their own, else default)
+    WorkingPattern? PatternFor(int? wpId) =>
+        (wpId.HasValue ? patterns.FirstOrDefault(p => p.WorkingPatternId == wpId && p.IsActive) : null)
+        ?? defaultPattern;
+
+    bool WorksOn(WorkingPattern? p, DayOfWeek d) => p == null ? (d >= DayOfWeek.Monday && d <= DayOfWeek.Friday) : d switch
+    {
+        DayOfWeek.Monday => p.Monday, DayOfWeek.Tuesday => p.Tuesday, DayOfWeek.Wednesday => p.Wednesday,
+        DayOfWeek.Thursday => p.Thursday, DayOfWeek.Friday => p.Friday,
+        DayOfWeek.Saturday => p.Saturday, DayOfWeek.Sunday => p.Sunday, _ => false
+    };
+    int WorkingDaysInPattern(WorkingPattern? p) =>
+        new[]{DayOfWeek.Monday,DayOfWeek.Tuesday,DayOfWeek.Wednesday,DayOfWeek.Thursday,DayOfWeek.Friday,DayOfWeek.Saturday,DayOfWeek.Sunday}
+        .Count(d => WorksOn(p, d));
+    decimal DailyRate(WorkingPattern? p)
+    {
+        var wd = WorkingDaysInPattern(p);
+        var weekly = p?.WeeklyHours ?? 37.5m;
+        return wd > 0 ? weekly / wd : 7.5m;
+    }
+    // Elapsed working days on this pattern between fyStart and today (inclusive)
+    int ElapsedWorkingDays(WorkingPattern? p)
+    {
+        int n = 0;
+        for (var d = fyStart; d <= today; d = d.AddDays(1))
+            if (WorksOn(p, d.DayOfWeek)) n++;
+        return n;
+    }
+
+    string WorkTypeLabel(string? wt) => wt switch
+    {
+        "DepartmentSupport" => "Department Support",
+        "Admin" => "Admin", "Training" => "Training",
+        "Reporting" => "Reporting", "Other" => "Other",
+        _ => wt ?? "Other"
+    };
+
+    // Actual project hours: user -> projectId -> hours ; non-project: user -> worktype -> hours
+    // Actual counts time booked to ANY project (active, on-hold, or completed) —
+    // completing a project doesn't un-spend the hours people put into it.
+    var actualProj = new Dictionary<int, Dictionary<int, decimal>>();
+    var actualType = new Dictionary<int, Dictionary<string, decimal>>();
+    foreach (var e in allEntries)
+    {
+        if (!weekUser.TryGetValue(e.TimesheetWeekId, out var uid)) continue;
+        if (e.ProjectId != null)
+        {
+            if (!actualProj.TryGetValue(uid, out var bp)) { bp = new(); actualProj[uid] = bp; }
+            var pid = e.ProjectId.Value;
+            bp[pid] = (bp.TryGetValue(pid, out var h) ? h : 0) + e.Hours;
+        }
+        else
+        {
+            var wt = WorkTypeLabel(e.WorkType);
+            if (!actualType.TryGetValue(uid, out var bt)) { bt = new(); actualType[uid] = bt; }
+            bt[wt] = (bt.TryGetValue(wt, out var h) ? h : 0) + e.Hours;
+        }
+    }
+
+    // (Annual leave is accounted for in each person's available-hours figure,
+    //  so it is not added into actual booked time here.)
+
+    var plannedProj = allocations.GroupBy(a => a.UserId)
+        .ToDictionary(g => g.Key, g => g.GroupBy(a => a.ProjectId)
+            .ToDictionary(pg => pg.Key, pg => pg.Sum(a => a.AllocatedHours)));
+    var plannedStanding = standing.GroupBy(s => s.UserId)
+        .ToDictionary(g => g.Key, g => g.Select(s => new {
+            s.Label, Hours = decimal.Round(NET_AVAILABLE * (s.Percentage / 100m), 2)
+        }).ToList());
+
+    var userIds = new HashSet<int>();
+    foreach (var k in plannedProj.Keys) userIds.Add(k);
+    foreach (var k in plannedStanding.Keys) userIds.Add(k);
+    foreach (var k in actualProj.Keys) userIds.Add(k);
+    foreach (var k in actualType.Keys) userIds.Add(k);
+
+    var rows = users.Where(u => userIds.Contains(u.UserId)).Select(u =>
+    {
+        var pat = PatternFor(u.WorkingPatternId);
+        // Actual-bar scale = expected capacity over the elapsed year to date,
+        // independent of how many timesheets they've completed:
+        //   working days 1 Apr→today (their pattern, excluding bank holidays)
+        //   × daily rate, minus holiday they've booked.
+        var rate = DailyRate(pat);
+        int workedDays = 0;
+        for (var d = fyStart; d <= today; d = d.AddDays(1))
+            if (WorksOn(pat, d.DayOfWeek) && !bankHolidayDates.Contains(d.Date)) workedDays++;
+        var grossCapacity = workedDays * rate;
+        // Subtract this user's booked holiday hours in the elapsed window
+        decimal holidayHrs = 0;
+        foreach (var h in fyHolidays.Where(h => h.UserId == u.UserId))
+        {
+            var start = h.StartDate < fyStart ? fyStart : h.StartDate;
+            var end   = h.EndDate > today ? today : h.EndDate;
+            for (var d = start; d <= end; d = d.AddDays(1))
+                if (WorksOn(pat, d.DayOfWeek) && !bankHolidayDates.Contains(d.Date))
+                    holidayHrs += h.IsHalfDay ? rate / 2 : rate;
+        }
+        var elapsedCapacity = decimal.Round(Math.Max(0, grossCapacity - holidayHrs), 2);
+
+        var pProj = plannedProj.TryGetValue(u.UserId, out var pp) ? pp : new Dictionary<int, decimal>();
+        var aProj = actualProj.TryGetValue(u.UserId, out var ap) ? ap : new Dictionary<int, decimal>();
+        var pStand = plannedStanding.TryGetValue(u.UserId, out var ps) ? ps : null;
+        var aType = actualType.TryGetValue(u.UserId, out var at) ? at : new Dictionary<string, decimal>();
+
+        var lines = new List<object>();
+        var projIds = pProj.Keys.Union(aProj.Keys).ToHashSet();
+        foreach (var pid in projIds)
+            lines.Add(new {
+                Kind = "project",
+                Label = projName.TryGetValue(pid, out var n) ? n : $"Project {pid}",
+                Planned = pProj.TryGetValue(pid, out var pl) ? decimal.Round(pl, 2) : 0m,
+                Actual  = aProj.TryGetValue(pid, out var ac) ? decimal.Round(ac, 2) : 0m
+            });
+        if (pStand != null)
+            foreach (var s in pStand)
+                lines.Add(new { Kind = "standing", Label = s.Label, Planned = s.Hours, Actual = 0m });
+        foreach (var kv in aType)
+            lines.Add(new { Kind = "worktype", Label = kv.Key, Planned = 0m, Actual = decimal.Round(kv.Value, 2) });
+        var totalPlanned = pProj.Values.Sum() + (pStand?.Sum(s => s.Hours) ?? 0);
+        var totalActual  = aProj.Values.Sum() + aType.Values.Sum();
+
+        return new
+        {
+            u.UserId,
+            UserName = u.FullName,
+            AvailableHours = NET_AVAILABLE,   // full-year (planned scale)
+            ElapsedCapacity = elapsedCapacity, // 1 Apr → today (actual scale)
+            Planned = decimal.Round(totalPlanned, 2),
+            Actual  = decimal.Round(totalActual, 2),
+            Lines = lines
+        };
+    })
+    .OrderByDescending(r => r.Actual)
+    .ToList();
+
+    return Results.Ok(rows);
+});
+
+app.MapGet("/api/projects/{projectId:int}/allocations", async (int projectId, AppDbContext db) =>
+{    var allocs = await db.ProjectAllocations
+        .Where(a => a.ProjectId == projectId)
+        .Join(db.Users, a => a.UserId, u => u.UserId,
+              (a, u) => new { a.UserId, UserName = u.FullName, a.AllocatedHours })
+        .ToListAsync();
+    return Results.Ok(allocs);
+});
+
+// Per-person time spent vs allocation for a project, plus the project total
+// (which includes time booked by people who aren't allocated).
+app.MapGet("/api/projects/{projectId:int}/spent-breakdown", async (int projectId, AppDbContext db) =>
+{
+    var submittedWeekIds = await db.TimesheetWeeks
+        .Where(w => w.Submitted).Select(w => w.TimesheetWeekId).ToListAsync();
+    var weekUser = await db.TimesheetWeeks
+        .ToDictionaryAsync(w => w.TimesheetWeekId, w => w.UserId);
+    var entries = await db.TimesheetEntries
+        .Where(e => e.ProjectId == projectId && submittedWeekIds.Contains(e.TimesheetWeekId))
+        .ToListAsync();
+    var users = await db.Users.ToListAsync();
+    var allocs = await db.ProjectAllocations.Where(a => a.ProjectId == projectId).ToListAsync();
+
+    // Hours booked per user on this project
+    var spentByUser = entries
+        .GroupBy(e => weekUser.TryGetValue(e.TimesheetWeekId, out var uid) ? uid : 0)
+        .ToDictionary(g => g.Key, g => g.Sum(e => e.Hours));
+
+    // One row per allocated person: their allocation and their own booked time
+    var rows = allocs.Select(a =>
+    {
+        var u = users.FirstOrDefault(x => x.UserId == a.UserId);
+        var spent = spentByUser.TryGetValue(a.UserId, out var s) ? s : 0m;
+        return new
+        {
+            a.UserId,
+            UserName = u?.FullName ?? $"User {a.UserId}",
+            AllocatedHours = a.AllocatedHours,
+            SpentHours = decimal.Round(spent, 2),
+            PercentUsed = a.AllocatedHours > 0 ? Math.Round((spent / a.AllocatedHours) * 100, 1) : 0
+        };
+    }).OrderByDescending(r => r.SpentHours).ToList();
+
+    var projectTotalSpent = entries.Sum(e => e.Hours);
+    var allocatedUserIds = allocs.Select(a => a.UserId).ToHashSet();
+    var unallocatedSpent = spentByUser.Where(kv => !allocatedUserIds.Contains(kv.Key)).Sum(kv => kv.Value);
+
+    return Results.Ok(new
+    {
+        people = rows,
+        projectTotalSpent = decimal.Round(projectTotalSpent, 2),
+        allocatedTotalSpent = decimal.Round(rows.Sum(r => r.SpentHours), 2),
+        unallocatedSpent = decimal.Round(unallocatedSpent, 2),
+        totalAllocated = decimal.Round(allocs.Sum(a => a.AllocatedHours), 2)
+    });
+});
+
+app.MapPost("/api/projects/update", async (ProjectUpdateRequest request, AppDbContext db) =>
+{    var project = await db.Projects.FirstOrDefaultAsync(p => p.ProjectId == request.ProjectId);
+
+    if (project == null)
+    {
+        return Results.BadRequest(new { success = false, message = "Project not found." });
+    }
+
+    if (string.IsNullOrWhiteSpace(request.ProjectName))
+    {
+        return Results.BadRequest(new { success = false, message = "Project name is required." });
+    }
+
+    project.ProjectCode = request.ProjectCode;
+    project.ProjectName = request.ProjectName;
+    project.ProjectManagerUserId = request.ProjectManagerUserId;
+    // Budget hours = sum of allocations when provided
+    var updAlloc = request.Allocations ?? new List<ProjectAllocationInput>();
+    project.BudgetHours = updAlloc.Any() ? updAlloc.Sum(a => a.AllocatedHours) : request.BudgetHours;
+    project.BudgetCost = request.BudgetCost;
+    project.InternalOrderNumber = request.InternalOrderNumber;
+    project.StartDate = request.StartDate;
+    project.TargetEndDate = request.TargetEndDate;
+    project.Status = request.Status ?? "Active";
+    project.ProjectFolderUrl = request.ProjectFolderUrl;
+    project.LifecycleStage = request.LifecycleStage;
+    project.ProjectType = request.ProjectType;
+    project.StartFY = DeriveFY(request.StartDate);
+    project.EndFY = DeriveFY(request.TargetEndDate ?? request.StartDate);
+    project.IsActive = request.IsActive;
+
+    // Replace allocations: remove existing, add the submitted set
+    if (request.Allocations != null)
+    {
+        var existing = await db.ProjectAllocations.Where(a => a.ProjectId == project.ProjectId).ToListAsync();
+        db.ProjectAllocations.RemoveRange(existing);
+        foreach (var a in updAlloc.Where(a => a.UserId > 0))
+        {
+            db.ProjectAllocations.Add(new ProjectAllocation
+            {
+                ProjectId = project.ProjectId,
+                UserId = a.UserId,
+                AllocatedHours = a.AllocatedHours,
+                CreatedAt = DateTime.UtcNow
+            });
+        }
+    }
+
+    await db.SaveChangesAsync();
+
+    return Results.Ok(new
+    {
+        success = true,
+        message = "Project updated successfully.",
+        project.ProjectId
+    });
+});
+
+app.MapPost("/api/projects/deactivate", async (ProjectStatusRequest request, AppDbContext db) =>
+{
+    var project = await db.Projects.FirstOrDefaultAsync(p => p.ProjectId == request.ProjectId);
+
+    if (project == null)
+    {
+        return Results.BadRequest(new { success = false, message = "Project not found." });
+    }
+
+    project.IsActive = false;
+    project.Status = "Inactive";
+
+    await db.SaveChangesAsync();
+
+    return Results.Ok(new { success = true, message = "Project deactivated successfully." });
+});
+
+app.MapPost("/api/projects/reactivate", async (ProjectStatusRequest request, AppDbContext db) =>
+{
+    var project = await db.Projects.FirstOrDefaultAsync(p => p.ProjectId == request.ProjectId);
+
+    if (project == null)
+    {
+        return Results.BadRequest(new { success = false, message = "Project not found." });
+    }
+
+    project.IsActive = true;
+    project.Status = "Active";
+
+    await db.SaveChangesAsync();
+
+    return Results.Ok(new { success = true, message = "Project reactivated successfully." });
+});
+
+app.MapGet("/api/projects/analytics", async (AppDbContext db) =>
+{
+    var projects = await db.Projects
+        .OrderBy(p => p.ProjectName)
+        .ToListAsync();
+
+    var submittedWeekIds = await db.TimesheetWeeks
+        .Where(w => w.Submitted)
+        .Select(w => w.TimesheetWeekId)
+        .ToListAsync();
+
+    var projectEntries = await db.TimesheetEntries
+        .Where(e => e.ProjectId != null && submittedWeekIds.Contains(e.TimesheetWeekId))
+        .ToListAsync();
+
+    // Only load costs relevant to projects (linked by ProjectId or by internal order).
+    // Pure OPEX rows (thousands) are excluded here so this doesn't scan the whole table.
+    var costs = await db.CostReports
+        .Where(c => c.ProjectId != null || c.InternalAccountNumber != null)
+        .ToListAsync();
+
+    var analytics = projects.Select(project =>
+    {
+        var actualHours = projectEntries
+            .Where(e => e.ProjectId == project.ProjectId)
+            .Sum(e => e.Hours);
+
+        var linkedSpend = costs
+            .Where(c => c.ProjectId == project.ProjectId)
+            .Sum(c => c.Amount);
+
+        var internalOrderSpend = 0m;
+
+        if (!string.IsNullOrWhiteSpace(project.InternalOrderNumber))
+        {
+            internalOrderSpend = costs
+                .Where(c => c.InternalAccountNumber == project.InternalOrderNumber
+                         && (c.ProjectId == null || c.ProjectId != project.ProjectId))
+                .Sum(c => c.Amount);
+        }
+
+        var actualCost = linkedSpend + internalOrderSpend;
+        var budgetHours = project.BudgetHours ?? 0;
+        var budgetCost = project.BudgetCost ?? 0;
+        var remainingHours = budgetHours - actualHours;
+        var remainingCost = budgetCost - actualCost;
+        var hoursPercent = budgetHours > 0 ? Math.Round((actualHours / budgetHours) * 100, 1) : 0;
+        var costPercent = budgetCost > 0 ? Math.Round((actualCost / budgetCost) * 100, 1) : 0;
+
+        var riskLevel =
+            (budgetHours > 0 && hoursPercent >= 100) || (budgetCost > 0 && costPercent >= 100) ? "Red" :
+            (budgetHours > 0 && hoursPercent >= 75) || (budgetCost > 0 && costPercent >= 75) ? "Amber" :
+            "Green";
+
+        return new
+        {
+            project.ProjectId,
+            project.ProjectCode,
+            project.ProjectName,
+            project.ProjectManagerUserId,
+            project.InternalOrderNumber,
+            project.BudgetHours,
+            project.BudgetCost,
+            project.StartDate,
+            project.TargetEndDate,
+            project.Status,
+            project.IsActive,
+            ActualHours = decimal.Round(actualHours, 2),
+            ActualCost = decimal.Round(actualCost, 2),
+            LinkedSpend = decimal.Round(linkedSpend, 2),
+            InternalOrderSpend = decimal.Round(internalOrderSpend, 2),
+            RemainingHours = decimal.Round(remainingHours, 2),
+            RemainingCost = decimal.Round(remainingCost, 2),
+            HoursPercentUsed = hoursPercent,
+            CostPercentUsed = costPercent,
+            PercentUsed = Math.Max(hoursPercent, costPercent),
+            RiskLevel = riskLevel
+        };
+    })
+    .OrderByDescending(p => p.PercentUsed)
+    .ToList();
+
+    return Results.Ok(analytics);
+});
+
+// Alias used by the frontend project finance dashboard.
+app.MapGet("/api/projects/control-cards", async (AppDbContext db) =>
+{
+    var projects = await db.Projects
+        .OrderBy(p => p.ProjectName)
+        .ToListAsync();
+
+    var submittedWeekIds = await db.TimesheetWeeks
+        .Where(w => w.Submitted)
+        .Select(w => w.TimesheetWeekId)
+        .ToListAsync();
+
+    var projectEntries = await db.TimesheetEntries
+        .Where(e => e.ProjectId != null && submittedWeekIds.Contains(e.TimesheetWeekId))
+        .ToListAsync();
+
+    // Only load costs relevant to projects (linked by ProjectId or by internal order).
+    // Pure OPEX rows (thousands) are excluded here so this doesn't scan the whole table.
+    var costs = await db.CostReports
+        .Where(c => c.ProjectId != null || c.InternalAccountNumber != null)
+        .ToListAsync();
+    var users = await db.Users.ToListAsync();
+
+    var cards = projects.Select(project =>
+    {
+        var manager = users.FirstOrDefault(u => u.UserId == project.ProjectManagerUserId);
+
+        var actualHours = projectEntries
+            .Where(e => e.ProjectId == project.ProjectId)
+            .Sum(e => e.Hours);
+
+        var linkedSpend = costs
+            .Where(c => c.ProjectId == project.ProjectId)
+            .Sum(c => c.Amount);
+
+        var internalOrderSpend = 0m;
+
+        if (!string.IsNullOrWhiteSpace(project.InternalOrderNumber))
+        {
+            internalOrderSpend = costs
+                .Where(c => c.InternalAccountNumber == project.InternalOrderNumber)
+                .Sum(c => c.Amount);
+        }
+
+        var actualCost = linkedSpend + internalOrderSpend;
+        var budgetHours = project.BudgetHours ?? 0;
+        var budgetCost = project.BudgetCost ?? 0;
+
+        var hoursPercent = budgetHours > 0 ? Math.Round((actualHours / budgetHours) * 100, 1) : 0;
+        var costPercent = budgetCost > 0 ? Math.Round((actualCost / budgetCost) * 100, 1) : 0;
+
+        var riskLevel =
+            (budgetHours > 0 && hoursPercent >= 100) || (budgetCost > 0 && costPercent >= 100) ? "Red" :
+            (budgetHours > 0 && hoursPercent >= 75) || (budgetCost > 0 && costPercent >= 75) ? "Amber" :
+            "Green";
+
+        return new
+        {
+            project.ProjectId,
+            project.ProjectCode,
+            project.ProjectName,
+            project.ProjectManagerUserId,
+            ProjectManagerName = manager?.FullName ?? "Not assigned",
+            project.InternalOrderNumber,
+            project.BudgetHours,
+            project.BudgetCost,
+            project.StartDate,
+            project.TargetEndDate,
+            project.Status,
+            project.IsActive,
+            ActualHours = decimal.Round(actualHours, 2),
+            ActualCost = decimal.Round(actualCost, 2),
+            LinkedSpend = decimal.Round(linkedSpend, 2),
+            InternalOrderSpend = decimal.Round(internalOrderSpend, 2),
+            RemainingHours = decimal.Round(budgetHours - actualHours, 2),
+            RemainingCost = decimal.Round(budgetCost - actualCost, 2),
+            HoursPercentUsed = hoursPercent,
+            CostPercentUsed = costPercent,
+            PercentUsed = Math.Max(hoursPercent, costPercent),
+            RiskLevel = riskLevel
+        };
+    })
+    .ToList();
+
+    return Results.Ok(cards);
+});
+
+// ============================================================
+// TIMESHEETS
+// ============================================================
+
+app.MapGet("/api/timesheets/allocated-hours/user/{userId:int}/week/{weekStartDate}", async (int userId, DateTime weekStartDate, AppDbContext db) =>
+{
+    var result = await CalculateAllocatedHours(db, userId, weekStartDate.Date);
+    return Results.Ok(result);
+});
+
+app.MapGet("/api/timesheets/user/{userId:int}/week/{weekStartDate}", async (int userId, DateTime weekStartDate, AppDbContext db) =>
+{
+    var weekStart = weekStartDate.Date;
+    var allocatedResult = await CalculateAllocatedHours(db, userId, weekStart);
+
+    var week = await db.TimesheetWeeks
+        .Where(w => w.UserId == userId && w.WeekStartDate == weekStart)
+        .FirstOrDefaultAsync();
+
+    if (week == null)
+    {
+        return Results.Ok(new
+        {
+            exists = false,
+            userId,
+            weekStartDate = weekStart,
+            allocatedHours = allocatedResult.AllocatedHours,
+            submitted = false,
+            approved = false,
+            entries = new List<TimesheetEntry>(),
+            allocationBreakdown = allocatedResult
+        });
+    }
+
+    week.AllocatedHours = allocatedResult.AllocatedHours;
+    await db.SaveChangesAsync();
+
+    var entries = await db.TimesheetEntries
+        .Where(e => e.TimesheetWeekId == week.TimesheetWeekId)
+        .OrderBy(e => e.EntryDate)
+        .ThenBy(e => e.TimesheetEntryId)
+        .ToListAsync();
+
+    return Results.Ok(new
+    {
+        exists = true,
+        week.TimesheetWeekId,
+        week.UserId,
+        week.WeekStartDate,
+        week.AllocatedHours,
+        week.Submitted,
+        week.SubmittedAt,
+        week.Approved,
+        week.ApprovedAt,
+        entries,
+        allocationBreakdown = allocatedResult
+    });
+});
+
+app.MapPost("/api/timesheets/save", async (SaveTimesheetRequest request, AppDbContext db) =>
+{
+    var userExists = await db.Users.AnyAsync(u => u.UserId == request.UserId && u.IsActive);
+
+    if (!userExists)
+    {
+        return Results.BadRequest(new { success = false, message = "User does not exist or is inactive." });
+    }
+
+    var weekStartDate = request.WeekStartDate.Date;
+    var allocatedResult = await CalculateAllocatedHours(db, request.UserId, weekStartDate);
+
+    var week = await db.TimesheetWeeks
+        .FirstOrDefaultAsync(w => w.UserId == request.UserId && w.WeekStartDate == weekStartDate);
+
+    if (week == null)
+    {
+        week = new TimesheetWeek
+        {
+            UserId = request.UserId,
+            WeekStartDate = weekStartDate,
+            AllocatedHours = allocatedResult.AllocatedHours,
+            Submitted = false,
+            Approved = false,
+            CreatedAt = DateTime.UtcNow
+        };
+
+        db.TimesheetWeeks.Add(week);
+        await db.SaveChangesAsync();
+    }
+    else
+    {
+        if (week.Submitted)
+        {
+            return Results.BadRequest(new { success = false, message = "This timesheet has already been submitted and cannot be edited." });
+        }
+
+        week.AllocatedHours = allocatedResult.AllocatedHours;
+    }
+
+    var oldEntries = await db.TimesheetEntries
+        .Where(e => e.TimesheetWeekId == week.TimesheetWeekId)
+        .ToListAsync();
+
+    db.TimesheetEntries.RemoveRange(oldEntries);
+
+    foreach (var entry in request.Entries)
+    {
+        if (entry.Hours <= 0)
+        {
+            continue;
+        }
+
+        if (entry.Hours > 15)
+        {
+            return Results.BadRequest(new { success = false, message = "One entry is over 15 hours. Please check the timesheet." });
+        }
+
+        if (entry.WorkType == "Project" && entry.ProjectId == null)
+        {
+            return Results.BadRequest(new { success = false, message = "Project work requires a project." });
+        }
+
+        if (entry.WorkType == "Training" || entry.WorkType == "Other"
+            || entry.WorkType == "Admin" || entry.WorkType == "Reporting")
+        {
+            entry.ProjectId    = null;
+            entry.DepartmentId = null;
+        }
+        else if (entry.WorkType == "DepartmentSupport" && entry.DepartmentId == null)
+        {
+            return Results.BadRequest(new { success = false, message = "Department support requires a department." });
+        }
+
+        db.TimesheetEntries.Add(new TimesheetEntry
+        {
+            TimesheetWeekId = week.TimesheetWeekId,
+            EntryDate = entry.EntryDate.Date,
+            WorkType = entry.WorkType,
+            DepartmentId = entry.DepartmentId,
+            ProjectId = entry.ProjectId,
+            Hours = entry.Hours,
+            Notes = entry.Notes,
+            CreatedAt = DateTime.UtcNow
+        });
+    }
+
+    await db.SaveChangesAsync();
+
+    return Results.Ok(new
+    {
+        success = true,
+        message = "Timesheet saved successfully.",
+        week.TimesheetWeekId,
+        allocatedHours = allocatedResult.AllocatedHours
+    });
+});
+
+
+app.MapPost("/api/timesheets/entry/delete", async (DeleteTimesheetEntryRequest request, AppDbContext db) =>
+{
+    var entry = await db.TimesheetEntries
+        .FirstOrDefaultAsync(e => e.TimesheetEntryId == request.TimesheetEntryId);
+
+    if (entry == null)
+    {
+        return Results.Ok(new { success = true, message = "Entry already deleted." });
+    }
+
+    var week = await db.TimesheetWeeks
+        .FirstOrDefaultAsync(w => w.TimesheetWeekId == entry.TimesheetWeekId);
+
+    if (week != null && week.Submitted)
+    {
+        return Results.BadRequest(new { success = false, message = "Reopen the timesheet before deleting entries." });
+    }
+
+    db.TimesheetEntries.Remove(entry);
+    await db.SaveChangesAsync();
+
+    return Results.Ok(new { success = true, message = "Timesheet entry deleted." });
+});
+
+
+app.MapPost("/api/timesheets/replace-week", async (ReplaceTimesheetWeekRequest request, AppDbContext db) =>
+{
+    var userExists = await db.Users.AnyAsync(u => u.UserId == request.UserId && u.IsActive);
+    if (!userExists)
+    {
+        return Results.BadRequest(new { success = false, message = "User does not exist or is inactive." });
+    }
+
+    var weekStartDate = request.WeekStartDate.Date;
+    var allocatedResult = await CalculateAllocatedHours(db, request.UserId, weekStartDate);
+
+    var week = await db.TimesheetWeeks
+        .FirstOrDefaultAsync(w => w.UserId == request.UserId && w.WeekStartDate == weekStartDate);
+
+    if (week == null)
+    {
+        week = new TimesheetWeek
+        {
+            UserId = request.UserId,
+            WeekStartDate = weekStartDate,
+            AllocatedHours = allocatedResult.AllocatedHours,
+            Submitted = false,
+            Approved = false,
+            CreatedAt = DateTime.UtcNow
+        };
+        db.TimesheetWeeks.Add(week);
+        await db.SaveChangesAsync();
+    }
+
+    if (week.Submitted)
+    {
+        return Results.BadRequest(new { success = false, message = "This timesheet is submitted. Reopen it before editing." });
+    }
+
+    week.AllocatedHours = allocatedResult.AllocatedHours;
+    week.Approved = false;
+    week.ApprovedAt = null;
+
+    var oldEntries = await db.TimesheetEntries
+        .Where(e => e.TimesheetWeekId == week.TimesheetWeekId)
+        .ToListAsync();
+    db.TimesheetEntries.RemoveRange(oldEntries);
+    await db.SaveChangesAsync();
+
+    foreach (var entry in request.Entries)
+    {
+        if (entry.Hours <= 0) continue;
+        if (entry.Hours > 15)
+        {
+            return Results.BadRequest(new { success = false, message = "One entry is over 15 hours. Please check the timesheet." });
+        }
+        db.TimesheetEntries.Add(new TimesheetEntry
+        {
+            TimesheetWeekId = week.TimesheetWeekId,
+            EntryDate = entry.EntryDate.Date,
+            WorkType = entry.WorkType,
+            DepartmentId = entry.DepartmentId,
+            ProjectId = entry.ProjectId,
+            Hours = entry.Hours,
+            Notes = entry.Notes,
+            CreatedAt = DateTime.UtcNow
+        });
+    }
+
+    await db.SaveChangesAsync();
+
+    var reason = $"Extra hours worked from week starting {weekStartDate:yyyy-MM-dd}";
+    var oldAccruals = await db.ExtraHoursLedger
+        .Where(e => e.UserId == request.UserId && e.EntryType == "Accrued" && e.Reason == reason)
+        .ToListAsync();
+    db.ExtraHoursLedger.RemoveRange(oldAccruals);
+    await db.SaveChangesAsync();
+
+    var totalHours = await db.TimesheetEntries
+        .Where(e => e.TimesheetWeekId == week.TimesheetWeekId)
+        .SumAsync(e => e.Hours);
+
+    var extraHoursWorked = await CalculateDailyExtraHoursWorked(db, request.UserId, weekStartDate, week.TimesheetWeekId);
+
+    if (extraHoursWorked > 0)
+    {
+        db.ExtraHoursLedger.Add(new ExtraHoursLedger
+        {
+            UserId = request.UserId,
+            EntryDate = weekStartDate,
+            Hours = extraHoursWorked,
+            EntryType = "Accrued",
+            Reason = reason,
+            CreatedAt = DateTime.UtcNow
+        });
+        await db.SaveChangesAsync();
+    }
+
+    var newBalance = await db.ExtraHoursLedger
+        .Where(e => e.UserId == request.UserId)
+        .SumAsync(e => e.Hours);
+
+    return Results.Ok(new
+    {
+        success = true,
+        message = "Timesheet updated successfully.",
+        week.TimesheetWeekId,
+        allocatedHours = allocatedResult.AllocatedHours,
+        totalHours,
+        extraHoursWorked,
+        extraHoursBalance = newBalance,
+        entryCount = request.Entries.Count
+    });
+});
+
+app.MapPost("/api/timesheets/submit", async (SubmitTimesheetRequest request, AppDbContext db) =>
+{
+    var week = await db.TimesheetWeeks
+        .FirstOrDefaultAsync(w => w.UserId == request.UserId && w.WeekStartDate == request.WeekStartDate.Date);
+
+    if (week == null)
+    {
+        return Results.BadRequest(new { success = false, message = "Timesheet week does not exist. Save it before submitting." });
+    }
+
+    if (week.Submitted)
+    {
+        return Results.BadRequest(new { success = false, message = "Timesheet has already been submitted." });
+    }
+
+    var totalHours = await db.TimesheetEntries
+        .Where(e => e.TimesheetWeekId == week.TimesheetWeekId)
+        .SumAsync(e => e.Hours);
+
+    if (totalHours <= 0)
+    {
+        // An empty week is fine if the person was off all week (annual leave
+        // and/or bank holidays) — there's genuinely nothing to book. Only block
+        // a week that's empty AND had working capacity available.
+        var weekEnd = request.WeekStartDate.Date.AddDays(6);
+        var hasLeave = await db.HolidayRequests.AnyAsync(h =>
+            h.UserId == request.UserId && h.Status == "Booked" &&
+            h.StartDate <= weekEnd && h.EndDate >= request.WeekStartDate.Date);
+        var bankHolidayInWeek = await db.BankHolidays.AnyAsync(b =>
+            b.HolidayDate >= request.WeekStartDate.Date && b.HolidayDate <= weekEnd);
+
+        if (!hasLeave && !bankHolidayInWeek)
+            return Results.BadRequest(new { success = false, message = "Cannot submit an empty timesheet." });
+        // else: fall through and allow submission of the all-leave / all-bank-holiday week
+    }
+
+    var allocatedResult = await CalculateAllocatedHours(db, request.UserId, request.WeekStartDate.Date);
+
+    week.AllocatedHours = allocatedResult.AllocatedHours;
+    week.Submitted = true;
+    week.SubmittedAt = DateTime.UtcNow;
+
+    await db.SaveChangesAsync();
+
+    var extraHoursWorked = await CalculateDailyExtraHoursWorked(db, request.UserId, request.WeekStartDate.Date, week.TimesheetWeekId);
+
+    if (extraHoursWorked > 0)
+    {
+        var reason = $"Extra hours worked from week starting {request.WeekStartDate:yyyy-MM-dd}";
+
+        var existingAccrual = await db.ExtraHoursLedger.AnyAsync(e =>
+            e.UserId == request.UserId &&
+            e.EntryType == "Accrued" &&
+            e.Reason == reason);
+
+        if (!existingAccrual)
+        {
+            db.ExtraHoursLedger.Add(new ExtraHoursLedger
+            {
+                UserId = request.UserId,
+                EntryDate = request.WeekStartDate.Date,
+                Hours = extraHoursWorked,
+                EntryType = "Accrued",
+                Reason = reason,
+                CreatedAt = DateTime.UtcNow
+            });
+
+            await db.SaveChangesAsync();
+        }
+    }
+
+    return Results.Ok(new
+    {
+        success = true,
+        message = "Timesheet submitted successfully.",
+        week.TimesheetWeekId,
+        totalHours,
+        week.AllocatedHours,
+        extraHoursWorked,
+        week.SubmittedAt
+    });
+});
+
+app.MapPost("/api/timesheets/reopen", async (ReopenTimesheetRequest request, AppDbContext db) =>
+{
+    var week = await db.TimesheetWeeks
+        .FirstOrDefaultAsync(w => w.UserId == request.UserId && w.WeekStartDate == request.WeekStartDate.Date);
+
+    if (week == null)
+    {
+        return Results.BadRequest(new { success = false, message = "Timesheet week does not exist." });
+    }
+
+    if (!week.Submitted)
+    {
+        return Results.BadRequest(new { success = false, message = "Timesheet is not currently submitted." });
+    }
+
+    week.Submitted = false;
+    week.SubmittedAt = null;
+    week.Approved = false;
+    week.ApprovedAt = null;
+
+    await db.SaveChangesAsync();
+
+    return Results.Ok(new
+    {
+        success = true,
+        message = "Timesheet reopened successfully.",
+        week.TimesheetWeekId
+    });
+});
+
+// ============================================================
+// HOLIDAYS
+// ============================================================
+
+app.MapGet("/api/holidays/user/{userId:int}", async (int userId, AppDbContext db) =>
+{
+    var holidays = await db.HolidayRequests
+        .Where(h => h.UserId == userId)
+        .OrderByDescending(h => h.StartDate)
+        .ToListAsync();
+
+    return Results.Ok(holidays);
+});
+
+app.MapGet("/api/holidays/team", async (AppDbContext db) =>
+{
+    var holidays = await db.HolidayRequests
+        .Join(db.Users,
+            h => h.UserId,
+            u => u.UserId,
+            (h, u) => new
+            {
+                h.HolidayRequestId,
+                h.UserId,
+                u.FullName,
+                u.DepartmentId,
+                h.StartDate,
+                h.EndDate,
+                h.HoursPerDay,
+                h.IsHalfDay,
+                h.UsesExtraHoursWorked,
+                h.Status,
+                h.Notes,
+                h.CreatedAt
+            })
+        .OrderBy(h => h.StartDate)
+        .ToListAsync();
+
+    return Results.Ok(holidays);
+});
+
+app.MapPost("/api/holidays/book", async (BookHolidayRequest request, AppDbContext db) =>
+{
+    if (request.EndDate.Date < request.StartDate.Date)
+    {
+        return Results.BadRequest(new { success = false, message = "End date cannot be before start date." });
+    }
+
+    var userExists = await db.Users.AnyAsync(u => u.UserId == request.UserId && u.IsActive);
+
+    if (!userExists)
+    {
+        return Results.BadRequest(new { success = false, message = "User does not exist or is inactive." });
+    }
+
+    var overlappingHoliday = await db.HolidayRequests.AnyAsync(h =>
+        h.UserId == request.UserId &&
+        h.Status == "Booked" &&
+        request.StartDate.Date <= h.EndDate &&
+        request.EndDate.Date >= h.StartDate);
+
+    if (overlappingHoliday)
+    {
+        return Results.BadRequest(new { success = false, message = "Holiday overlaps with an existing booking." });
+    }
+
+    var capCheck = await ValidateDepartmentHolidayCap(db, request.UserId, request.StartDate.Date, request.EndDate.Date);
+
+    if (!capCheck.Success)
+    {
+        return Results.BadRequest(new { success = false, message = capCheck.Message });
+    }
+
+    if (request.UsesExtraHoursWorked)
+    {
+        var balance = await db.ExtraHoursLedger
+            .Where(e => e.UserId == request.UserId)
+            .SumAsync(e => e.Hours);
+
+        var requiredHours = await CalculateHolidayHours(db, request.UserId, request.StartDate.Date, request.EndDate.Date, request.HoursPerDay, request.IsHalfDay);
+
+        if (balance < requiredHours)
+        {
+            return Results.BadRequest(new
+            {
+                success = false,
+                message = $"Insufficient extra hours worked balance. Required {requiredHours:0.00} hrs, available {balance:0.00} hrs."
+            });
+        }
+    }
+
+    var holiday = new HolidayRequest
+    {
+        UserId = request.UserId,
+        StartDate = request.StartDate.Date,
+        EndDate = request.EndDate.Date,
+        HoursPerDay = request.HoursPerDay,
+        IsHalfDay = request.IsHalfDay,
+        UsesExtraHoursWorked = request.UsesExtraHoursWorked,
+        Status = "Booked",
+        Notes = request.Notes,
+        CreatedAt = DateTime.UtcNow
+    };
+
+    db.HolidayRequests.Add(holiday);
+
+    try
+    {
+        await db.SaveChangesAsync();
+    }
+    catch (DbUpdateException)
+    {
+        return Results.BadRequest(new
+        {
+            success = false,
+            message = "Duplicate holiday booking blocked. This date range is already booked for this user."
+        });
+    }
+
+    if (request.UsesExtraHoursWorked)
+    {
+        var requiredHours = await CalculateHolidayHours(db, request.UserId, request.StartDate.Date, request.EndDate.Date, request.HoursPerDay, request.IsHalfDay);
+
+        db.ExtraHoursLedger.Add(new ExtraHoursLedger
+        {
+            UserId = request.UserId,
+            EntryDate = DateTime.UtcNow.Date,
+            Hours = -requiredHours,
+            EntryType = "HolidayUsed",
+            Reason = "Holiday booking using extra hours worked",
+            RelatedHolidayRequestId = holiday.HolidayRequestId,
+            CreatedAt = DateTime.UtcNow
+        });
+
+        await db.SaveChangesAsync();
+    }
+
+    return Results.Ok(new
+    {
+        success = true,
+        message = "Holiday booked successfully.",
+        holiday.HolidayRequestId
+    });
+});
+
+app.MapPost("/api/holidays/cancel", async (CancelHolidayRequest request, AppDbContext db) =>
+{
+    var holiday = await db.HolidayRequests
+        .FirstOrDefaultAsync(h => h.HolidayRequestId == request.HolidayRequestId);
+
+    if (holiday == null)
+    {
+        return Results.BadRequest(new { success = false, message = "Holiday request not found." });
+    }
+
+    if (holiday.Status == "Cancelled")
+    {
+        return Results.BadRequest(new { success = false, message = "Holiday already cancelled." });
+    }
+
+    holiday.Status = "Cancelled";
+    holiday.CancelledAt = DateTime.UtcNow;
+
+    if (holiday.UsesExtraHoursWorked)
+    {
+        var refundHours = await CalculateHolidayHours(db, holiday.UserId, holiday.StartDate.Date, holiday.EndDate.Date, holiday.HoursPerDay, holiday.IsHalfDay);
+
+        db.ExtraHoursLedger.Add(new ExtraHoursLedger
+        {
+            UserId = holiday.UserId,
+            EntryDate = DateTime.UtcNow.Date,
+            Hours = refundHours,
+            EntryType = "HolidayRefund",
+            Reason = "Refund from cancelled holiday",
+            RelatedHolidayRequestId = holiday.HolidayRequestId,
+            CreatedAt = DateTime.UtcNow
+        });
+    }
+
+    await db.SaveChangesAsync();
+
+    return Results.Ok(new { success = true, message = "Holiday cancelled successfully." });
+});
+
+app.MapGet("/api/extra-hours/user/{userId:int}", async (int userId, AppDbContext db) =>
+{
+    var ledger = await db.ExtraHoursLedger
+        .Where(e => e.UserId == userId)
+        .OrderByDescending(e => e.EntryDate)
+        .ThenByDescending(e => e.ExtraHoursLedgerId)
+        .ToListAsync();
+
+    var balance = ledger.Sum(e => e.Hours);
+
+    return Results.Ok(new
+    {
+        userId,
+        balance,
+        ledger
+    });
+});
+
+// ============================================================
+// COST REPORTING
+// ============================================================
+
+app.MapGet("/api/costs/reports", async (DateTime? from, DateTime? to, string? costType, AppDbContext db) =>
+{
+    var dateFrom = (from ?? new DateTime(2000, 1, 1)).Date;
+    var dateTo = (to ?? DateTime.UtcNow.Date).Date;
+
+    var costsQuery = db.CostReports
+        .Where(c => c.RequisitionDate >= dateFrom && c.RequisitionDate <= dateTo);
+
+    if (!string.IsNullOrWhiteSpace(costType))
+    {
+        costsQuery = costsQuery.Where(c => c.CostType == costType);
+    }
+
+    // Load simple tables first, then join in memory.
+    // This avoids the EF Core GroupJoin / FirstOrDefault translation failure.
+    var costs = await costsQuery
+        .OrderByDescending(c => c.RequisitionDate)
+        .ToListAsync();
+
+    var projects = await db.Projects.ToListAsync();
+    var departments = await db.Departments.ToListAsync();
+    var users = await db.Users.ToListAsync();
+
+    var reports = costs.Select(c =>
+    {
+        var project = c.ProjectId.HasValue
+            ? projects.FirstOrDefault(p => p.ProjectId == c.ProjectId.Value)
+            : null;
+
+        var department = c.DepartmentId.HasValue
+            ? departments.FirstOrDefault(d => d.DepartmentId == c.DepartmentId.Value)
+            : null;
+
+        var createdBy = c.CreatedByUserId.HasValue
+            ? users.FirstOrDefault(u => u.UserId == c.CreatedByUserId.Value)
+            : null;
+
+        return new
+        {
+            c.CostReportId,
+            c.CostType,
+            c.RequisitionNumber,
+            c.RequisitionDate,
+            c.SupplierName,
+            c.Amount,
+            c.ProjectId,
+            ProjectCode = project?.ProjectCode ?? "",
+            ProjectName = project?.ProjectName ?? "",
+            c.AccountCode,
+            c.InternalAccountNumber,
+            c.OpexAccountNumber,
+            c.CostCentreCode,
+            c.DepartmentId,
+            DepartmentName = department?.DepartmentName ?? "",
+            c.CreatedByUserId,
+            CreatedByName = createdBy?.FullName ?? "",
+            c.Notes,
+            c.CreatedAt
+        };
+    }).ToList();
+
+    return Results.Ok(reports);
+});
+
+app.MapPost("/api/costs/reports/create", async (CostReportSaveRequest request, ClaimsPrincipal userClaims, AppDbContext db) =>
+{
+    if (string.IsNullOrWhiteSpace(request.CostType))
+        return Results.BadRequest(new { success = false, message = "Cost type is required." });
+
+    if (request.Amount <= 0)
+        return Results.BadRequest(new { success = false, message = "Amount must be greater than zero." });
+
+    var loggedInUserId = GetCurrentUserId(userClaims) ?? request.CreatedByUserId;
+
+    // Enforce CK_CostReports_CAPEX_OPEX_Logic
+    string? internalAcct, opexAcct, costCentre;
+    if (request.CostType == "CAPEX")
+    {
+        internalAcct = request.InternalAccountNumber;
+        opexAcct     = null;
+        costCentre   = null;
+    }
+    else
+    {
+        internalAcct = null;
+        opexAcct     = !string.IsNullOrWhiteSpace(request.OpexAccountNumber)
+            ? request.OpexAccountNumber
+            : request.AccountCode;
+        costCentre   = !string.IsNullOrWhiteSpace(request.CostCentreCode)
+            ? request.CostCentreCode
+            : "78";
+    }
+
+    var report = new CostReport
+    {
+        CostType              = request.CostType,
+        RequisitionNumber     = request.RequisitionNumber ?? "N/A",
+        RequisitionDate       = request.RequisitionDate.Date,
+        SupplierName          = request.SupplierName,
+        Amount                = request.Amount,
+        ProjectId             = request.ProjectId,
+        AccountCode           = request.AccountCode,
+        InternalAccountNumber = internalAcct,
+        OpexAccountNumber     = opexAcct,
+        CostCentreCode        = costCentre,
+        DepartmentId          = request.DepartmentId,
+        Notes                 = request.Notes,
+        CreatedByUserId       = loggedInUserId,
+        CreatedAt             = DateTime.UtcNow
+    };
+
+    db.CostReports.Add(report);
+    await db.SaveChangesAsync();
+
+    return Results.Ok(new { success = true, message = "Cost report saved.", report.CostReportId });
+});
+
+app.MapGet("/api/costs/summary", async (DateTime? from, DateTime? to, AppDbContext db) =>
+{
+    var dateFrom = (from ?? new DateTime(DateTime.UtcNow.Year, DateTime.UtcNow.Month, 1)).Date;
+    var dateTo = (to ?? DateTime.UtcNow.Date).Date;
+
+    var reports = await db.CostReports
+        .Where(c => c.RequisitionDate >= dateFrom && c.RequisitionDate <= dateTo)
+        .ToListAsync();
+
+    var summary = new
+    {
+        from = dateFrom,
+        to = dateTo,
+        totalSpend = reports.Sum(r => r.Amount),
+        capexSpend = reports.Where(r => r.CostType == "CAPEX").Sum(r => r.Amount),
+        opexSpend = reports.Where(r => r.CostType == "OPEX").Sum(r => r.Amount),
+        count = reports.Count,
+        spendBySupplier = reports
+            .GroupBy(r => r.SupplierName ?? "Not specified")
+            .Select(g => new { name = g.Key, amount = g.Sum(x => x.Amount) })
+            .OrderByDescending(x => x.amount),
+        capexByInternalOrder = reports
+            .Where(r => r.CostType == "CAPEX")
+            .GroupBy(r => r.InternalAccountNumber ?? "Not specified")
+            .Select(g => new { name = g.Key, amount = g.Sum(x => x.Amount) })
+            .OrderByDescending(x => x.amount),
+        opexByAccount = reports
+            .Where(r => r.CostType == "OPEX")
+            .GroupBy(r => r.OpexAccountNumber ?? "Not specified")
+            .Select(g => new { name = g.Key, amount = g.Sum(x => x.Amount) })
+            .OrderByDescending(x => x.amount)
+    };
+
+    return Results.Ok(summary);
+});
+
+app.MapGet("/api/costs/account-codes", async (string? search, AppDbContext db) =>
+{
+    var query = db.AccountCodes.Where(a => a.IsActive);
+    if (!string.IsNullOrWhiteSpace(search))
+    {
+        var s = search.Trim().ToLower();
+        query = query.Where(a =>
+            a.Code.ToLower().Contains(s) ||
+            a.AccountDescription.ToLower().Contains(s) ||
+            (a.AccountGroupDescription != null && a.AccountGroupDescription.ToLower().Contains(s)));
+    }
+    var codes = await query
+        .OrderBy(a => a.Code)
+        .Take(20)
+        .Select(a => new {
+            accountCode              = a.Code,
+            accountDescription       = a.AccountDescription,
+            accountType              = a.AccountType,
+            accountGroup             = a.AccountGroup,
+            accountGroupDescription  = a.AccountGroupDescription
+        })
+        .ToListAsync();
+    return Results.Ok(codes);
+});
+
+app.MapGet("/api/costs/cost-centres", async (string? search, AppDbContext db) =>
+{
+    var query = db.CostCentres.Where(c => c.IsActive);
+    if (!string.IsNullOrWhiteSpace(search))
+    {
+        var s = search.Trim().ToLower();
+        query = query.Where(c =>
+            c.CostCentreCode.ToLower().Contains(s) ||
+            c.CostCentreDescription.ToLower().Contains(s));
+    }
+    var centres = await query
+        .OrderBy(c => c.CostCentreCode)
+        .Take(20)
+        .Select(c => new {
+            costCentreCode        = c.CostCentreCode,
+            costCentreDescription = c.CostCentreDescription
+        })
+        .ToListAsync();
+    return Results.Ok(centres);
+});
+
+// ============================================================
+// DASHBOARD
+// ============================================================
+
+
+// ============================================================
+// DASHBOARD OVERVIEW  (single call returns everything)
+// ============================================================
+
+app.MapGet("/api/dashboard/overview", async (DateTime? from, DateTime? to, int? userId, int? groupId, AppDbContext db) =>
+{
+    var dateTo   = (to   ?? DateTime.UtcNow.Date).Date;
+    var dateFrom = (from ?? dateTo.AddDays(-27)).Date;   // default: rolling 4 weeks
+
+    // ── Determine which user IDs to include ────────────────────────────────
+    // Priority: specific userId > groupId (holiday group) > all active users
+    List<int>? filteredUserIds = null;
+
+    if (userId.HasValue && userId.Value > 0)
+    {
+        // Single user
+        filteredUserIds = new List<int> { userId.Value };
+    }
+    else if (groupId.HasValue && groupId.Value > 0)
+    {
+        // Filter to members of this holiday group (DepartmentHolidayCap)
+        filteredUserIds = await db.HolidayGroupUsers
+            .Where(g => g.DepartmentHolidayCapId == groupId.Value && g.IsActive)
+            .Select(g => g.UserId)
+            .ToListAsync();
+    }
+
+    // ── Timesheet data ─────────────────────────────────────────────────────
+    var weekQuery = db.TimesheetWeeks
+        .Where(w => w.WeekStartDate >= dateFrom && w.WeekStartDate <= dateTo);
+    if (filteredUserIds != null)
+        weekQuery = weekQuery.Where(w => filteredUserIds.Contains(w.UserId));
+
+    var allWeeks = await weekQuery.ToListAsync();
+
+    var weekIds = allWeeks.Select(w => w.TimesheetWeekId).ToList();
+
+    var allEntries = await db.TimesheetEntries
+        .Where(e => weekIds.Contains(e.TimesheetWeekId))
+        .ToListAsync();
+
+    var projects    = await db.Projects.ToListAsync();
+    var departments = await db.Departments.ToListAsync();
+    var users       = await db.Users.Where(u => u.IsActive).ToListAsync();
+
+    var totalWorked    = allEntries.Sum(e => e.Hours);
+    var totalAllocated = allWeeks.Sum(w => w.AllocatedHours);
+    var projectHours   = allEntries.Where(e => e.WorkType == "Project").Sum(e => e.Hours);
+    var supportHours   = allEntries.Where(e => e.WorkType == "DepartmentSupport").Sum(e => e.Hours);
+    var trainingHours  = allEntries.Where(e => e.WorkType == "Training").Sum(e => e.Hours);
+    var otherHours     = allEntries.Where(e => e.WorkType == "Other").Sum(e => e.Hours);
+    var adminHours     = allEntries.Where(e => e.WorkType == "Admin").Sum(e => e.Hours);
+    var reportingHours = allEntries.Where(e => e.WorkType == "Reporting").Sum(e => e.Hours);
+
+    // Project split (outer ring detail)
+    var projectSplit = allEntries
+        .Where(e => e.WorkType == "Project" && e.ProjectId != null)
+        .GroupBy(e => e.ProjectId)
+        .Select(g =>
+        {
+            var p = projects.FirstOrDefault(x => x.ProjectId == g.Key);
+            return new { name = p?.ProjectName ?? "Unknown", hours = g.Sum(e => e.Hours) };
+        })
+        .OrderByDescending(x => x.hours)
+        .ToList();
+
+    // Department support split (outer ring detail)
+    var trainingSplit = trainingHours > 0
+        ? new[] { new { name = "Training 📚", hours = trainingHours } }.ToList()
+        : new List<object>().Select(x => new { name = "", hours = 0m }).ToList();
+
+    var departmentSplit = allEntries
+        .Where(e => e.WorkType == "DepartmentSupport" && e.DepartmentId != null)
+        .GroupBy(e => e.DepartmentId)
+        .Select(g =>
+        {
+            var d = departments.FirstOrDefault(x => x.DepartmentId == g.Key);
+            return new { name = d?.DepartmentName ?? "Unknown", hours = g.Sum(e => e.Hours) };
+        })
+        .OrderByDescending(x => x.hours)
+        .ToList();
+
+    // Weekly trend (hours worked per week start date)
+    var weeklyTrend = allWeeks
+        .GroupBy(w => w.WeekStartDate.ToString("yyyy-MM-dd"))
+        .Select(g =>
+        {
+            var wIds   = g.Select(w => w.TimesheetWeekId).ToList();
+            var wHours = allEntries.Where(e => wIds.Contains(e.TimesheetWeekId)).Sum(e => e.Hours);
+            var wAlloc = g.Sum(w => w.AllocatedHours);
+            return new { weekStart = g.Key, worked = wHours, allocated = wAlloc };
+        })
+        .OrderBy(x => x.weekStart)
+        .ToList();
+
+    // Per-person summary
+    var perPerson = users.Select(u =>
+    {
+        var uWeekIds = allWeeks.Where(w => w.UserId == u.UserId).Select(w => w.TimesheetWeekId).ToList();
+        var uEntries = allEntries.Where(e => uWeekIds.Contains(e.TimesheetWeekId)).ToList();
+        return new
+        {
+            u.UserId,
+            u.FullName,
+            worked  = uEntries.Sum(e => e.Hours),
+            project = uEntries.Where(e => e.WorkType == "Project").Sum(e => e.Hours),
+            support = uEntries.Where(e => e.WorkType == "DepartmentSupport").Sum(e => e.Hours)
+        };
+    })
+    .Where(x => x.worked > 0)
+    .OrderByDescending(x => x.worked)
+    .ToList();
+
+    // ── Cost data ──────────────────────────────────────────────────────────
+    var costQuery = db.CostReports
+        .Where(c => c.RequisitionDate >= dateFrom && c.RequisitionDate <= dateTo);
+    if (filteredUserIds != null && filteredUserIds.Count == 1)
+        costQuery = costQuery.Where(c => c.CreatedByUserId == filteredUserIds[0]);
+    else if (filteredUserIds != null && filteredUserIds.Count > 1)
+        costQuery = costQuery.Where(c => c.CreatedByUserId != null && filteredUserIds.Contains(c.CreatedByUserId!.Value));
+    var costs = await costQuery.ToListAsync();
+
+    var totalCost  = costs.Sum(c => c.Amount);
+    var capexTotal = costs.Where(c => c.CostType == "CAPEX").Sum(c => c.Amount);
+    var opexTotal  = costs.Where(c => c.CostType == "OPEX").Sum(c => c.Amount);
+
+    // Account 13701 spend — check all three account fields since the column
+    // used depends on cost type: OPEX uses OpexAccountNumber, CAPEX uses
+    // InternalAccountNumber, and AccountCode is the general field.
+    var acct13701 = costs
+        .Where(c => c.AccountCode         == "13701" ||
+                    c.InternalAccountNumber == "13701" ||
+                    c.OpexAccountNumber     == "13701")
+        .Sum(c => c.Amount);
+
+    // Spend by supplier (top 10)
+    var bySupplier = costs
+        .Where(c => !string.IsNullOrWhiteSpace(c.SupplierName))
+        .GroupBy(c => c.SupplierName!)
+        .Select(g => new { name = g.Key, amount = g.Sum(c => c.Amount) })
+        .OrderByDescending(x => x.amount)
+        .Take(10)
+        .ToList();
+
+    // Spend by project
+    var byProject = costs
+        .Where(c => c.ProjectId != null)
+        .GroupBy(c => c.ProjectId)
+        .Select(g =>
+        {
+            var p = projects.FirstOrDefault(x => x.ProjectId == g.Key);
+            return new { name = p?.ProjectName ?? "Unknown", amount = g.Sum(c => c.Amount) };
+        })
+        .OrderByDescending(x => x.amount)
+        .ToList();
+
+    // Spend by account code — combine all three account fields so OPEX account
+    // codes (OpexAccountNumber) and CAPEX order codes (InternalAccountNumber)
+    // all appear in the chart alongside the general AccountCode field.
+    var byAccount = costs
+        .SelectMany(c =>
+        {
+            var entries = new List<(string code, decimal amount)>();
+            var code = c.AccountCode         ?? c.OpexAccountNumber ?? c.InternalAccountNumber;
+            if (!string.IsNullOrWhiteSpace(code))
+                entries.Add((code, c.Amount));
+            return entries;
+        })
+        .GroupBy(x => x.code)
+        .Select(g => new { code = g.Key, amount = g.Sum(x => x.amount) })
+        .OrderByDescending(x => x.amount)
+        .Take(10)
+        .ToList();
+
+    // Monthly cost trend
+    var costTrend = costs
+        .GroupBy(c => c.RequisitionDate.ToString("yyyy-MM"))
+        .Select(g => new { month = g.Key, amount = g.Sum(c => c.Amount) })
+        .OrderBy(x => x.month)
+        .ToList();
+
+    // ── Insights ───────────────────────────────────────────────────────────
+    var mostSupportDept  = departmentSplit.FirstOrDefault();
+    var mostProjectHours = projectSplit.FirstOrDefault();
+    var topSupplier      = bySupplier.FirstOrDefault();
+    var utilisationPct   = totalAllocated > 0
+        ? Math.Round((totalWorked / totalAllocated) * 100, 1) : 0;
+    var projectPct       = totalWorked > 0
+        ? Math.Round((projectHours / totalWorked) * 100, 1) : 0;
+    var supportPct       = totalWorked > 0
+        ? Math.Round((supportHours / totalWorked) * 100, 1) : 0;
+
+    // Who worked the most hours
+    var topWorker = perPerson.FirstOrDefault();
+
+    // ── Holidays (filtered by userId if supplied) ─────────────────────────────
+    var holidayQuery = db.HolidayRequests
+        .Where(h => h.Status == "Booked" && h.StartDate <= dateTo && h.EndDate >= dateFrom);
+    if (filteredUserIds != null)
+        holidayQuery = holidayQuery.Where(h => filteredUserIds.Contains(h.UserId));
+
+    var holidays = await holidayQuery
+        .Join(db.Users, h => h.UserId, u => u.UserId,
+            (h, u) => new
+            {
+                h.HolidayRequestId,
+                h.UserId,
+                FullName = u.FullName,
+                h.StartDate,
+                h.EndDate,
+                h.HoursPerDay,
+                h.IsHalfDay,
+                h.UsesExtraHoursWorked,
+                h.Notes
+            })
+        .OrderBy(h => h.StartDate)
+        .ToListAsync();
+
+    var holidayCount = holidays.Count;
+
+    // ── Extra hours ledger (filtered by userId if supplied) ────────────────────
+    var extraQuery = db.ExtraHoursLedger.AsQueryable();
+    if (filteredUserIds != null)
+        extraQuery = extraQuery.Where(e => filteredUserIds.Contains(e.UserId));
+
+    var extraHours = await extraQuery
+        .Join(db.Users, e => e.UserId, u => u.UserId,
+            (e, u) => new
+            {
+                e.ExtraHoursLedgerId,
+                e.UserId,
+                FullName = u.FullName,
+                e.EntryDate,
+                e.Hours,
+                e.EntryType,
+                e.Reason
+            })
+        .OrderByDescending(e => e.EntryDate)
+        .ToListAsync();
+
+    var extraHoursBalance = extraHours.Sum(e => e.Hours);
+
+    return Results.Ok(new
+    {
+        from = dateFrom,
+        to   = dateTo,
+
+        // Time summary
+        totalWorked,
+        totalAllocated,
+        utilisationPct,
+        projectHours,
+        supportHours,
+        trainingHours,
+        otherHours,
+        adminHours,
+        reportingHours,
+        projectPct,
+        supportPct,
+
+        // Splits for donut chart
+        projectSplit,
+        departmentSplit,
+
+        // Trend
+        weeklyTrend,
+        perPerson,
+
+        // Cost summary
+        totalCost,
+        capexTotal,
+        opexTotal,
+        acct13701,
+        bySupplier,
+        byProject,
+        byAccount,
+        costTrend,
+        costCount = costs.Count,
+
+        // Holidays and extra hours (scoped by userId or all)
+        holidayCount,
+        holidays,
+        extraHoursBalance,
+        extraHours,
+
+        // Insights strings
+        insights = new
+        {
+            utilisation  = $"Team utilisation is {utilisationPct}% for the selected period.",
+            projectSplit = projectHours > 0 && supportHours > 0
+                ? $"{projectPct}% of hours on projects, {supportPct}% on department support."
+                : "No timesheet hours recorded yet.",
+            topProject   = mostProjectHours != null
+                ? $"Most project hours: {mostProjectHours.name} ({mostProjectHours.hours:F1}h)."
+                : "No project hours recorded.",
+            topSupport   = mostSupportDept != null
+                ? $"Largest department support: {mostSupportDept.name} ({mostSupportDept.hours:F1}h)."
+                : "No department support hours recorded.",
+            topSupplier  = topSupplier != null
+                ? $"Largest supplier spend: {topSupplier.name} (£{topSupplier.amount:N2})."
+                : "No supplier spend recorded.",
+            acct13701Msg = $"Account 13701 spend: £{acct13701:N2}.",
+            capexVsOpex  = totalCost > 0
+                ? $"CAPEX £{capexTotal:N2} ({(capexTotal/totalCost*100):F0}%) / OPEX £{opexTotal:N2} ({(opexTotal/totalCost*100):F0}%)."
+                : "No cost data for period.",
+            holidayMsg   = $"{holidayCount} holiday booking(s) in the period.",
+            extraMsg     = $"Extra hours balance: {extraHoursBalance:F2}h."
+        }
+    });
+});
+
+app.MapGet("/api/dashboard/team-report", async (DateTime? from, DateTime? to, string? userIds, AppDbContext db) =>
+{
+    var dateTo = (to ?? DateTime.UtcNow.Date).Date;
+    var dateFrom = (from ?? dateTo.AddMonths(-1)).Date;
+
+    var selectedUserIds = ParseUserIds(userIds);
+
+    if (!selectedUserIds.Any())
+    {
+        selectedUserIds = await db.Users
+            .Where(u => u.IsActive)
+            .Select(u => u.UserId)
+            .ToListAsync();
+    }
+
+    var selectedUsers = await db.Users
+        .Where(u => selectedUserIds.Contains(u.UserId))
+        .OrderBy(u => u.FullName)
+        .ToListAsync();
+
+    var weeks = await db.TimesheetWeeks
+        .Where(w => selectedUserIds.Contains(w.UserId) && w.WeekStartDate >= dateFrom && w.WeekStartDate <= dateTo)
+        .OrderBy(w => w.WeekStartDate)
+        .ToListAsync();
+
+    var weekIds = weeks.Select(w => w.TimesheetWeekId).ToList();
+
+    var entries = await db.TimesheetEntries
+        .Where(e => weekIds.Contains(e.TimesheetWeekId))
+        .ToListAsync();
+
+    var projects = await db.Projects.ToListAsync();
+    var departments = await db.Departments.ToListAsync();
+
+    var totalWorked = entries.Sum(e => e.Hours);
+    var totalAllocated = weeks.Sum(w => w.AllocatedHours);
+    var projectHours = entries.Where(e => e.WorkType == "Project").Sum(e => e.Hours);
+    var supportHours = entries.Where(e => e.WorkType == "DepartmentSupport").Sum(e => e.Hours);
+
+    var holidays = await db.HolidayRequests
+        .Where(h => selectedUserIds.Contains(h.UserId) && h.Status == "Booked" && h.StartDate <= dateTo && h.EndDate >= dateFrom)
+        .Join(db.Users,
+            h => h.UserId,
+            u => u.UserId,
+            (h, u) => new
+            {
+                h.HolidayRequestId,
+                h.UserId,
+                u.FullName,
+                h.StartDate,
+                h.EndDate,
+                h.HoursPerDay,
+                h.IsHalfDay,
+                h.UsesExtraHoursWorked,
+                h.Status,
+                h.Notes
+            })
+        .ToListAsync();
+
+    var extraHoursLedger = await db.ExtraHoursLedger
+        .Where(e => selectedUserIds.Contains(e.UserId) && e.EntryDate >= dateFrom && e.EntryDate <= dateTo)
+        .Join(db.Users,
+            e => e.UserId,
+            u => u.UserId,
+            (e, u) => new
+            {
+                e.ExtraHoursLedgerId,
+                e.UserId,
+                u.FullName,
+                e.EntryDate,
+                e.Hours,
+                e.EntryType,
+                e.Reason,
+                e.RelatedHolidayRequestId,
+                e.CreatedAt
+            })
+        .OrderByDescending(e => e.EntryDate)
+        .ToListAsync();
+
+    var projectSplit = entries
+        .Where(e => e.ProjectId != null)
+        .GroupJoin(projects,
+            e => e.ProjectId,
+            p => p.ProjectId,
+            (e, pGroup) => new
+            {
+                name = pGroup.FirstOrDefault()?.ProjectName ?? "Unknown project",
+                e.Hours
+            })
+        .GroupBy(x => x.name)
+        .Select(g => new { name = g.Key, hours = g.Sum(x => x.Hours) })
+        .OrderByDescending(x => x.hours)
+        .ToList();
+
+    var departmentSplit = entries
+        .Where(e => e.DepartmentId != null)
+        .GroupJoin(departments,
+            e => e.DepartmentId,
+            d => d.DepartmentId,
+            (e, dGroup) => new
+            {
+                name = dGroup.FirstOrDefault()?.DepartmentName ?? "Unknown department",
+                e.Hours
+            })
+        .GroupBy(x => x.name)
+        .Select(g => new { name = g.Key, hours = g.Sum(x => x.Hours) })
+        .OrderByDescending(x => x.hours)
+        .ToList();
+
+    var entryLedger = entries
+        .GroupJoin(weeks,
+            e => e.TimesheetWeekId,
+            w => w.TimesheetWeekId,
+            (e, weekGroup) => new { Entry = e, Week = weekGroup.FirstOrDefault() })
+        .GroupJoin(selectedUsers,
+            ew => ew.Week != null ? ew.Week.UserId : 0,
+            u => u.UserId,
+            (ew, userGroup) => new
+            {
+                ew.Entry.TimesheetEntryId,
+                ew.Entry.EntryDate,
+                UserName = userGroup.FirstOrDefault()?.FullName ?? "",
+                ew.Entry.WorkType,
+                ew.Entry.ProjectId,
+                ProjectName = projects.FirstOrDefault(p => p.ProjectId == ew.Entry.ProjectId)?.ProjectName ?? "",
+                ew.Entry.DepartmentId,
+                DepartmentName = departments.FirstOrDefault(d => d.DepartmentId == ew.Entry.DepartmentId)?.DepartmentName ?? "",
+                ew.Entry.Hours,
+                ew.Entry.Notes,
+                ew.Entry.CreatedAt
+            })
+        .OrderBy(x => x.EntryDate)
+        .ToList();
+
+    return Results.Ok(new
+    {
+        from = dateFrom,
+        to = dateTo,
+        users = selectedUsers.Select(u => new { u.UserId, u.FullName, u.Username, u.DepartmentId }),
+        totalWorked,
+        totalAllocated,
+        utilisationPercent = totalAllocated > 0 ? Math.Round((totalWorked / totalAllocated) * 100, 1) : 0,
+        projectHours,
+        supportHours,
+        projectPercent = totalWorked > 0 ? Math.Round((projectHours / totalWorked) * 100, 1) : 0,
+        supportPercent = totalWorked > 0 ? Math.Round((supportHours / totalWorked) * 100, 1) : 0,
+        holidayCount = holidays.Count,
+        holidays,
+        extraHoursBalance = extraHoursLedger.Sum(e => e.Hours),
+        extraHoursLedger,
+        projectSplit,
+        departmentSplit,
+        entryLedger,
+        timesheetEntryLedger = entryLedger
+    });
+});
+
+app.MapGet("/api/dashboard/department", async (AppDbContext db) =>
+{
+    var weeks = await db.TimesheetWeeks
+        .OrderByDescending(w => w.WeekStartDate)
+        .Take(100)
+        .ToListAsync();
+
+    var weekIds = weeks.Select(w => w.TimesheetWeekId).ToList();
+
+    var entries = await db.TimesheetEntries
+        .Where(e => weekIds.Contains(e.TimesheetWeekId))
+        .ToListAsync();
+
+    var totalWorked = entries.Sum(e => e.Hours);
+    var totalAllocated = weeks.Sum(w => w.AllocatedHours);
+    var projectHours = entries.Where(e => e.WorkType == "Project").Sum(e => e.Hours);
+    var supportHours = entries.Where(e => e.WorkType == "DepartmentSupport").Sum(e => e.Hours);
+
+    var activeHolidays = await db.HolidayRequests
+        .Where(h => h.Status == "Booked")
+        .Join(db.Users,
+            h => h.UserId,
+            u => u.UserId,
+            (h, u) => new
+            {
+                h.HolidayRequestId,
+                h.UserId,
+                u.FullName,
+                h.StartDate,
+                h.EndDate,
+                h.HoursPerDay,
+                h.IsHalfDay,
+                h.UsesExtraHoursWorked
+            })
+        .OrderBy(h => h.StartDate)
+        .ToListAsync();
+
+    return Results.Ok(new
+    {
+        totalWorked,
+        totalAllocated,
+        utilisationPercent = totalAllocated > 0 ? Math.Round((totalWorked / totalAllocated) * 100, 1) : 0,
+        projectHours,
+        supportHours,
+        projectPercent = totalWorked > 0 ? Math.Round((projectHours / totalWorked) * 100, 1) : 0,
+        supportPercent = totalWorked > 0 ? Math.Round((supportHours / totalWorked) * 100, 1) : 0,
+        activeHolidayCount = activeHolidays.Count,
+        activeHolidays
+    });
+});
+
+
+// ============================================================
+// COST UPDATE
+// ============================================================
+
+app.MapPost("/api/costs/reports/update", async (CostReportUpdateRequest request, ClaimsPrincipal userClaims, AppDbContext db) =>
+{
+    var report = await db.CostReports.FirstOrDefaultAsync(c => c.CostReportId == request.CostReportId);
+    if (report == null)
+        return Results.BadRequest(new { success = false, message = "Cost report not found." });
+
+    report.CostType          = request.CostType;
+    report.RequisitionNumber = request.RequisitionNumber ?? "N/A";
+    report.RequisitionDate   = request.RequisitionDate;
+    report.SupplierName      = request.SupplierName;
+    report.Amount            = request.Amount;
+    report.ProjectId         = request.ProjectId;
+    report.AccountCode       = request.AccountCode;
+    report.DepartmentId      = request.DepartmentId;
+    report.Notes             = request.Notes;
+
+    // Enforce CK_CostReports_CAPEX_OPEX_Logic constraint:
+    // CAPEX: InternalAccountNumber NOT NULL, OpexAccountNumber NULL, CostCentreCode NULL
+    // OPEX:  OpexAccountNumber NOT NULL, CostCentreCode NOT NULL, InternalAccountNumber NULL
+    if (request.CostType == "CAPEX")
+    {
+        report.InternalAccountNumber = request.InternalAccountNumber;
+        report.OpexAccountNumber     = null;
+        report.CostCentreCode        = null;
+    }
+    else
+    {
+        report.InternalAccountNumber = null;
+        report.OpexAccountNumber     = !string.IsNullOrWhiteSpace(request.OpexAccountNumber)
+            ? request.OpexAccountNumber
+            : request.AccountCode;   // fall back to AccountCode if OpexAccountNumber blank
+        report.CostCentreCode        = !string.IsNullOrWhiteSpace(request.CostCentreCode)
+            ? request.CostCentreCode
+            : "78";                  // fallback cost centre to avoid NULL violation
+    }
+
+    await db.SaveChangesAsync();
+    return Results.Ok(new { success = true, message = "Cost report updated." });
+});
+
+// ============================================================
+// MANAGER MESSAGE
+// ============================================================
+
+app.MapGet("/api/admin/manager-message", async (AppDbContext db) =>
+{
+    var setting = await db.AppSettings.FirstOrDefaultAsync(s => s.SettingKey == "ManagerMessage");
+    return Results.Ok(new { message = setting?.SettingValue ?? "Never Waste a Journey" });
+});
+
+app.MapPost("/api/admin/manager-message/save", async (ManagerMessageRequest request, AppDbContext db) =>
+{
+    var setting = await db.AppSettings.FirstOrDefaultAsync(s => s.SettingKey == "ManagerMessage");
+    if (setting == null)
+    {
+        db.AppSettings.Add(new AppSetting { SettingKey = "ManagerMessage", SettingValue = request.Message ?? "" });
+    }
+    else
+    {
+        setting.SettingValue = request.Message ?? "";
+    }
+    await db.SaveChangesAsync();
+    return Results.Ok(new { success = true, message = "Manager message saved." });
+});
+
+// ============================================================
+// USER MANAGEMENT (Admin)
+// ============================================================
+
+app.MapGet("/api/admin/users", async (AppDbContext db) =>
+{
+    var users     = await db.Users.OrderBy(u => u.FullName).ToListAsync();
+    var userRoles = await db.UserRoles.ToListAsync();
+    var roles     = await db.Roles.ToListAsync();
+
+    var result = users.Select(u =>
+    {
+        var roleNames = userRoles
+            .Where(ur => ur.UserId == u.UserId)
+            .Join(roles, ur => ur.RoleId, r => r.RoleId, (ur, r) => r.RoleName)
+            .ToList();
+        return new { u.UserId, u.Username, u.FullName, u.Email, u.DepartmentId, u.WorkingPatternId, u.IsActive, u.CreatedAt, Roles = roleNames };
+    }).ToList();
+
+    return Results.Ok(result);
+});
+
+app.MapGet("/api/admin/roles", async (AppDbContext db) =>
+{
+    return Results.Ok(await db.Roles.OrderBy(r => r.RoleName).ToListAsync());
+});
+
+app.MapPost("/api/admin/users/create", async (CreateUserRequest request, AppDbContext db) =>
+{
+    if (string.IsNullOrWhiteSpace(request.Username)) return Results.BadRequest(new { success = false, message = "Username is required." });
+    if (string.IsNullOrWhiteSpace(request.FullName)) return Results.BadRequest(new { success = false, message = "Full name is required." });
+    if (string.IsNullOrWhiteSpace(request.Password)) return Results.BadRequest(new { success = false, message = "Password is required." });
+    if (await db.Users.AnyAsync(u => u.Username == request.Username))
+        return Results.BadRequest(new { success = false, message = $"Username '{request.Username}' is already taken." });
+
+    var user = new User
+    {
+        Username = request.Username.Trim(), FullName = request.FullName.Trim(),
+        Email = request.Email?.Trim(), PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.Password),
+        DepartmentId = request.DepartmentId, WorkingPatternId = request.WorkingPatternId,
+        SalaryNumber = request.SalaryNumber?.Trim(), HourlyRate = request.HourlyRate,
+        IsActive = true, CreatedAt = DateTime.UtcNow
+    };
+    db.Users.Add(user);
+    await db.SaveChangesAsync();
+
+    var allRoles = await db.Roles.ToListAsync();
+    foreach (var roleName in request.Roles ?? new List<string>())
+    {
+        var role = allRoles.FirstOrDefault(r => string.Equals(r.RoleName, roleName, StringComparison.OrdinalIgnoreCase));
+        if (role != null) db.UserRoles.Add(new UserRole { UserId = user.UserId, RoleId = role.RoleId });
+    }
+    await db.SaveChangesAsync();
+    return Results.Ok(new { success = true, message = "User created.", user.UserId });
+});
+
+app.MapGet("/api/admin/users/{userId:int}", async (int userId, AppDbContext db) =>
+{
+    var user = await db.Users.FirstOrDefaultAsync(u => u.UserId == userId);
+    if (user == null) return Results.NotFound(new { success = false, message = "User not found." });
+    var roleNames = await db.UserRoles.Where(ur => ur.UserId == userId)
+        .Join(db.Roles, ur => ur.RoleId, r => r.RoleId, (ur, r) => r.RoleName)
+        .ToListAsync();
+    return Results.Ok(new {
+        user.UserId, user.Username, user.FullName, user.Email,
+        user.DepartmentId, user.WorkingPatternId, user.SalaryNumber, user.HourlyRate,
+        user.IsActive, roles = roleNames
+    });
+});
+
+app.MapPost("/api/admin/users/update", async (UpdateUserRequest request, AppDbContext db) =>
+{    var user = await db.Users.FirstOrDefaultAsync(u => u.UserId == request.UserId);
+    if (user == null) return Results.BadRequest(new { success = false, message = "User not found." });
+    if (string.IsNullOrWhiteSpace(request.FullName)) return Results.BadRequest(new { success = false, message = "Full name is required." });
+
+    if (!string.IsNullOrWhiteSpace(request.Username))
+    {
+        if (await db.Users.AnyAsync(u => u.Username == request.Username && u.UserId != request.UserId))
+            return Results.BadRequest(new { success = false, message = $"Username '{request.Username}' is already taken." });
+        user.Username = request.Username.Trim();
+    }
+    user.FullName = request.FullName.Trim(); user.Email = request.Email?.Trim();
+    user.DepartmentId = request.DepartmentId; user.WorkingPatternId = request.WorkingPatternId; user.IsActive = request.IsActive;
+    user.SalaryNumber = request.SalaryNumber?.Trim(); user.HourlyRate = request.HourlyRate;
+    if (!string.IsNullOrWhiteSpace(request.Password)) user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.Password);
+
+    var existing = await db.UserRoles.Where(ur => ur.UserId == user.UserId).ToListAsync();
+    db.UserRoles.RemoveRange(existing);
+    var allRoles = await db.Roles.ToListAsync();
+    foreach (var roleName in request.Roles ?? new List<string>())
+    {
+        var role = allRoles.FirstOrDefault(r => string.Equals(r.RoleName, roleName, StringComparison.OrdinalIgnoreCase));
+        if (role != null) db.UserRoles.Add(new UserRole { UserId = user.UserId, RoleId = role.RoleId });
+    }
+    await db.SaveChangesAsync();
+    return Results.Ok(new { success = true, message = "User updated." });
+});
+
+app.MapPost("/api/admin/users/deactivate", async (UserIdRequest request, AppDbContext db) =>
+{
+    var user = await db.Users.FirstOrDefaultAsync(u => u.UserId == request.UserId);
+    if (user == null) return Results.BadRequest(new { success = false, message = "User not found." });
+    user.IsActive = false; await db.SaveChangesAsync();
+    return Results.Ok(new { success = true, message = "User deactivated." });
+});
+
+app.MapPost("/api/admin/users/reactivate", async (UserIdRequest request, AppDbContext db) =>
+{
+    var user = await db.Users.FirstOrDefaultAsync(u => u.UserId == request.UserId);
+    if (user == null) return Results.BadRequest(new { success = false, message = "User not found." });
+    user.IsActive = true; await db.SaveChangesAsync();
+    return Results.Ok(new { success = true, message = "User reactivated." });
+});
+
+app.MapPost("/api/admin/users/reset-password", async (ResetPasswordRequest request, AppDbContext db) =>
+{
+    if (string.IsNullOrWhiteSpace(request.NewPassword)) return Results.BadRequest(new { success = false, message = "Password required." });
+    var user = await db.Users.FirstOrDefaultAsync(u => u.UserId == request.UserId);
+    if (user == null) return Results.BadRequest(new { success = false, message = "User not found." });
+    user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.NewPassword);
+    await db.SaveChangesAsync();
+    return Results.Ok(new { success = true, message = "Password reset." });
+});
+
+
+// ============================================================
+// COST REPORT — DELETE
+// ============================================================
+
+app.MapPost("/api/costs/reports/delete", async (DeleteCostReportRequest request, AppDbContext db) =>
+{
+    var report = await db.CostReports.FirstOrDefaultAsync(c => c.CostReportId == request.CostReportId);
+    if (report == null)
+        return Results.BadRequest(new { success = false, message = "Cost report not found." });
+
+    db.CostReports.Remove(report);
+    await db.SaveChangesAsync();
+    return Results.Ok(new { success = true, message = "Cost report deleted." });
+});
+
+// ============================================================
+// MISSING ENDPOINTS
+// ============================================================
+
+app.MapPost("/api/admin/user-holiday-groups/save", async (SaveUserHolidayGroupAssignmentsRequest request, AppDbContext db) =>
+{
+    if (request.Assignments == null || !request.Assignments.Any())
+        return Results.BadRequest(new { success = false, message = "No assignments provided." });
+    var valid    = request.Assignments.Where(a => a.UserId > 0).ToList();
+    if (!valid.Any()) return Results.BadRequest(new { success = false, message = "No valid user IDs." });
+    var userIds  = valid.Select(a => a.UserId).Distinct().ToList();
+    var existing = await db.HolidayGroupUsers.Where(g => userIds.Contains(g.UserId)).ToListAsync();
+    db.HolidayGroupUsers.RemoveRange(existing);
+    await db.SaveChangesAsync();
+    foreach (var a in valid.Where(a => a.HolidayGroupId > 0))
+    {
+        if (!await db.DepartmentHolidayCaps.AnyAsync(c => c.DepartmentHolidayCapId == a.HolidayGroupId && c.IsActive)) continue;
+        db.HolidayGroupUsers.Add(new HolidayGroupUser { DepartmentHolidayCapId = a.HolidayGroupId, UserId = a.UserId, IsActive = true, CreatedAt = DateTime.UtcNow });
+    }
+    await db.SaveChangesAsync();
+    return Results.Ok(new { success = true, message = "Assignments saved." });
+});
+
+app.MapGet("/api/admin/audit-log", async (AppDbContext db, string? entityType, string? action, int? userId, int take = 100, int skip = 0) =>
+{
+    var query = db.AuditLog.AsQueryable();
+    if (!string.IsNullOrWhiteSpace(entityType)) query = query.Where(a => a.EntityType == entityType);
+    if (!string.IsNullOrWhiteSpace(action))     query = query.Where(a => a.Action     == action);
+    if (userId.HasValue)                         query = query.Where(a => a.UserId     == userId.Value);
+    var total = await query.CountAsync();
+    var rows  = await query.OrderByDescending(a => a.CreatedAt).Skip(skip).Take(Math.Min(take,500)).ToListAsync();
+    return Results.Ok(new { total, rows });
+});
+
+app.MapGet("/api/settings/target-utilisation", async (AppDbContext db) =>
+{
+    var s = await db.AppSettings.FirstOrDefaultAsync(x => x.SettingKey == "TargetUtilisation");
+    var v = s != null && decimal.TryParse(s.SettingValue, out var d) ? d : 75m;
+    return Results.Ok(new { targetUtilisation = v });
+});
+
+app.MapPost("/api/settings/target-utilisation", async (TargetUtilisationRequest request, AppDbContext db) =>
+{
+    if (request.Value < 1 || request.Value > 100)
+        return Results.BadRequest(new { success = false, message = "Value must be between 1 and 100." });
+    var s = await db.AppSettings.FirstOrDefaultAsync(x => x.SettingKey == "TargetUtilisation");
+    if (s == null) db.AppSettings.Add(new AppSetting { SettingKey = "TargetUtilisation", SettingValue = request.Value.ToString() });
+    else           s.SettingValue = request.Value.ToString();
+    await db.SaveChangesAsync();
+    return Results.Ok(new { success = true, targetUtilisation = request.Value });
+});
+
+
+// ============================================================
+// SUPPLIERS — search endpoint for typeahead
+// ============================================================
+
+app.MapGet("/api/costs/suppliers", async (AppDbContext db, string? search) =>
+{
+    var query = db.Suppliers.Where(s => s.IsActive);
+
+    if (!string.IsNullOrWhiteSpace(search))
+    {
+        var term = search.Trim().ToLower();
+        query = query.Where(s => s.SupplierName.ToLower().Contains(term));
+    }
+
+    var results = await query
+        .OrderBy(s => s.SupplierName)
+        .Take(20)
+        .Select(s => new { s.SupplierId, s.SupplierName, s.VendorCode })
+        .ToListAsync();
+
+    return Results.Ok(results);
+});
+
+app.MapPost("/api/costs/suppliers/save", async (SupplierSaveRequest request, AppDbContext db) =>
+{
+    var name = (request.SupplierName ?? "").Trim();
+    if (string.IsNullOrWhiteSpace(name))
+        return Results.BadRequest(new { success = false, message = "Supplier name is required." });
+
+    // Case-insensitive duplicate check
+    var existing = await db.Suppliers
+        .FirstOrDefaultAsync(s => s.SupplierName.ToLower() == name.ToLower());
+    if (existing != null)
+    {
+        // Reactivate if it was soft-deleted; optionally fill a missing vendor code
+        bool changed = false;
+        if (!existing.IsActive) { existing.IsActive = true; changed = true; }
+        if (string.IsNullOrWhiteSpace(existing.VendorCode) && !string.IsNullOrWhiteSpace(request.VendorCode))
+        {
+            existing.VendorCode = request.VendorCode!.Trim();
+            changed = true;
+        }
+        if (changed) await db.SaveChangesAsync();
+        return Results.Ok(new { success = true, supplierId = existing.SupplierId, message = "Supplier already existed.", alreadyExisted = true });
+    }
+
+    var supplier = new Supplier
+    {
+        SupplierName = name,
+        VendorCode   = string.IsNullOrWhiteSpace(request.VendorCode) ? null : request.VendorCode!.Trim(),
+        IsActive     = true,
+        CreatedAt    = DateTime.UtcNow
+    };
+    db.Suppliers.Add(supplier);
+    await db.SaveChangesAsync();
+
+    return Results.Ok(new { success = true, supplierId = supplier.SupplierId, message = "Supplier added.", alreadyExisted = false });
+});
+
+// ============================================================
+// MONTHLY COST IMPORT — drag & drop the two SAP export sheets
+//   basicFile: has Purchase Requisition, Total Value, Supplier, Release Date, PO, Currency, Short Text
+//   accFile:   has Purchase Requisition + Item, Order (internal order), G/L, Cost Center
+//   Join on Purchase Req + Item; match Order to a project's InternalOrderNumber;
+//   skip rows whose requisition already exists (dedup); insert survivors as CAPEX.
+// ============================================================
+app.MapPost("/api/costs/import", async (HttpRequest httpReq, ClaimsPrincipal userClaims, AppDbContext db) =>
+{
+    if (!httpReq.HasFormContentType)
+        return Results.BadRequest(new { success = false, message = "Expected a multipart form with two files." });
+
+    var form = await httpReq.ReadFormAsync();
+    var basicFile = form.Files["basicFile"];
+    var accFile   = form.Files["accFile"];
+    if (basicFile == null || accFile == null)
+        return Results.BadRequest(new { success = false, message = "Both the value sheet and the accounts sheet are required." });
+
+    var loggedInUserId = GetCurrentUserId(userClaims) ?? 1;
+
+    // FX rates (per £1) — non-GBP converted to GBP
+    var fx = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase)
+    { ["GBP"] = 1m, ["EUR"] = 1.1719m, ["USD"] = 1.3431m, ["JPY"] = 216.628m };
+
+    // ---- helpers to read a sheet into header-indexed rows ----
+    static List<Dictionary<string, string>> ReadSheet(Stream s)
+    {
+        using var wb = new ClosedXML.Excel.XLWorkbook(s);
+        var ws = wb.Worksheets.First();
+        var rows = ws.RangeUsed()?.RowsUsed().ToList() ?? new();
+        var result = new List<Dictionary<string, string>>();
+        if (rows.Count == 0) return result;
+        var headers = rows[0].Cells().Select(c => c.GetString().Trim()).ToList();
+        for (int i = 1; i < rows.Count; i++)
+        {
+            var cells = rows[i].Cells(1, headers.Count).ToList();
+            var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            for (int c = 0; c < headers.Count; c++)
+                dict[headers[c]] = c < cells.Count ? cells[c].GetString().Trim() : "";
+            result.Add(dict);
+        }
+        return result;
+    }
+
+    List<Dictionary<string, string>> basicRows, accRows;
+    try
+    {
+        using var bs = basicFile.OpenReadStream(); basicRows = ReadSheet(bs);
+        using var acs = accFile.OpenReadStream();  accRows   = ReadSheet(acs);
+    }
+    catch (Exception ex)
+    {
+        return Results.BadRequest(new { success = false, message = "Could not read the spreadsheets: " + ex.Message });
+    }
+
+    // Detect which uploaded file is which (accounts sheet has an 'Order' and 'G/L Account' column)
+    bool BasicLooksLikeAcc(List<Dictionary<string,string>> r) =>
+        r.Count > 0 && (r[0].ContainsKey("Order") || r[0].ContainsKey("G/L Account"));
+    if (BasicLooksLikeAcc(basicRows) && !BasicLooksLikeAcc(accRows))
+        (basicRows, accRows) = (accRows, basicRows);   // user dropped them in the other order
+
+    // ---- accounts lookup: (req,item) -> (order, gl, costcentre) ----
+    var acc = new Dictionary<(string, string), (string order, string gl, string cc)>();
+    foreach (var r in accRows)
+    {
+        var req = r.GetValueOrDefault("Purchase Requisition", "").Trim();
+        var item = r.GetValueOrDefault("Item of requisition", "").Trim();
+        if (req == "") continue;
+        acc[(req, item)] = (
+            r.GetValueOrDefault("Order", "").Trim(),
+            r.GetValueOrDefault("G/L Account", "").Trim(),
+            r.GetValueOrDefault("Cost Center", "").Trim()
+        );
+    }
+
+    // ---- projects by internal order ----
+    var projects = await db.Projects.ToListAsync();
+    var projectByOrder = projects
+        .Where(p => !string.IsNullOrWhiteSpace(p.InternalOrderNumber))
+        .GroupBy(p => p.InternalOrderNumber!.Trim())
+        .ToDictionary(g => g.Key, g => g.First());
+
+    // ---- dedup sets ----
+    // Dedup by a requisition tag we embed in Notes, so it's independent of what
+    // goes in RequisitionNumber (which stores the PO for readability). Any cost
+    // whose Notes already contains [req:NNN] means that requisition is recorded.
+    var existingNotes = await db.CostReports
+        .Where(c => c.Notes != null)
+        .Select(c => c.Notes!)
+        .ToListAsync();
+    var existingReqTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    foreach (var n in existingNotes)
+    {
+        var m = System.Text.RegularExpressions.Regex.Matches(n, @"\[req:([^\]]+)\]");
+        foreach (System.Text.RegularExpressions.Match mm in m)
+            existingReqTags.Add(mm.Groups[1].Value.Trim());
+    }
+    // Also treat any requisition already sitting in RequisitionNumber as recorded,
+    // so manually-added costs that used the req number still dedup.
+    var existingReqs = (await db.CostReports
+        .Where(c => c.RequisitionNumber != null)
+        .Select(c => c.RequisitionNumber!)
+        .ToListAsync())
+        .Select(x => x.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    var suppliers = await db.Suppliers.ToListAsync();
+    var supplierNames = suppliers.Select(s => s.SupplierName.ToLower()).ToHashSet();
+
+    int imported = 0, skippedDup = 0, skippedNoProject = 0, skippedNoValue = 0, converted = 0, suppliersAdded = 0;
+    decimal importedTotal = 0;
+    var reqsSeenThisRun = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    var perProject = new Dictionary<string, (int count, decimal total)>();
+
+    DateTime ParseDate(string s)
+    {
+        if (DateTime.TryParse(s, out var d)) return d.Date;
+        if (s.Length == 8 && int.TryParse(s, out _))
+            return new DateTime(int.Parse(s[..4]), int.Parse(s.Substring(4,2)), int.Parse(s.Substring(6,2)));
+        return DateTime.UtcNow.Date;
+    }
+
+    foreach (var b in basicRows)
+    {
+        var req = b.GetValueOrDefault("Purchase Requisition", "").Trim();
+        var item = b.GetValueOrDefault("Item of requisition", "").Trim();
+        if (req == "") continue;
+
+        // value
+        var rawVal = b.GetValueOrDefault("Total Value", "").Replace(",", "").Trim();
+        if (!decimal.TryParse(rawVal, out var amount) || amount == 0) { skippedNoValue++; continue; }
+
+        // must join to accounts sheet for the order
+        if (!acc.TryGetValue((req, item), out var a)) { skippedNoProject++; continue; }
+        var order = a.order;
+        if (string.IsNullOrWhiteSpace(order) || !projectByOrder.TryGetValue(order, out var project))
+        { skippedNoProject++; continue; }
+
+        // dedup on requisition (tag in Notes, req in RequisitionNumber, or already this run)
+        if (existingReqTags.Contains(req) || existingReqs.Contains(req) || reqsSeenThisRun.Contains(req)) { skippedDup++; continue; }
+
+        // currency
+        var cur = b.GetValueOrDefault("Currency", "GBP").Trim().ToUpper();
+        if (cur == "") cur = "GBP";
+        var rate = fx.TryGetValue(cur, out var rr) ? rr : 1m;
+        var gbp = Math.Round(amount / rate, 2);
+        var note = b.GetValueOrDefault("Short Text", "");
+        if (cur != "GBP") { note = $"{note} [{cur} {amount:N2} @ {rate}]"; converted++; }
+        note = $"{note} [req:{req}]";   // dedup tag — do not remove
+
+        var supplier = b.GetValueOrDefault("Name of Supplier", "").Trim();
+        var po = b.GetValueOrDefault("Purchase order", "").Trim();
+        var reference = !string.IsNullOrWhiteSpace(po) ? po : req;
+
+        // add supplier if new
+        if (!string.IsNullOrWhiteSpace(supplier) && !supplierNames.Contains(supplier.ToLower()))
+        {
+            db.Suppliers.Add(new Supplier { SupplierName = supplier, IsActive = true, CreatedAt = DateTime.UtcNow });
+            supplierNames.Add(supplier.ToLower());
+            suppliersAdded++;
+        }
+
+        db.CostReports.Add(new CostReport
+        {
+            CostType              = "CAPEX",
+            InternalAccountNumber = order,
+            OpexAccountNumber     = null,
+            CostCentreCode        = null,
+            RequisitionNumber     = reference,
+            RequisitionDate       = ParseDate(b.GetValueOrDefault("Release Date", "")),
+            SupplierName          = string.IsNullOrWhiteSpace(supplier) ? null : supplier,
+            Amount                = gbp,
+            Notes                 = note,
+            ProjectId             = project.ProjectId,
+            CreatedByUserId       = loggedInUserId,
+            CreatedAt             = DateTime.UtcNow
+        });
+
+        reqsSeenThisRun.Add(req);
+        imported++; importedTotal += gbp;
+        var key = $"{project.ProjectName} ({order})";
+        var cur2 = perProject.TryGetValue(key, out var pv) ? pv : (0, 0m);
+        perProject[key] = (cur2.Item1 + 1, cur2.Item2 + gbp);
+    }
+
+    await db.SaveChangesAsync();
+
+    var breakdown = perProject
+        .OrderByDescending(kv => kv.Value.total)
+        .Select(kv => new { project = kv.Key, count = kv.Value.count, total = Math.Round(kv.Value.total, 2) })
+        .ToList();
+
+    return Results.Ok(new
+    {
+        success = true,
+        imported,
+        importedTotal = Math.Round(importedTotal, 2),
+        skippedDuplicate = skippedDup,
+        skippedNoProject,
+        skippedNoValue,
+        currencyConverted = converted,
+        suppliersAdded,
+        breakdown,
+        message = $"Imported {imported} cost line(s) totalling £{importedTotal:N2}. " +
+                  $"Skipped {skippedDup} already-recorded, {skippedNoProject} with no matching project."
+    });
+});
+
+// CHANGE PASSWORD — user can change their own password
+// ============================================================
+
+app.MapPost("/api/auth/change-password", async (ChangePasswordRequest request, AppDbContext db) =>
+{
+    if (string.IsNullOrWhiteSpace(request.Username))
+        return Results.BadRequest(new { success = false, message = "Username is required." });
+    if (string.IsNullOrWhiteSpace(request.CurrentPassword))
+        return Results.BadRequest(new { success = false, message = "Current password is required." });
+    if (string.IsNullOrWhiteSpace(request.NewPassword) || request.NewPassword.Length < 6)
+        return Results.BadRequest(new { success = false, message = "New password must be at least 6 characters." });
+
+    var user = await db.Users.FirstOrDefaultAsync(u => u.Username == request.Username && u.IsActive);
+    if (user == null)
+        return Results.BadRequest(new { success = false, message = "User not found." });
+
+    if (!BCrypt.Net.BCrypt.Verify(request.CurrentPassword, user.PasswordHash))
+        return Results.BadRequest(new { success = false, message = "Current password is incorrect." });
+
+    user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.NewPassword);
+    await db.SaveChangesAsync();
+
+    return Results.Ok(new { success = true, message = "Password changed successfully." });
+});
+
+
+// ============================================================
+// TIMESHEET ENTRIES BY PROJECT — for project detail panel
+// ============================================================
+
+app.MapGet("/api/timesheets/project/{projectId:int}", async (int projectId, AppDbContext db) =>
+{
+    // Return ALL entries for this project — submitted and unsubmitted
+    // so the detail panel shows current work in progress too
+    var entries = await db.TimesheetEntries
+        .Where(e => e.ProjectId == projectId)
+        .Join(db.TimesheetWeeks, e => e.TimesheetWeekId, w => w.TimesheetWeekId,
+            (e, w) => new { e, w })
+        .Join(db.Users, x => x.w.UserId, u => u.UserId,
+            (x, u) => new
+            {
+                x.e.TimesheetEntryId,
+                x.e.EntryDate,
+                x.e.Hours,
+                x.e.Notes,
+                x.w.UserId,
+                FullName  = u.FullName,
+                Submitted = x.w.Submitted
+            })
+        .OrderByDescending(e => e.EntryDate)
+        .ToListAsync();
+
+    return Results.Ok(entries);
+});
+
+
+// ============================================================
+// PRESENCE / AVAILABILITY
+// ============================================================
+
+app.MapGet("/api/presence/types", () => Results.Ok(new[]
+{
+    new { key = "WFH",      label = "Working from home", emoji = "🏠", colour = "#2563eb" },
+    new { key = "Business", label = "Away on business",  emoji = "✈️", colour = "#f59e0b" },
+    new { key = "Sick",     label = "Sick",              emoji = "🤒", colour = "#dc2626" },
+    new { key = "Training", label = "Training",          emoji = "📚", colour = "#7c3aed" },
+    new { key = "OnSite",   label = "On site",           emoji = "🔧", colour = "#0891b2" }
+}));
+
+app.MapGet("/api/presence/team", async (AppDbContext db, DateTime? from, DateTime? to) =>
+{
+    var dateFrom = (from ?? DateTime.UtcNow.Date).Date;
+    var dateTo   = (to   ?? DateTime.UtcNow.Date).Date;
+    var entries  = await db.PresenceEntries
+        .Where(p => p.StartDate <= dateTo && p.EndDate >= dateFrom)
+        .Join(db.Users, p => p.UserId, u => u.UserId,
+            (p, u) => new { p.PresenceEntryId, p.UserId, FullName = u.FullName,
+                            p.StartDate, p.EndDate, p.PresenceType, p.Notes, p.CreatedAt })
+        .OrderBy(p => p.FullName).ThenBy(p => p.StartDate)
+        .ToListAsync();
+    return Results.Ok(entries);
+});
+
+app.MapGet("/api/presence/team/today", async (AppDbContext db) =>
+{
+    var today   = DateTime.UtcNow.Date;
+    var entries = await db.PresenceEntries
+        .Where(p => p.StartDate <= today && p.EndDate >= today)
+        .Join(db.Users, p => p.UserId, u => u.UserId,
+            (p, u) => new { p.PresenceEntryId, p.UserId, FullName = u.FullName,
+                            p.PresenceType, p.Notes, p.StartDate, p.EndDate })
+        .OrderBy(p => p.FullName).ToListAsync();
+    return Results.Ok(entries);
+});
+
+app.MapGet("/api/presence/user/{userId:int}", async (int userId, AppDbContext db, DateTime? from, DateTime? to) =>
+{
+    var dateFrom = (from ?? DateTime.UtcNow.Date.AddDays(-30)).Date;
+    var dateTo   = (to   ?? DateTime.UtcNow.Date.AddDays(60)).Date;
+    var entries  = await db.PresenceEntries
+        .Where(p => p.UserId == userId && p.StartDate <= dateTo && p.EndDate >= dateFrom)
+        .OrderByDescending(p => p.StartDate).ToListAsync();
+    return Results.Ok(entries);
+});
+
+app.MapPost("/api/presence/save", async (SavePresenceRequest request, AppDbContext db) =>
+{
+    if (request.UserId <= 0)
+        return Results.BadRequest(new { success = false, message = "UserId is required." });
+    if (string.IsNullOrWhiteSpace(request.PresenceType))
+        return Results.BadRequest(new { success = false, message = "PresenceType is required." });
+    if (request.StartDate == default || request.EndDate == default)
+        return Results.BadRequest(new { success = false, message = "Start and end dates are required." });
+    if (request.EndDate < request.StartDate)
+        return Results.BadRequest(new { success = false, message = "End date must be on or after start date." });
+
+    var entry = new PresenceEntry
+    {
+        UserId       = request.UserId,
+        StartDate    = request.StartDate.Date,
+        EndDate      = request.EndDate.Date,
+        PresenceType = request.PresenceType.Trim(),
+        Notes        = request.Notes?.Trim(),
+        CreatedAt    = DateTime.UtcNow
+    };
+    db.PresenceEntries.Add(entry);
+    await db.SaveChangesAsync();
+    return Results.Ok(new { success = true, message = "Presence entry saved.", entry.PresenceEntryId });
+});
+
+app.MapPost("/api/presence/delete", async (DeletePresenceRequest request, AppDbContext db) =>
+{
+    var entry = await db.PresenceEntries.FirstOrDefaultAsync(p => p.PresenceEntryId == request.PresenceEntryId);
+    if (entry == null)
+        return Results.BadRequest(new { success = false, message = "Entry not found." });
+    db.PresenceEntries.Remove(entry);
+    await db.SaveChangesAsync();
+    return Results.Ok(new { success = true, message = "Presence entry deleted." });
+});
+
+// ============================================================
+// NOTIFICATIONS
+// ============================================================
+
+app.MapGet("/api/notifications/timesheet/{userId:int}", async (int userId, AppDbContext db) =>
+{
+    var today         = DateTime.UtcNow.Date;
+    var notifications = new List<object>();
+    var user = await db.Users.FirstOrDefaultAsync(u => u.UserId == userId && u.IsActive);
+    if (user == null) return Results.Ok(new { notifications });
+
+    WorkingPattern? pattern = null;
+    if (user.WorkingPatternId.HasValue)
+        pattern = await db.WorkingPatterns.FirstOrDefaultAsync(w => w.WorkingPatternId == user.WorkingPatternId && w.IsActive);
+    pattern ??= await db.WorkingPatterns.FirstOrDefaultAsync(w => w.IsDefault && w.IsActive);
+
+    var bankHolidays = await db.BankHolidays
+        .Where(b => b.HolidayDate >= today.AddDays(-7) && b.HolidayDate <= today)
+        .Select(b => b.HolidayDate.Date).ToListAsync();
+    var holidays = await db.HolidayRequests
+        .Where(h => h.UserId == userId && h.Status == "Booked" && h.StartDate <= today && h.EndDate >= today.AddDays(-7))
+        .ToListAsync();
+
+    var yesterday = today.AddDays(-1);
+    bool isWorkingDay = yesterday.DayOfWeek switch
+    {
+        DayOfWeek.Monday    => pattern?.Monday    ?? true,
+        DayOfWeek.Tuesday   => pattern?.Tuesday   ?? true,
+        DayOfWeek.Wednesday => pattern?.Wednesday ?? true,
+        DayOfWeek.Thursday  => pattern?.Thursday  ?? true,
+        DayOfWeek.Friday    => pattern?.Friday    ?? true,
+        _                   => false
+    };
+
+    if (isWorkingDay && !bankHolidays.Contains(yesterday) &&
+        !holidays.Any(h => yesterday >= h.StartDate.Date && yesterday <= h.EndDate.Date))
+    {
+        var weekStart = yesterday.AddDays(-((int)yesterday.DayOfWeek + 6) % 7);
+        var week      = await db.TimesheetWeeks.FirstOrDefaultAsync(w => w.UserId == userId && w.WeekStartDate == weekStart);
+        var dayHours  = week == null ? 0 :
+            await db.TimesheetEntries.Where(e => e.TimesheetWeekId == week.TimesheetWeekId && e.EntryDate.Date == yesterday)
+                .SumAsync(e => (decimal?)e.Hours) ?? 0;
+        if (dayHours == 0)
+            notifications.Add(new { type = "missing_entries", level = "warning",
+                message = $"No timesheet entries for {yesterday:dddd dd MMM yyyy}." });
+    }
+
+    var cutoff    = today.AddDays(-7);
+    var oldMonday = cutoff.AddDays(-((int)cutoff.DayOfWeek + 6) % 7);
+    var unsubmitted = await db.TimesheetWeeks
+        .Where(w => w.UserId == userId && !w.Submitted && w.WeekStartDate < oldMonday)
+        .OrderByDescending(w => w.WeekStartDate).Take(3).ToListAsync();
+    foreach (var week in unsubmitted)
+        notifications.Add(new { type = "unsubmitted", level = "error",
+            message = $"Timesheet week of {week.WeekStartDate:dd MMM yyyy} has not been submitted." });
+
+    return Results.Ok(new { notifications });
+});
+
+// ============================================================
+// SUPPORT BREAKDOWN
+// ============================================================
+
+app.MapGet("/api/timesheets/support-breakdown", async (AppDbContext db, DateTime? from, DateTime? to, int? userId) =>
+{
+    var dateTo   = (to   ?? DateTime.UtcNow.Date).Date;
+    var dateFrom = (from ?? dateTo.AddDays(-27)).Date;
+    var weekQuery = db.TimesheetWeeks.Where(w => w.WeekStartDate >= dateFrom && w.WeekStartDate <= dateTo);
+    if (userId.HasValue && userId.Value > 0)
+        weekQuery = weekQuery.Where(w => w.UserId == userId.Value);
+    var weekIds = await weekQuery.Select(w => w.TimesheetWeekId).ToListAsync();
+    var entries = await db.TimesheetEntries
+        .Where(e => weekIds.Contains(e.TimesheetWeekId) && e.WorkType == "DepartmentSupport")
+        .ToListAsync();
+    var departments = await db.Departments.ToListAsync();
+    var bySubCategory = entries.GroupBy(e => e.SubCategory ?? "Unspecified")
+        .Select(g => new { subCategory = g.Key, hours = g.Sum(e => e.Hours) })
+        .OrderByDescending(x => x.hours).ToList();
+    var byDeptAndCategory = entries.Where(e => e.DepartmentId != null)
+        .GroupBy(e => new { e.DepartmentId, sub = e.SubCategory ?? "Unspecified" })
+        .Select(g => {
+            var dept = departments.FirstOrDefault(d => d.DepartmentId == g.Key.DepartmentId);
+            return new { department = dept?.DepartmentName ?? "Unknown", subCategory = g.Key.sub, hours = g.Sum(e => e.Hours) };
+        }).OrderByDescending(x => x.hours).ToList();
+    return Results.Ok(new { totalSupportHours = entries.Sum(e => e.Hours), bySubCategory, byDeptAndCategory });
+});
+
+
+// ============================================================
+// STANDING ALLOCATIONS (non-project loading, per person)
+// ============================================================
+
+app.MapGet("/api/standing-allocations", async (AppDbContext db, int? userId) =>
+{
+    var query = db.StandingAllocations.Where(a => a.IsActive);
+    if (userId.HasValue && userId.Value > 0)
+        query = query.Where(a => a.UserId == userId.Value);
+    var allocations = await query
+        .Join(db.Users, a => a.UserId, u => u.UserId,
+            (a, u) => new { a.StandingAllocationId, a.UserId, UserName = u.FullName, a.Label, a.Percentage })
+        .OrderBy(a => a.UserName).ThenBy(a => a.Label)
+        .ToListAsync();
+    return Results.Ok(allocations);
+});
+
+app.MapPost("/api/standing-allocations/save", async (SaveStandingAllocationRequest request, AppDbContext db) =>
+{
+    if (request.UserId <= 0)
+        return Results.BadRequest(new { success = false, message = "UserId is required." });
+    if (string.IsNullOrWhiteSpace(request.Label))
+        return Results.BadRequest(new { success = false, message = "Label is required." });
+    if (request.Percentage <= 0 || request.Percentage > 100)
+        return Results.BadRequest(new { success = false, message = "Percentage must be between 1 and 100." });
+
+    if (request.StandingAllocationId > 0)
+    {
+        var existing = await db.StandingAllocations.FirstOrDefaultAsync(a => a.StandingAllocationId == request.StandingAllocationId);
+        if (existing == null) return Results.BadRequest(new { success = false, message = "Allocation not found." });
+        existing.Label = request.Label.Trim();
+        existing.Percentage = request.Percentage;
+        existing.UserId = request.UserId;
+    }
+    else
+    {
+        db.StandingAllocations.Add(new StandingAllocation
+        {
+            UserId = request.UserId, Label = request.Label.Trim(),
+            Percentage = request.Percentage, IsActive = true, CreatedAt = DateTime.UtcNow
+        });
+    }
+    await db.SaveChangesAsync();
+    return Results.Ok(new { success = true, message = "Standing allocation saved." });
+});
+
+app.MapPost("/api/standing-allocations/delete", async (DeleteStandingAllocationRequest request, AppDbContext db) =>
+{
+    var entry = await db.StandingAllocations.FirstOrDefaultAsync(a => a.StandingAllocationId == request.StandingAllocationId);
+    if (entry == null) return Results.BadRequest(new { success = false, message = "Allocation not found." });
+    entry.IsActive = false;
+    await db.SaveChangesAsync();
+    return Results.Ok(new { success = true, message = "Standing allocation removed." });
+});
+
+
+// ============================================================
+// PROJECT MONTHLY UPDATES
+// ============================================================
+
+app.MapGet("/api/projects/{projectId:int}/updates", async (int projectId, AppDbContext db) =>
+{
+    var updates = await db.ProjectUpdates
+        .Where(u => u.ProjectId == projectId)
+        .Join(db.Users, u => u.CreatedByUserId, usr => usr.UserId,
+            (u, usr) => new { u.ProjectUpdateId, u.ProjectId, u.MonthYear, u.UpdateText, u.PlannedText, u.IsSubmitted,
+                              u.CreatedByUserId, AuthorName = usr.FullName, u.CreatedAt, u.UpdatedAt })
+        .OrderByDescending(u => u.MonthYear)
+        .ToListAsync();
+    return Results.Ok(updates);
+});
+
+app.MapPost("/api/projects/updates/save", async (SaveProjectUpdateRequest request, AppDbContext db) =>
+{
+    if (request.ProjectId <= 0)
+        return Results.BadRequest(new { success = false, message = "ProjectId is required." });
+    if (string.IsNullOrWhiteSpace(request.MonthYear))
+        return Results.BadRequest(new { success = false, message = "Month is required." });
+    if (string.IsNullOrWhiteSpace(request.UpdateText) && string.IsNullOrWhiteSpace(request.PlannedText))
+        return Results.BadRequest(new { success = false, message = "Enter progress and/or plans." });
+
+    // Permission: only the project manager or an admin may write updates
+    var project = await db.Projects.FirstOrDefaultAsync(p => p.ProjectId == request.ProjectId);
+    if (project == null)
+        return Results.BadRequest(new { success = false, message = "Project not found." });
+
+    var user = await db.Users.FirstOrDefaultAsync(u => u.UserId == request.UserId);
+    if (user == null)
+        return Results.BadRequest(new { success = false, message = "User not found." });
+
+    var roles = await (from ur in db.UserRoles
+                       join r in db.Roles on ur.RoleId equals r.RoleId
+                       where ur.UserId == request.UserId
+                       select r.RoleName).ToListAsync();
+    var isAdmin   = roles.Any(r => r.ToLower().Contains("admin"));
+    var isManager = project.ProjectManagerUserId == request.UserId;
+    if (!isAdmin && !isManager)
+        return Results.Json(new { success = false, message = "Only the project manager or an admin can write updates." }, statusCode: 403);
+
+    // One update per project per month — upsert
+    var existing = await db.ProjectUpdates
+        .FirstOrDefaultAsync(u => u.ProjectId == request.ProjectId && u.MonthYear == request.MonthYear);
+
+    if (existing != null)
+    {
+        existing.UpdateText      = request.UpdateText?.Trim() ?? "";
+        existing.PlannedText     = request.PlannedText?.Trim();
+        existing.IsSubmitted     = request.IsSubmitted;
+        existing.CreatedByUserId = request.UserId;
+        existing.UpdatedAt       = DateTime.UtcNow;
+    }
+    else
+    {
+        db.ProjectUpdates.Add(new ProjectUpdate
+        {
+            ProjectId       = request.ProjectId,
+            MonthYear       = request.MonthYear,
+            UpdateText      = request.UpdateText?.Trim() ?? "",
+            PlannedText     = request.PlannedText?.Trim(),
+            IsSubmitted     = request.IsSubmitted,
+            CreatedByUserId = request.UserId,
+            CreatedAt       = DateTime.UtcNow,
+            UpdatedAt       = DateTime.UtcNow
+        });
+    }
+    await db.SaveChangesAsync();
+    return Results.Ok(new { success = true, message = request.IsSubmitted ? "Update submitted." : "Draft saved." });
+});
+
+// ============================================================
+// PDF PERIOD REPORT
+// ============================================================
+
+app.MapGet("/api/reports/pdf", async (AppDbContext db, DateTime? from, DateTime? to, int? projectId, int? userId, int? groupId, string? stage, string? type, string? fy) =>
+{
+    var dateFrom = (from ?? new DateTime(DateTime.Today.Year, 4, 1)).Date;
+    var dateTo   = (to   ?? DateTime.Today).Date;
+    var dateToInc = dateTo.AddDays(1).AddTicks(-1);
+
+    // ── Gather data ───────────────────────────────────────────────────────────
+    var users    = await db.Users.ToListAsync();
+    var projects = await db.Projects.OrderBy(p => p.ProjectName).ToListAsync();
+
+    // Resolve holiday group → member user IDs (if a group filter is set)
+    List<int>? groupUserIds = null;
+    string? groupName = null;
+    if (groupId.HasValue && groupId.Value > 0)
+    {
+        groupUserIds = await db.HolidayGroupUsers
+            .Where(g => g.DepartmentHolidayCapId == groupId.Value && g.IsActive)
+            .Select(g => g.UserId).ToListAsync();
+        groupName = (await db.DepartmentHolidayCaps
+            .FirstOrDefaultAsync(c => c.DepartmentHolidayCapId == groupId.Value))?.HolidayGroupName;
+    }
+
+    // Timesheet weeks in range → entries
+    var weeks = await db.TimesheetWeeks
+        .Where(w => w.WeekStartDate >= dateFrom.AddDays(-7) && w.WeekStartDate <= dateTo)
+        .ToListAsync();
+    var weekIds = weeks.Select(w => w.TimesheetWeekId).ToList();
+    var entriesQuery = db.TimesheetEntries.Where(e => weekIds.Contains(e.TimesheetWeekId)
+                                                   && e.EntryDate >= dateFrom && e.EntryDate <= dateToInc);
+    if (userId.HasValue && userId.Value > 0)
+    {
+        var userWeekIds = weeks.Where(w => w.UserId == userId.Value).Select(w => w.TimesheetWeekId).ToList();
+        entriesQuery = entriesQuery.Where(e => userWeekIds.Contains(e.TimesheetWeekId));
+    }
+    else if (groupUserIds != null)
+    {
+        var grpWeekIds = weeks.Where(w => groupUserIds.Contains(w.UserId)).Select(w => w.TimesheetWeekId).ToList();
+        entriesQuery = entriesQuery.Where(e => grpWeekIds.Contains(e.TimesheetWeekId));
+    }
+    if (projectId.HasValue && projectId.Value > 0)
+        entriesQuery = entriesQuery.Where(e => e.ProjectId == projectId.Value);
+    var entries = await entriesQuery.ToListAsync();
+
+    // Map entry → userId via week
+    var weekUser = weeks.ToDictionary(w => w.TimesheetWeekId, w => w.UserId);
+
+    // Resolve the set of "scope users" — who the report is about.
+    // Individual → just them; group → members; whole department → all users.
+    List<int> scopeUserIds;
+    if (userId.HasValue && userId.Value > 0)        scopeUserIds = new List<int> { userId.Value };
+    else if (groupUserIds != null)                   scopeUserIds = groupUserIds;
+    else                                             scopeUserIds = users.Select(u => u.UserId).ToList();
+
+    // ── Capacity & holiday hours for the period (for the summary balance) ──────
+    // Available hours = for each scope user, count only the days in the period that
+    // fall on THEIR working days (per their pattern), times their per-working-day rate
+    // (weekly hours ÷ number of working days in their pattern). This correctly handles
+    // 5-day/37.5h, 4-day/32h, and any other pattern.
+    var workingPatterns = await db.WorkingPatterns.ToListAsync();
+
+    decimal AvailableForUser(int uid)
+    {
+        var u = users.FirstOrDefault(x => x.UserId == uid);
+        WorkingPattern? pat = null;
+        if (u?.WorkingPatternId != null)
+            pat = workingPatterns.FirstOrDefault(w => w.WorkingPatternId == u.WorkingPatternId.Value && w.IsActive);
+        pat ??= workingPatterns.FirstOrDefault(w => w.IsDefault && w.IsActive);
+
+        var weekly = pat?.WeeklyHours ?? 37.5m;
+        // Which weekdays does this person work?
+        bool[] works = {
+            false, // index 0 unused
+            pat?.Monday    ?? true,
+            pat?.Tuesday   ?? true,
+            pat?.Wednesday ?? true,
+            pat?.Thursday  ?? true,
+            pat?.Friday    ?? true,
+            pat?.Saturday  ?? false,
+            pat?.Sunday    ?? false
+        };
+        int patternWorkDays = 0;
+        for (int i = 1; i <= 7; i++) if (works[i]) patternWorkDays++;
+        if (patternWorkDays == 0) patternWorkDays = 5;
+        var dailyRate = weekly / patternWorkDays;
+
+        // Count days in the period that fall on this person's working days
+        int daysWorkedInPeriod = 0;
+        for (var d = dateFrom.Date; d <= dateTo.Date; d = d.AddDays(1))
+        {
+            int idx = d.DayOfWeek switch {
+                DayOfWeek.Monday => 1, DayOfWeek.Tuesday => 2, DayOfWeek.Wednesday => 3,
+                DayOfWeek.Thursday => 4, DayOfWeek.Friday => 5, DayOfWeek.Saturday => 6, _ => 7
+            };
+            if (works[idx]) daysWorkedInPeriod++;
+        }
+        return dailyRate * daysWorkedInPeriod;
+    }
+    decimal availableHours = scopeUserIds.Sum(uid => AvailableForUser(uid));
+
+    // Holiday hours booked within the period — genuine annual leave only.
+    // Excludes holidays taken against extra/TOIL hours (UsesExtraHoursWorked),
+    // matching the annual-leave logic used by the holiday planner.
+    var holidayReqs = await db.HolidayRequests
+        .Where(h => scopeUserIds.Contains(h.UserId) && h.Status == "Booked"
+                 && !h.UsesExtraHoursWorked
+                 && h.StartDate <= dateTo && h.EndDate >= dateFrom)
+        .ToListAsync();
+    decimal holidayHours = 0m;
+    foreach (var h in holidayReqs)
+    {
+        // This person's working-day pattern
+        var hu = users.FirstOrDefault(x => x.UserId == h.UserId);
+        WorkingPattern? hpat = null;
+        if (hu?.WorkingPatternId != null)
+            hpat = workingPatterns.FirstOrDefault(w => w.WorkingPatternId == hu.WorkingPatternId.Value && w.IsActive);
+        hpat ??= workingPatterns.FirstOrDefault(w => w.IsDefault && w.IsActive);
+        bool[] hworks = {
+            false,
+            hpat?.Monday ?? true, hpat?.Tuesday ?? true, hpat?.Wednesday ?? true,
+            hpat?.Thursday ?? true, hpat?.Friday ?? true, hpat?.Saturday ?? false, hpat?.Sunday ?? false
+        };
+        bool WorksOn(DateTime d)
+        {
+            int idx = d.DayOfWeek switch {
+                DayOfWeek.Monday => 1, DayOfWeek.Tuesday => 2, DayOfWeek.Wednesday => 3,
+                DayOfWeek.Thursday => 4, DayOfWeek.Friday => 5, DayOfWeek.Saturday => 6, _ => 7
+            };
+            return hworks[idx];
+        }
+
+        // Daily rate from the person's pattern: weekly hours ÷ their number of working
+        // days (e.g. 32h / 4 days = 8h/day), NOT the holiday record's HoursPerDay,
+        // which can carry the 7.5h default and under-value part-time leave.
+        int hPatternDays = 0;
+        for (int i = 1; i <= 7; i++) if (hworks[i]) hPatternDays++;
+        if (hPatternDays == 0) hPatternDays = 5;
+        var hWeekly = hpat?.WeeklyHours ?? 37.5m;
+        var perDay  = hWeekly / hPatternDays;
+
+        if (h.IsHalfDay)
+        {
+            if (h.StartDate.Date >= dateFrom && h.StartDate.Date <= dateTo && WorksOn(h.StartDate.Date))
+                holidayHours += perDay * 0.5m;
+            continue;
+        }
+        var s = h.StartDate < dateFrom ? dateFrom : h.StartDate;
+        var e = h.EndDate   > dateTo   ? dateTo   : h.EndDate;
+        int workDays = 0;
+        for (var d = s.Date; d <= e.Date; d = d.AddDays(1))
+            if (WorksOn(d)) workDays++;
+        holidayHours += perDay * workDays;
+    }
+
+    // Projects where a scope user is the assigned manager (for updates + insights)
+    var scopeManagedProjectIds = projects
+        .Where(p => p.ProjectManagerUserId.HasValue && scopeUserIds.Contains(p.ProjectManagerUserId.Value))
+        .Where(p => string.IsNullOrEmpty(stage) || p.LifecycleStage == stage)
+        .Where(p => string.IsNullOrEmpty(type)  || p.ProjectType == type)
+        .Where(p => string.IsNullOrEmpty(fy)    || FyInSpan(fy, p.StartFY, p.EndFY))
+        .Select(p => p.ProjectId).ToHashSet();
+
+    // Monthly updates in range (submitted only), restricted to projects the scope
+    // user(s) manage — unless a single project is explicitly chosen.
+    var fromMonth = dateFrom.ToString("yyyy-MM");
+    var toMonth   = dateTo.ToString("yyyy-MM");
+    var updatesQuery = db.ProjectUpdates.Where(u => u.IsSubmitted
+                                                 && string.Compare(u.MonthYear, fromMonth) >= 0
+                                                 && string.Compare(u.MonthYear, toMonth) <= 0);
+    if (projectId.HasValue && projectId.Value > 0)
+        updatesQuery = updatesQuery.Where(u => u.ProjectId == projectId.Value);
+    var updatesRaw = await updatesQuery.OrderBy(u => u.MonthYear).ToListAsync();
+    // Apply manager filter in memory (unless a specific project was requested)
+    var updates = (projectId.HasValue && projectId.Value > 0)
+        ? updatesRaw
+        : updatesRaw.Where(u => scopeManagedProjectIds.Contains(u.ProjectId)).ToList();
+
+    // ── Aggregations ──────────────────────────────────────────────────────────
+    decimal projectHrs  = entries.Where(e => e.WorkType == "Project").Sum(e => e.Hours);
+    decimal supportHrs  = entries.Where(e => e.WorkType == "DepartmentSupport").Sum(e => e.Hours);
+    decimal trainingHrs = entries.Where(e => e.WorkType == "Training").Sum(e => e.Hours);
+    decimal otherHrs    = entries.Where(e => e.WorkType == "Other").Sum(e => e.Hours);
+    decimal adminHrs    = entries.Where(e => e.WorkType == "Admin").Sum(e => e.Hours);
+    decimal reportingHrs= entries.Where(e => e.WorkType == "Reporting").Sum(e => e.Hours);
+    decimal totalHrs    = projectHrs + supportHrs + trainingHrs + otherHrs + adminHrs + reportingHrs;
+
+    // Hours by project (in range) — pareto sorted largest first.
+    // Restricted to projects the scope user(s) manage, unless a specific project is chosen.
+    // Users for names (lead engineer + per-person lines)
+    var allUsers = await db.Users.ToListAsync();
+    var userNameById = allUsers.ToDictionary(u => u.UserId, u => u.FullName);
+    string userName(int uid) => userNameById.TryGetValue(uid, out var n) ? n : $"User {uid}";
+    var weekUserReport = weeks.ToDictionary(w => w.TimesheetWeekId, w => w.UserId);
+
+    // "This month" = the latest calendar month within the reporting period.
+    var monthAnchor = new DateTime(dateToInc.Year, dateToInc.Month, 1);
+
+    // Per project -> per user -> hours booked in that latest month.
+    // Deliberately UNSCOPED: shows everyone who booked time to the project that
+    // month, regardless of group or manager filter. If you put hours on it, you
+    // appear on its line.
+    var monthWeeks = await db.TimesheetWeeks
+        .Where(w => w.WeekStartDate >= monthAnchor.AddDays(-7) && w.WeekStartDate <= dateToInc)
+        .ToListAsync();
+    var monthWeekUser = monthWeeks.ToDictionary(w => w.TimesheetWeekId, w => w.UserId);
+    var monthWeekIds = monthWeeks.Select(w => w.TimesheetWeekId).ToList();
+    var monthEntries = await db.TimesheetEntries
+        .Where(e => e.ProjectId != null
+                 && monthWeekIds.Contains(e.TimesheetWeekId)
+                 && e.EntryDate >= monthAnchor && e.EntryDate <= dateToInc)
+        .ToListAsync();
+    var monthHoursByProjectUser = monthEntries
+        .Where(e => monthWeekUser.ContainsKey(e.TimesheetWeekId))
+        .GroupBy(e => e.ProjectId!.Value)
+        .ToDictionary(
+            g => g.Key,
+            g => g.GroupBy(e => monthWeekUser[e.TimesheetWeekId])
+                  .ToDictionary(ug => ug.Key, ug => ug.Sum(e => e.Hours))
+        );
+
+    var hoursByProject = entries.Where(e => e.ProjectId != null)        .Where(e => (projectId.HasValue && projectId.Value > 0) || scopeManagedProjectIds.Contains(e.ProjectId!.Value))
+        .GroupBy(e => e.ProjectId!.Value)
+        .Select(g => {
+            var proj = projects.FirstOrDefault(p => p.ProjectId == g.Key);
+            var pnum = proj != null && !string.IsNullOrWhiteSpace(proj.ProjectNumber) ? $"{proj.ProjectNumber}  " : "";
+            return new {
+                ProjectId = g.Key,
+                Name = proj != null ? $"{pnum}{proj.ProjectName}" : $"Project {g.Key}",
+                Budget = proj?.BudgetHours ?? 0,
+                InPeriod = g.Sum(e => e.Hours)
+            };
+        }).OrderByDescending(x => x.InPeriod).ToList();
+
+    // Extra hours accrued per person (in range)
+    var extraInRange = await db.ExtraHoursLedger
+        .Where(e => e.EntryType == "Accrued" && e.EntryDate >= dateFrom && e.EntryDate <= dateToInc)
+        .ToListAsync();
+    if (userId.HasValue && userId.Value > 0)
+        extraInRange = extraInRange.Where(e => e.UserId == userId.Value).ToList();
+    else if (groupUserIds != null)
+        extraInRange = extraInRange.Where(e => groupUserIds.Contains(e.UserId)).ToList();
+    var extraByPerson = extraInRange
+        .GroupBy(e => e.UserId)
+        .Select(g => {
+            var u = users.FirstOrDefault(x => x.UserId == g.Key);
+            return new { Name = u?.FullName ?? $"User {g.Key}", Hours = g.Sum(e => e.Hours) };
+        })
+        .Where(x => x.Hours != 0)
+        .OrderByDescending(x => x.Hours).ToList();
+    decimal extraTotal = extraByPerson.Sum(x => x.Hours);
+
+    // Lifetime hours & cost per project (all time, for the updates footer)
+    var allProjEntries = await db.TimesheetEntries.Where(e => e.ProjectId != null).ToListAsync();
+    var lifetimeHoursByProject = allProjEntries
+        .GroupBy(e => e.ProjectId!.Value)
+        .ToDictionary(g => g.Key, g => g.Sum(e => e.Hours));
+    var allProjCosts = await db.CostReports.Where(c => c.ProjectId != null).ToListAsync();
+    var lifetimeCostByProject = allProjCosts
+        .GroupBy(c => c.ProjectId!.Value)
+        .ToDictionary(g => g.Key, g => g.Sum(c => c.Amount));
+
+    // ── Cost summary data ─────────────────────────────────────────────────────
+    // The projects this report covers (managed by scope users, passing stage/type/fy filters)
+    var scopeProjects = projects.Where(p => scopeManagedProjectIds.Contains(p.ProjectId)).ToList();
+    var ioProjects = scopeProjects.Where(p => !string.IsNullOrWhiteSpace(p.InternalOrderNumber)).ToList();
+
+    decimal SumBudget(IEnumerable<Project> ps) => ps.Sum(p => p.BudgetCost ?? 0);
+    decimal SumSpentAllTime(IEnumerable<Project> ps) =>
+        ps.Sum(p => lifetimeCostByProject.TryGetValue(p.ProjectId, out var c) ? c : 0);
+    decimal SumSpentPeriod(IEnumerable<Project> ps)
+    {
+        var ids = ps.Select(p => p.ProjectId).ToHashSet();
+        return allProjCosts.Where(c => ids.Contains(c.ProjectId!.Value)
+                                    && c.RequisitionDate >= dateFrom && c.RequisitionDate <= dateToInc)
+                           .Sum(c => c.Amount);
+    }
+
+    // io = with internal order number, all = all scope projects
+    var ioBudget = SumBudget(ioProjects);
+    var ioSpentAll = SumSpentAllTime(ioProjects);
+    var ioSpentPeriod = SumSpentPeriod(ioProjects);
+    var allBudget = SumBudget(scopeProjects);
+    var allSpentAll = SumSpentAllTime(scopeProjects);
+    var allSpentPeriod = SumSpentPeriod(scopeProjects);
+
+    // ── Department-wide portfolio summary ─────────────────────────────────────
+    // Every active project managed by someone in scope, IGNORING the stage/type/FY
+    // filters — a filtered overview ("Delivery: 12, rest: 0") would tell you nothing.
+    var deptProjects = projects
+        .Where(p => p.IsActive
+                 && p.ProjectManagerUserId.HasValue
+                 && scopeUserIds.Contains(p.ProjectManagerUserId.Value))
+        .ToList();
+    var deptStageCounts = new[] { "Concept", "Development", "Delivery" }
+        .Select(s => new { Label = StageLabel(s), Count = deptProjects.Count(p => p.LifecycleStage == s) }).ToList();
+    var deptUnstaged = deptProjects.Count(p => string.IsNullOrWhiteSpace(p.LifecycleStage));
+    var typeOrder = new[] {
+        "Capital Investment","Process Improvement","Operational Support","Asset Reliability",
+        "Digital / Automation","Safety & Compliance","R&D / Innovation","Cost Reduction",
+        "Capacity Increase","Quality Improvement"
+    };
+    var deptTypeCounts = typeOrder
+        .Select(t => new { Label = t, Count = deptProjects.Count(p => p.ProjectType == t) })
+        .Where(x => x.Count > 0).ToList();
+    var deptUntyped = deptProjects.Count(p => string.IsNullOrWhiteSpace(p.ProjectType));
+
+    // Hours by person (in range)
+    var hoursByPerson = entries
+        .GroupBy(e => weekUser.TryGetValue(e.TimesheetWeekId, out var uid) ? uid : 0)
+        .Select(g => {
+            var u = users.FirstOrDefault(x => x.UserId == g.Key);
+            return new {
+                Name = u?.FullName ?? $"User {g.Key}",
+                Total = g.Sum(e => e.Hours),
+                Proj = g.Where(e => e.WorkType == "Project").Sum(e => e.Hours),
+                Supp = g.Where(e => e.WorkType == "DepartmentSupport").Sum(e => e.Hours),
+                Train = g.Where(e => e.WorkType == "Training").Sum(e => e.Hours),
+                Admin = g.Where(e => e.WorkType == "Admin").Sum(e => e.Hours),
+                Reporting = g.Where(e => e.WorkType == "Reporting").Sum(e => e.Hours),
+                Other = g.Where(e => e.WorkType == "Other").Sum(e => e.Hours)
+            };
+        }).OrderByDescending(x => x.Total).ToList();
+
+    // Department support breakdown (in range) — for "most support" insight
+    var departments = await db.Departments.ToListAsync();
+    var supportByDept = entries.Where(e => e.WorkType == "DepartmentSupport" && e.DepartmentId != null)
+        .GroupBy(e => e.DepartmentId!.Value)
+        .Select(g => {
+            var d = departments.FirstOrDefault(x => x.DepartmentId == g.Key);
+            return new { Name = d?.DepartmentName ?? $"Dept {g.Key}", Hours = g.Sum(e => e.Hours) };
+        }).OrderByDescending(x => x.Hours).ToList();
+
+    // Costs in the period (for insights) — scoped to a project if chosen
+    var costsInRange = await db.CostReports
+        .Where(c => c.RequisitionDate >= dateFrom && c.RequisitionDate <= dateToInc)
+        .ToListAsync();
+    if (projectId.HasValue && projectId.Value > 0)
+        costsInRange = costsInRange.Where(c => c.ProjectId == projectId.Value).ToList();
+    decimal totalCostPeriod = costsInRange.Sum(c => c.Amount);
+    var largestCost = costsInRange.OrderByDescending(c => c.Amount).FirstOrDefault();
+
+    // Department roster (only meaningful for whole-department view)
+    var roster = users
+        .Where(u => scopeUserIds.Contains(u.UserId))
+        .Select(u => u.FullName)
+        .Where(n => !string.IsNullOrWhiteSpace(n))
+        .OrderBy(n => n).ToList();
+
+    // Insight strings
+    var topProject  = hoursByProject.FirstOrDefault();
+    var topSupport  = supportByDept.FirstOrDefault();
+
+    string scopeLabel = "Whole department";
+    if (projectId.HasValue && projectId.Value > 0)
+    {
+        var p = projects.FirstOrDefault(x => x.ProjectId == projectId.Value);
+        scopeLabel = p != null ? $"Project: {p.ProjectName}" : "Project";
+    }
+    else if (userId.HasValue && userId.Value > 0)
+    {
+        var u = users.FirstOrDefault(x => x.UserId == userId.Value);
+        scopeLabel = u != null ? $"Person: {u.FullName}" : "Person";
+    }
+    else if (groupUserIds != null)
+    {
+        var gName = groupName ?? "Department";
+        scopeLabel = $"{gName} ({groupUserIds.Count} people)";
+    }
+
+    string MonthLabel(string ym) {
+        if (DateTime.TryParse(ym + "-01", out var d)) return d.ToString("MMMM yyyy");
+        return ym;
+    }
+    string ProjName(int pid) {
+        var p = projects.FirstOrDefault(x => x.ProjectId == pid);
+        if (p == null) return $"Project {pid}";
+        var num = string.IsNullOrWhiteSpace(p.ProjectNumber) ? "" : $"{p.ProjectNumber}  ";
+        return $"{num}{p.ProjectName}";
+    }
+
+    // ── Build PDF ─────────────────────────────────────────────────────────────
+    var navy = "#1e3a5f"; var teal = "#2a9d8f"; var grey = "#64748b";
+
+    var pdfBytes = Document.Create(container =>
+    {
+        container.Page(page =>
+        {
+            page.Size(PageSizes.A4);
+            page.Margin(36);
+            page.DefaultTextStyle(x => x.FontSize(10).FontColor("#1e293b"));
+
+            // Header
+            page.Header().Column(col =>
+            {
+                col.Item().Text("Process Development and Reliability").FontSize(18).Bold().FontColor(navy);
+                col.Item().Text($"{dateTo:MMMM yyyy} Report").FontSize(13).FontColor(teal).Bold();
+                col.Item().PaddingTop(4).Text($"Period: {dateFrom:dd MMM yyyy} – {dateTo:dd MMM yyyy}").FontColor(grey);
+                col.Item().Text($"Scope: {scopeLabel}").FontColor(grey);
+                // Roster — who's included (whole-department or group views)
+                if (!(userId.HasValue && userId.Value > 0) && !(projectId.HasValue && projectId.Value > 0) && roster.Any())
+                {
+                    col.Item().PaddingTop(2).Text(t => {
+                        t.Span($"People included ({roster.Count}): ").Bold().FontColor("#1e3a5f").FontSize(9);
+                        t.Span(string.Join(", ", roster)).FontColor("#334155").FontSize(9);
+                    });
+                }
+                col.Item().PaddingTop(2).Text($"Generated: {DateTime.Now:dd MMM yyyy HH:mm}").FontColor(grey).FontSize(8);
+                col.Item().PaddingTop(6).LineHorizontal(1).LineColor(navy);
+            });
+
+            page.Content().PaddingVertical(10).Column(col =>
+            {
+                col.Spacing(14);
+
+                // Summary — visual time split (segmented proportion bar = the "ring" split)
+                col.Item().Text("Summary").FontSize(13).Bold().FontColor(navy);
+
+                var splitParts = new[] {
+                    ("Project",   projectHrs,  "#1e3a5f"),
+                    ("Support",   supportHrs,  "#2a9d8f"),
+                    ("Training",  trainingHrs, "#7c3aed"),
+                    ("Admin",     adminHrs,    "#0891b2"),
+                    ("Reporting", reportingHrs,"#d97706"),
+                    ("Other",     otherHrs,    "#64748b")
+                }.Where(p => p.Item2 > 0).ToArray();
+                var splitTotal = splitParts.Sum(p => p.Item2);
+                if (splitTotal <= 0) splitTotal = 1;
+
+                col.Item().PaddingTop(2).Text($"Total hours worked: {totalHrs:0.##} h").Bold();
+
+                // Hours balance — worked + holiday against available capacity
+                var accountedHours = totalHrs + holidayHours;
+                var balanceHours   = availableHours - accountedHours;
+                col.Item().PaddingTop(4).Row(r =>
+                {
+                    r.RelativeItem().Text($"Hours worked: {totalHrs:0.##} h").FontSize(9);
+                    r.RelativeItem().Text($"Holiday taken: {holidayHours:0.##} h").FontSize(9);
+                    r.RelativeItem().Text($"Available: {availableHours:0.##} h").FontSize(9);
+                });
+                col.Item().PaddingTop(1).Text(t => {
+                    t.Span("Worked + holiday: ").FontSize(9).Bold();
+                    t.Span($"{accountedHours:0.##} h of {availableHours:0.##} h available").FontSize(9);
+                    if (balanceHours >= 0)
+                        t.Span($"  ·  {balanceHours:0.##} h unaccounted").FontSize(9).FontColor("#64748b");
+                    else
+                        t.Span($"  ·  {Math.Abs(balanceHours):0.##} h Extra hours worked").FontSize(9).FontColor("#c0392b");
+                });
+
+                // The proportion bar
+                col.Item().PaddingTop(4).Height(18).Row(r =>
+                {
+                    foreach (var part in splitParts)
+                    {
+                        var frac = (float)(part.Item2 / splitTotal);
+                        if (frac > 0.0001f)
+                            r.RelativeItem(frac).Background(part.Item3).Height(18);
+                    }
+                });
+                // Legend with hours + %
+                col.Item().PaddingTop(6).Row(r =>
+                {
+                    foreach (var part in splitParts)
+                    {
+                        var pct = splitTotal > 0 ? (part.Item2 / splitTotal) * 100 : 0;
+                        r.RelativeItem().Row(lr =>
+                        {
+                            lr.ConstantItem(10).Height(10).Background(part.Item3);
+                            lr.RelativeItem().PaddingLeft(3).Text($"{part.Item1}: {part.Item2:0.##}h ({pct:0}%)").FontSize(8);
+                        });
+                    }
+                });
+
+                // ── Department Project Portfolio ──────────────────────────────
+                // Whole-portfolio view for the people in scope, independent of the
+                // stage/type/FY report filters.
+                col.Item().PaddingTop(10).Text("Department Project Portfolio").FontSize(13).Bold().FontColor(navy);
+                col.Item().Text($"Active projects: {deptProjects.Count}").FontSize(9).FontColor(grey);
+
+                if (deptProjects.Any())
+                {
+                    col.Item().PaddingTop(4).Row(mainRow =>
+                    {
+                        // Left column — lifecycle stage
+                        mainRow.RelativeItem().Column(sc =>
+                        {
+                            sc.Item().Text("By lifecycle stage").Bold().FontSize(10).FontColor(teal);
+                            var maxDS = Math.Max(1, deptStageCounts.Max(x => x.Count));
+                            foreach (var s in deptStageCounts)
+                            {
+                                var frac = (float)s.Count / maxDS;
+                                var col2 = s.Label == "Concept" ? "#1d4ed8"
+                                         : s.Label == "Development" ? "#b45309" : "#047857";
+                                sc.Item().PaddingVertical(1).Row(r =>
+                                {
+                                    r.ConstantItem(78).Text(s.Label).FontSize(9);
+                                    r.RelativeItem().Height(11).Row(br =>
+                                    {
+                                        if (frac > 0.001f) br.RelativeItem(frac).Background(col2).Height(11);
+                                        if (1f - frac > 0.001f) br.RelativeItem(1f - frac).Background("#f1f5f9").Height(11);
+                                    });
+                                    r.ConstantItem(26).AlignRight().Text($"{s.Count}").FontSize(9).Bold();
+                                });
+                            }
+                            if (deptUnstaged > 0)
+                                sc.Item().PaddingTop(2).Text($"Unclassified: {deptUnstaged}").FontSize(8).FontColor("#c0392b");
+                        });
+
+                        // Right column — project type
+                        mainRow.RelativeItem().PaddingLeft(14).Column(tc =>
+                        {
+                            tc.Item().Text("By project type").Bold().FontSize(10).FontColor(teal);
+                            if (deptTypeCounts.Any())
+                            {
+                                var maxDT = Math.Max(1, deptTypeCounts.Max(x => x.Count));
+                                foreach (var t in deptTypeCounts)
+                                {
+                                    var frac = (float)t.Count / maxDT;
+                                    tc.Item().PaddingVertical(1).Row(r =>
+                                    {
+                                        r.ConstantItem(110).Text(t.Label).FontSize(8);
+                                        r.RelativeItem().Height(11).Row(br =>
+                                        {
+                                            if (frac > 0.001f) br.RelativeItem(frac).Background("#457b9d").Height(11);
+                                            if (1f - frac > 0.001f) br.RelativeItem(1f - frac).Background("#f1f5f9").Height(11);
+                                        });
+                                        r.ConstantItem(26).AlignRight().Text($"{t.Count}").FontSize(9).Bold();
+                                    });
+                                }
+                            }
+                            else tc.Item().Text("No types assigned.").FontSize(8).FontColor(grey).Italic();
+                            if (deptUntyped > 0)
+                                tc.Item().PaddingTop(2).Text($"Unclassified: {deptUntyped}").FontSize(8).FontColor("#c0392b");
+                        });
+                    });
+                }
+                else col.Item().Text("No active projects for this scope.").FontSize(9).FontColor(grey).Italic();
+
+                // Key insights — compact two-per-row layout to save vertical space
+                col.Item().PaddingTop(8).Text("Key Insights").Bold().FontColor(teal);
+
+                var topProjStr = topProject != null ? $"{topProject.Name} ({topProject.InPeriod:0.##} h)" : "none logged";
+                var topSuppStr = topSupport != null ? $"{topSupport.Name} ({topSupport.Hours:0.##} h)" : "none logged";
+                var largeCostStr = "none in period";
+                if (largestCost != null)
+                {
+                    var sup = largestCost.SupplierName ?? "—";
+                    largeCostStr = $"{sup} (£{largestCost.Amount:N2})";
+                }
+                var totalCostStr = $"£{totalCostPeriod:N2}";
+
+                void InsightCell(IContainer cell, string label, string value)
+                {
+                    cell.Text(t => {
+                        t.Span($"{label}: ").Bold().FontSize(9);
+                        t.Span(value).FontSize(9);
+                    });
+                }
+                col.Item().PaddingTop(2).Row(r => {
+                    InsightCell(r.RelativeItem(), "Most project time", topProjStr);
+                    InsightCell(r.RelativeItem().PaddingLeft(10), "Most dept support", topSuppStr);
+                });
+                col.Item().PaddingTop(2).Row(r => {
+                    InsightCell(r.RelativeItem(), "Largest cost", largeCostStr);
+                    InsightCell(r.RelativeItem().PaddingLeft(10), "Total cost in period", totalCostStr);
+                });
+
+                // ── Cost Summary ──────────────────────────────────────────────
+                col.Item().PaddingTop(10).Text("Cost Summary").FontSize(13).Bold().FontColor(navy);
+                col.Item().Table(table =>
+                {
+                    table.ColumnsDefinition(c => { c.RelativeColumn(3); c.RelativeColumn(2); c.RelativeColumn(2); c.RelativeColumn(2); });
+                    table.Header(h => {
+                        h.Cell().Background(navy).Padding(4).Text("Scope").FontColor("#ffffff").Bold().FontSize(9);
+                        h.Cell().Background(navy).Padding(4).AlignRight().Text("Budget").FontColor("#ffffff").Bold().FontSize(9);
+                        h.Cell().Background(navy).Padding(4).AlignRight().Text("Spent (total)").FontColor("#ffffff").Bold().FontSize(9);
+                        h.Cell().Background(navy).Padding(4).AlignRight().Text("Spent (period)").FontColor("#ffffff").Bold().FontSize(9);
+                    });
+                    void CostRow(string scope, decimal budget, decimal spentAll, decimal spentPeriod, string bg)
+                    {
+                        table.Cell().Background(bg).Padding(4).Text(scope).FontSize(9);
+                        table.Cell().Background(bg).Padding(4).AlignRight().Text($"£{budget:N2}").FontSize(9);
+                        table.Cell().Background(bg).Padding(4).AlignRight().Text($"£{spentAll:N2}").FontSize(9);
+                        table.Cell().Background(bg).Padding(4).AlignRight().Text($"£{spentPeriod:N2}").FontSize(9);
+                    }
+                    CostRow($"Projects with internal order ({ioProjects.Count})", ioBudget, ioSpentAll, ioSpentPeriod, "#ffffff");
+                    CostRow($"All projects in scope ({scopeProjects.Count})", allBudget, allSpentAll, allSpentPeriod, "#f1f5f9");
+                });
+
+                // Hours by person (table) — shown before the project chart
+                col.Item().PaddingTop(8).Text("Time by Person").FontSize(13).Bold().FontColor(navy);
+                if (hoursByPerson.Any())
+                {
+                    col.Item().Table(table =>
+                    {
+                        table.ColumnsDefinition(c => {
+                            c.RelativeColumn(2.6f);  // Person
+                            c.RelativeColumn(1.1f);  // Total
+                            c.RelativeColumn(1.1f);  // Project
+                            c.RelativeColumn(1.1f);  // Support
+                            c.RelativeColumn(1.1f);  // Training
+                            c.RelativeColumn(1.1f);  // Admin
+                            c.RelativeColumn(1.1f);  // Reporting
+                            c.RelativeColumn(1.1f);  // Other
+                        });
+                        table.Header(h => {
+                            string[] heads = { "Person", "Total", "Project", "Support", "Training", "Admin", "Reporting", "Other" };
+                            foreach (var (txt, i) in heads.Select((t, i) => (t, i)))
+                            {
+                                var cell = h.Cell().Background(navy).Padding(3);
+                                if (i > 0) cell.AlignRight().Text(txt).FontColor("#ffffff").Bold().FontSize(8);
+                                else       cell.Text(txt).FontColor("#ffffff").Bold().FontSize(8);
+                            }
+                        });
+                        bool alt = false;
+                        foreach (var p in hoursByPerson)
+                        {
+                            var bg = alt ? "#f1f5f9" : "#ffffff"; alt = !alt;
+                            table.Cell().Background(bg).Padding(3).Text(p.Name).FontSize(8);
+                            table.Cell().Background(bg).Padding(3).AlignRight().Text($"{p.Total:0.##}").FontSize(8);
+                            table.Cell().Background(bg).Padding(3).AlignRight().Text($"{p.Proj:0.##}").FontSize(8);
+                            table.Cell().Background(bg).Padding(3).AlignRight().Text($"{p.Supp:0.##}").FontSize(8);
+                            table.Cell().Background(bg).Padding(3).AlignRight().Text($"{p.Train:0.##}").FontSize(8);
+                            table.Cell().Background(bg).Padding(3).AlignRight().Text($"{p.Admin:0.##}").FontSize(8);
+                            table.Cell().Background(bg).Padding(3).AlignRight().Text($"{p.Reporting:0.##}").FontSize(8);
+                            table.Cell().Background(bg).Padding(3).AlignRight().Text($"{p.Other:0.##}").FontSize(8);
+                        }
+                    });
+                }
+                else col.Item().Text("No time booked in this period.").FontColor(grey).Italic();
+
+                // Hours by project (pareto bar chart)
+                col.Item().PaddingTop(8).Text("Time Spent by Project").FontSize(13).Bold().FontColor(navy);
+                if (hoursByProject.Any())
+                {
+                    var maxHrs = hoursByProject.Max(x => x.InPeriod);
+                    if (maxHrs <= 0) maxHrs = 1;
+                    foreach (var (p, idx) in hoursByProject.Select((p, i) => (p, i)))
+                    {
+                        var barFrac = (float)(p.InPeriod / maxHrs);
+                        col.Item().PaddingVertical(2).Row(r =>
+                        {
+                            r.ConstantItem(170).Text(p.Name).FontSize(9);
+                            r.RelativeItem().Column(bc =>
+                            {
+                                bc.Item().Height(12).Row(br =>
+                                {
+                                    if (barFrac > 0.001f)
+                                        br.RelativeItem(barFrac).Background(navy).Height(12);
+                                    var rest = 1f - barFrac;
+                                    if (rest > 0.001f)
+                                        br.RelativeItem(rest).Background("#f1f5f9").Height(12);
+                                });
+                            });
+                            r.ConstantItem(55).AlignRight().Text($"{p.InPeriod:0.##} h").FontSize(9).Bold();
+                        });
+                    }
+                }
+                else col.Item().Text("No project time booked in this period.").FontColor(grey).Italic();
+
+                // Monthly updates narrative — each project with a lifetime spend footer
+                if (updates.Any())
+                {
+                    // Order project groups by hours spent in the period (highest first).
+                    var periodHoursLookup = hoursByProject.ToDictionary(x => x.ProjectId, x => x.InPeriod);
+                    var orderedGroups = updates.GroupBy(u => u.ProjectId)
+                        .OrderByDescending(g => periodHoursLookup.TryGetValue(g.Key, out var hrs) ? hrs : 0m)
+                        .ThenBy(g => ProjName(g.Key));
+                    foreach (var grp in orderedGroups)
+                    {
+                        var pMeta = projects.FirstOrDefault(p => p.ProjectId == grp.Key);
+                        // Bigger, standout title: PD number + name (ProjName already includes the number)
+                        col.Item().PaddingTop(8).Text(t => {
+                            t.Span(ProjName(grp.Key)).Bold().FontSize(15).FontColor(teal);
+                            if (pMeta != null && string.Equals(pMeta.Status, "On Hold", StringComparison.OrdinalIgnoreCase))
+                                t.Span("   ⏸ ON HOLD").Bold().FontSize(10).FontColor("#c0392b");
+                        });
+                        // Lead engineer = assigned manager
+                        if (pMeta?.ProjectManagerUserId != null)
+                        {
+                            var mgr = allUsers.FirstOrDefault(u => u.UserId == pMeta.ProjectManagerUserId.Value);
+                            if (mgr != null)
+                                col.Item().PaddingLeft(8).Text($"Lead engineer: {mgr.FullName}").FontSize(9).FontColor(navy).Bold();
+                        }
+                        if (pMeta != null && (!string.IsNullOrWhiteSpace(pMeta.LifecycleStage) || !string.IsNullOrWhiteSpace(pMeta.ProjectType)))
+                        {
+                            var bits = new List<string>();
+                            if (!string.IsNullOrWhiteSpace(pMeta.LifecycleStage)) bits.Add($"Stage: {StageLabel(pMeta.LifecycleStage)}");
+                            if (!string.IsNullOrWhiteSpace(pMeta.ProjectType))    bits.Add($"Type: {pMeta.ProjectType}");
+                            col.Item().PaddingLeft(8).Text(string.Join("  ·  ", bits)).FontSize(8).FontColor(grey);
+                        }
+                        // This month's time by person (text line, no extra bars)
+                        var monthPeople = monthHoursByProjectUser.TryGetValue(grp.Key, out var mp) ? mp : null;
+                        if (monthPeople != null && monthPeople.Any())
+                        {
+                            var parts = monthPeople.OrderByDescending(kv => kv.Value)
+                                .Select(kv => $"{userName(kv.Key)} {kv.Value:0.##}h");
+                            col.Item().PaddingLeft(8).PaddingTop(1).Text(t => {
+                                t.Span("This month: ").Bold().FontColor("#6a4c93").FontSize(9);
+                                t.Span(string.Join("  ·  ", parts)).FontSize(9);
+                            });
+                        }
+                        var multiMonth = grp.Select(x => x.MonthYear).Distinct().Count() > 1;
+                        foreach (var u in grp.OrderBy(x => x.MonthYear))
+                        {
+                            // Month label only needed when a project has updates spanning
+                            // several months; for a single-month report the title already says it.
+                            if (multiMonth)
+                                col.Item().PaddingLeft(8).PaddingTop(3).Text(MonthLabel(u.MonthYear)).Bold().FontSize(10);
+                            if (!string.IsNullOrWhiteSpace(u.UpdateText))
+                            {
+                                col.Item().PaddingLeft(14).Text(t => {
+                                    t.Span("Progress: ").Bold().FontColor(teal);
+                                    t.Span(u.UpdateText);
+                                });
+                            }
+                            if (!string.IsNullOrWhiteSpace(u.PlannedText))
+                            {
+                                col.Item().PaddingLeft(14).Text(t => {
+                                    t.Span("Planned next: ").Bold().FontColor("#6a4c93");
+                                    t.Span(u.PlannedText);
+                                });
+                            }
+                        }
+                        // Footer: mini progress bars — time vs budget and spend vs budget
+                        var lifeHrs   = lifetimeHoursByProject.TryGetValue(grp.Key, out var h) ? h : 0;
+                        var lifeCost  = lifetimeCostByProject.TryGetValue(grp.Key, out var cst) ? cst : 0;
+                        var projObj   = projects.FirstOrDefault(p => p.ProjectId == grp.Key);
+                        var budgetHrs = projObj?.BudgetHours ?? 0;
+                        var budgetCst = projObj?.BudgetCost ?? 0;
+
+                        void MiniBar(string label, decimal used, decimal budget, string valueText)
+                        {
+                            var pct = budget > 0 ? (double)(used / budget) : 0;
+                            var barColour = pct > 1.0 ? "#c0392b" : pct >= 0.9 ? "#e67e22" : "#2a9d8f";
+                            var fillFrac = (float)Math.Min(pct, 1.0);
+                            col.Item().PaddingLeft(8).PaddingTop(3).Row(r =>
+                            {
+                                r.ConstantItem(70).Text(label).FontSize(8).FontColor(grey).Bold();
+                                r.RelativeItem().Column(bc =>
+                                {
+                                    bc.Item().Height(9).Background("#eef2f6").Row(br =>
+                                    {
+                                        if (fillFrac > 0.001f) br.RelativeItem(fillFrac).Background(barColour).Height(9);
+                                        var rest = 1f - fillFrac;
+                                        if (rest > 0.001f) br.RelativeItem(rest).Background("#eef2f6").Height(9);
+                                    });
+                                });
+                                r.ConstantItem(140).AlignRight().Text($"{valueText} ({pct*100:0}%)").FontSize(8).FontColor(grey);
+                            });
+                        }
+
+                        if (budgetHrs > 0)
+                            MiniBar("Time", lifeHrs, budgetHrs, $"{lifeHrs:0.##} / {budgetHrs:0.##} h");
+                        else
+                            col.Item().PaddingLeft(8).PaddingTop(3).Text($"Time: {lifeHrs:0.##} h spent (no budget set)").FontSize(8).FontColor(grey);
+
+                        if (budgetCst > 0)
+                            MiniBar("Spend", lifeCost, budgetCst, $"£{lifeCost:N0} / £{budgetCst:N0}");
+                        else
+                            col.Item().PaddingLeft(8).PaddingTop(3).Text($"Spend: £{lifeCost:N2} (no budget set)").FontSize(8).FontColor(grey);
+                    }
+                }
+                else col.Item().Text("No monthly updates logged in this period.").FontColor(grey).Italic();
+            });
+
+            page.Footer().AlignCenter().Text(t => {
+                t.Span("Process Development Department Platform — ").FontSize(8).FontColor(grey);
+                t.CurrentPageNumber().FontSize(8).FontColor(grey);
+                t.Span(" / ").FontSize(8).FontColor(grey);
+                t.TotalPages().FontSize(8).FontColor(grey);
+            });
+        });
+    }).GeneratePdf();
+
+    var fileName = $"PD-Report-{dateFrom:yyyyMMdd}-{dateTo:yyyyMMdd}.pdf";
+    return Results.File(pdfBytes, "application/pdf", fileName);
+});
+
+// ============================================================
+// OVERTIME MANAGEMENT
+// ============================================================
+
+// Engineer: log a new overtime entry (goes Pending)
+app.MapPost("/api/overtime/log", async (OvertimeLogRequest request, ClaimsPrincipal userClaims, AppDbContext db) =>
+{
+    var uid = GetCurrentUserId(userClaims) ?? request.UserId;
+    if (uid <= 0) return Results.BadRequest(new { success = false, message = "No user." });
+
+    // Hours from start/end if provided, else the explicit hours value
+    decimal hours = request.Hours;
+    if (request.StartDateTime.HasValue && request.EndDateTime.HasValue)
+    {
+        var mins = (request.EndDateTime.Value - request.StartDateTime.Value).TotalMinutes;
+        if (mins <= 0) return Results.BadRequest(new { success = false, message = "Finish must be after start." });
+        hours = Math.Round((decimal)(mins / 60.0), 2);
+    }
+    if (hours <= 0) return Results.BadRequest(new { success = false, message = "Hours must be greater than zero." });
+    if (string.IsNullOrWhiteSpace(request.Reason)) return Results.BadRequest(new { success = false, message = "A reason is required." });
+
+    var entry = new OvertimeEntry
+    {
+        UserId = uid,
+        WorkDate = (request.StartDateTime ?? request.WorkDate).Date,
+        StartDateTime = request.StartDateTime,
+        EndDateTime = request.EndDateTime,
+        Hours = hours,
+        TimeType = request.TimeType,
+        AreaName = request.AreaName,
+        ActivityName = request.ActivityName,
+        ActivityCategory = request.ActivityCategory,
+        Reason = request.Reason.Trim(),
+        Status = "Pending",
+        CreatedAt = DateTime.UtcNow
+    };
+    db.OvertimeEntries.Add(entry);
+    await db.SaveChangesAsync();
+    return Results.Ok(new { success = true, overtimeEntryId = entry.OvertimeEntryId, message = "Overtime submitted for approval." });
+});
+
+// Engineer: my overtime entries
+app.MapGet("/api/overtime/mine", async (ClaimsPrincipal userClaims, AppDbContext db) =>
+{
+    var uid = GetCurrentUserId(userClaims) ?? 0;
+    var list = await db.OvertimeEntries.Where(o => o.UserId == uid)
+        .OrderByDescending(o => o.WorkDate).ThenByDescending(o => o.OvertimeEntryId)
+        .Select(o => new {
+            o.OvertimeEntryId, o.WorkDate, o.Hours, o.Reason,
+            o.TimeType, o.StartDateTime, o.EndDateTime,
+            o.AreaName, o.ActivityName, o.ActivityCategory,
+            o.Status, o.ApprovalType, o.RejectionReason, o.ApprovedAt
+        }).ToListAsync();
+    return Results.Ok(list);
+});
+
+// Engineer: my credit balance + ledger
+app.MapGet("/api/overtime/my-balance", async (ClaimsPrincipal userClaims, AppDbContext db) =>
+{
+    var uid = GetCurrentUserId(userClaims) ?? 0;
+    var ledger = await db.CreditLedgerEntries.Where(c => c.UserId == uid)
+        .OrderByDescending(c => c.CreatedAt)
+        .Select(c => new { c.EntryType, c.Hours, c.Notes, c.CreatedAt })
+        .ToListAsync();
+    var balance = ledger.Sum(l => l.Hours);
+    return Results.Ok(new { balance = decimal.Round(balance, 2), ledger });
+});
+
+// Manager: pending approvals queue
+app.MapGet("/api/overtime/pending", async (AppDbContext db) =>
+{
+    var list = await db.OvertimeEntries.Where(o => o.Status == "Pending")
+        .Join(db.Users, o => o.UserId, u => u.UserId, (o, u) => new {
+            o.OvertimeEntryId, o.UserId, UserName = u.FullName,
+            o.WorkDate, o.Hours, o.Reason,
+            o.TimeType, o.StartDateTime, o.EndDateTime, o.AreaName, o.ActivityName, o.ActivityCategory, o.CreatedAt
+        })
+        .OrderBy(o => o.WorkDate).ToListAsync();
+    return Results.Ok(list);
+});
+
+// Manager: all overtime (filterable by from/to/status)
+app.MapGet("/api/overtime/all", async (DateTime? from, DateTime? to, string? status, AppDbContext db) =>
+{
+    var q = db.OvertimeEntries.AsQueryable();
+    if (from.HasValue) q = q.Where(o => o.WorkDate >= from.Value.Date);
+    if (to.HasValue)   q = q.Where(o => o.WorkDate <= to.Value.Date);
+    if (!string.IsNullOrWhiteSpace(status)) q = q.Where(o => o.Status == status);
+    var list = await q
+        .Join(db.Users, o => o.UserId, u => u.UserId, (o, u) => new {
+            o.OvertimeEntryId, o.UserId, UserName = u.FullName,
+            o.WorkDate, o.Hours, o.Reason,
+            o.TimeType, o.StartDateTime, o.EndDateTime,
+            o.TimeType, o.StartDateTime, o.EndDateTime,
+            o.AreaName, o.ActivityName, o.ActivityCategory,
+            o.Status, o.ApprovalType, o.RejectionReason, o.ApprovedAt, o.CreatedAt
+        })
+        .OrderByDescending(o => o.WorkDate).ThenByDescending(o => o.OvertimeEntryId)
+        .ToListAsync();
+    return Results.Ok(list);
+});
+
+// Manager: approve (as Paid or Credit) or reject
+app.MapPost("/api/overtime/decide", async (OvertimeDecisionRequest request, ClaimsPrincipal userClaims, AppDbContext db) =>
+{
+    var approverId = GetCurrentUserId(userClaims) ?? 0;
+    var entry = await db.OvertimeEntries.FirstOrDefaultAsync(o => o.OvertimeEntryId == request.OvertimeEntryId);
+    if (entry == null) return Results.NotFound(new { success = false, message = "Overtime entry not found." });
+    if (entry.Status != "Pending") return Results.BadRequest(new { success = false, message = "This entry has already been decided." });
+
+    var decision = (request.Decision ?? "").Trim().ToLower();
+    if (decision == "reject")
+    {
+        entry.Status = "Rejected";
+        entry.RejectionReason = request.RejectionReason?.Trim();
+        entry.ApprovedByUserId = approverId;
+        entry.ApprovedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync();
+        return Results.Ok(new { success = true, message = "Overtime rejected." });
+    }
+
+    // Approve. The TIME TYPE decides the ledger effect:
+    //   Credit Hours / Cover Shift → add to the credit bank (Earned)
+    //   Loss Hours                 → subtract from the credit bank (Taken)
+    //   Pay Hours                  → to HR for payment (ApprovalType = Paid, no ledger)
+    //   eot / anything else        → recorded only, no ledger
+    entry.Status = "Approved";
+    entry.ApprovedByUserId = approverId;
+    entry.ApprovedAt = DateTime.UtcNow;
+
+    var tt = (entry.TimeType ?? "").Trim();
+    if (tt == "Credit Hours" || tt == "Cover Shift")
+    {
+        entry.ApprovalType = "Credit";
+        db.CreditLedgerEntries.Add(new CreditLedgerEntry
+        {
+            UserId = entry.UserId, EntryType = "Earned", Hours = entry.Hours,
+            SourceOvertimeEntryId = entry.OvertimeEntryId,
+            Notes = $"{tt} {entry.WorkDate:dd MMM yyyy}",
+            CreatedByUserId = approverId, CreatedAt = DateTime.UtcNow
+        });
+    }
+    else if (tt == "Loss Hours")
+    {
+        entry.ApprovalType = "Credit";
+        db.CreditLedgerEntries.Add(new CreditLedgerEntry
+        {
+            UserId = entry.UserId, EntryType = "Taken", Hours = -Math.Abs(entry.Hours),
+            SourceOvertimeEntryId = entry.OvertimeEntryId,
+            Notes = $"Loss Hours {entry.WorkDate:dd MMM yyyy}",
+            CreatedByUserId = approverId, CreatedAt = DateTime.UtcNow
+        });
+    }
+    else if (tt == "Pay Hours")
+    {
+        entry.ApprovalType = "Paid";
+    }
+    else
+    {
+        entry.ApprovalType = "Recorded";
+    }
+    await db.SaveChangesAsync();
+    return Results.Ok(new { success = true, message = "Overtime approved." });
+});
+
+// Manager: headline stats for a period (total hours, top person, cost, biggest area)
+app.MapGet("/api/overtime/stats", async (DateTime? from, DateTime? to, AppDbContext db) =>
+{
+    var q = db.OvertimeEntries.Where(o => o.Status == "Approved");
+    if (from.HasValue) q = q.Where(o => o.WorkDate >= from.Value.Date);
+    if (to.HasValue)   q = q.Where(o => o.WorkDate <= to.Value.Date);
+    var entries = await q.ToListAsync();
+    var users = await db.Users.ToListAsync();
+    var rateById = users.ToDictionary(u => u.UserId, u => u.HourlyRate ?? 0m);
+    var nameById = users.ToDictionary(u => u.UserId, u => u.FullName);
+
+    var totalHours = entries.Sum(e => e.Hours);
+
+    var topPerson = entries.GroupBy(e => e.UserId)
+        .Select(g => new { UserId = g.Key, Hours = g.Sum(e => e.Hours) })
+        .OrderByDescending(x => x.Hours).FirstOrDefault();
+
+    // Cost = Pay Hours only × person's stored rate
+    var totalCost = entries.Where(e => e.TimeType == "Pay Hours")
+        .Sum(e => e.Hours * (rateById.TryGetValue(e.UserId, out var r) ? r : 0m));
+
+    var biggestArea = entries.Where(e => !string.IsNullOrWhiteSpace(e.AreaName))
+        .GroupBy(e => e.AreaName!)
+        .Select(g => new { Area = g.Key, Hours = g.Sum(e => e.Hours) })
+        .OrderByDescending(x => x.Hours).FirstOrDefault();
+
+    // Breakdown by time type
+    var byType = entries.GroupBy(e => e.TimeType ?? "—")
+        .Select(g => new { TimeType = g.Key, Hours = decimal.Round(g.Sum(e => e.Hours), 2) })
+        .OrderByDescending(x => x.Hours).ToList();
+
+    return Results.Ok(new {
+        totalHours = decimal.Round(totalHours, 2),
+        entryCount = entries.Count,
+        topPerson = topPerson == null ? null : new { name = nameById.TryGetValue(topPerson.UserId, out var n) ? n : "—", hours = decimal.Round(topPerson.Hours, 2) },
+        totalCost = decimal.Round(totalCost, 2),
+        biggestArea = biggestArea == null ? null : new { area = biggestArea.Area, hours = decimal.Round(biggestArea.Hours, 2) },
+        byType
+    });
+});
+
+// Manager: team credit balances
+app.MapGet("/api/overtime/balances", async (AppDbContext db) =>
+{
+    var ledger = await db.CreditLedgerEntries.ToListAsync();
+    var byUser = ledger.GroupBy(l => l.UserId)
+        .ToDictionary(g => g.Key, g => g.Sum(l => l.Hours));
+    var users = await db.Users.Where(u => u.IsActive).ToListAsync();
+    var rows = users.Where(u => byUser.ContainsKey(u.UserId))
+        .Select(u => new { u.UserId, UserName = u.FullName, Balance = decimal.Round(byUser[u.UserId], 2) })
+        .OrderByDescending(r => r.Balance).ToList();
+    return Results.Ok(rows);
+});
+
+// Manager: manually adjust a person's credit (e.g. record time taken, or a correction)
+app.MapPost("/api/overtime/adjust-credit", async (CreditAdjustRequest request, ClaimsPrincipal userClaims, AppDbContext db) =>
+{
+    var byId = GetCurrentUserId(userClaims) ?? 0;
+    if (request.UserId <= 0 || request.Hours == 0)
+        return Results.BadRequest(new { success = false, message = "User and non-zero hours required." });
+    var type = (request.EntryType ?? "").Trim();
+    if (type != "Taken" && type != "Adjustment")
+        return Results.BadRequest(new { success = false, message = "Entry type must be Taken or Adjustment." });
+    // Taken reduces the balance, so store as negative
+    var hrs = type == "Taken" ? -Math.Abs(request.Hours) : request.Hours;
+    db.CreditLedgerEntries.Add(new CreditLedgerEntry
+    {
+        UserId = request.UserId,
+        EntryType = type,
+        Hours = hrs,
+        Notes = request.Notes?.Trim(),
+        CreatedByUserId = byId,
+        CreatedAt = DateTime.UtcNow
+    });
+    await db.SaveChangesAsync();
+    return Results.Ok(new { success = true, message = "Credit adjusted." });
+});
+
+app.Run();
+
+// Derive UK financial year (April–March) label from a date, e.g. 2026/27
+static string StageLabel(string? stage) =>
+    string.Equals(stage, "Delivery", StringComparison.OrdinalIgnoreCase) ? "Live" : (stage ?? "");
+
+static string? DeriveFY(DateTime? date)
+{
+    if (!date.HasValue) return null;
+    var d = date.Value;
+    int startYear = d.Month >= 4 ? d.Year : d.Year - 1;
+    int endYear = (startYear + 1) % 100;
+    return $"{startYear}/{endYear:D2}";
+}
+
+// True if targetFy falls within [startFy, endFy] inclusive. FYs compared by start year.
+static bool FyInSpan(string targetFy, string? startFy, string? endFy)
+{
+    int? Y(string? fy) {
+        if (string.IsNullOrWhiteSpace(fy)) return null;
+        var part = fy.Split('/')[0];
+        return int.TryParse(part, out var y) ? y : (int?)null;
+    }
+    var t = Y(targetFy); if (t == null) return false;
+    var s = Y(startFy); var e = Y(endFy);
+    if (s == null && e == null) return false;
+    s ??= e; e ??= s;
+    return t >= s && t <= e;
+}
+
+// ============================================================
+// HELPER FUNCTIONS
+// ============================================================
+
+static int? GetCurrentUserId(ClaimsPrincipal userClaims)
+{
+    var idValue = userClaims.FindFirstValue(ClaimTypes.NameIdentifier);
+
+    if (int.TryParse(idValue, out var userId))
+    {
+        return userId;
+    }
+
+    return null;
+}
+
+static List<int> ParseUserIds(string? userIds)
+{
+    if (string.IsNullOrWhiteSpace(userIds))
+    {
+        return new List<int>();
+    }
+
+    return userIds
+        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        .Select(x => int.TryParse(x, out var id) ? id : 0)
+        .Where(id => id > 0)
+        .Distinct()
+        .ToList();
+}
+
+static string GetHolidayGroupName(string? departmentName)
+{
+    var name = (departmentName ?? "").ToLower();
+
+    if (name.Contains("manager"))
+    {
+        return "Managers";
+    }
+
+    if (name.Contains("engineering"))
+    {
+        return "Engineering";
+    }
+
+    if (name.Contains("process development"))
+    {
+        return "Process Development";
+    }
+
+    return departmentName ?? "Unassigned";
+}
+
+static List<DateTime> GetWorkingDatesInRange(DateTime start, DateTime end, List<DateTime> bankHolidayDates)
+{
+    var dates = new List<DateTime>();
+
+    for (var date = start.Date; date <= end.Date; date = date.AddDays(1))
+    {
+        if (date.DayOfWeek == DayOfWeek.Saturday || date.DayOfWeek == DayOfWeek.Sunday)
+        {
+            continue;
+        }
+
+        if (bankHolidayDates.Contains(date))
+        {
+            continue;
+        }
+
+        dates.Add(date);
+    }
+
+    return dates;
+}
+
+static async Task<HolidayCapValidationResult> ValidateDepartmentHolidayCap(AppDbContext db, int userId, DateTime startDate, DateTime endDate)
+{
+    var userGroup = await db.HolidayGroupUsers
+        .Where(gu => gu.UserId == userId && gu.IsActive)
+        .Join(db.DepartmentHolidayCaps,
+            gu => gu.DepartmentHolidayCapId,
+            c => c.DepartmentHolidayCapId,
+            (gu, c) => c)
+        .FirstOrDefaultAsync(c => c.IsActive);
+
+    if (userGroup == null)
+    {
+        return new HolidayCapValidationResult(true, "No holiday group assigned to this user.");
+    }
+
+    var bookingGroup = userGroup.HolidayGroupName;
+    var capRule = userGroup;
+
+    if (capRule == null)
+    {
+        return new HolidayCapValidationResult(true, "No cap rule configured.");
+    }
+
+    var bankHolidayDatesForRange = await db.BankHolidays
+        .Where(b => b.HolidayDate >= startDate.Date && b.HolidayDate <= endDate.Date)
+        .Select(b => b.HolidayDate.Date)
+        .ToListAsync();
+
+    var selectedWorkingDates = GetWorkingDatesInRange(
+        startDate.Date,
+        endDate.Date,
+        bankHolidayDatesForRange
+    );
+
+    var bookedHolidaysInRange = await db.HolidayRequests
+        .Where(h => h.Status == "Booked" && h.StartDate <= endDate.Date && h.EndDate >= startDate.Date)
+        .Join(db.HolidayGroupUsers,
+            h => h.UserId,
+            gu => gu.UserId,
+            (h, gu) => new { Holiday = h, GroupUser = gu })
+        .Join(db.DepartmentHolidayCaps,
+            hgu => hgu.GroupUser.DepartmentHolidayCapId,
+            c => c.DepartmentHolidayCapId,
+            (hgu, c) => new
+            {
+                hgu.Holiday.UserId,
+                hgu.Holiday.StartDate,
+                hgu.Holiday.EndDate,
+                GroupName = c.HolidayGroupName,
+                hgu.GroupUser.IsActive,
+                CapIsActive = c.IsActive
+            })
+        .Where(x => x.IsActive && x.CapIsActive)
+        .ToListAsync();
+
+    foreach (var date in selectedWorkingDates)
+    {
+        var peopleOff = bookedHolidaysInRange
+            .Where(h =>
+                h.GroupName == bookingGroup &&
+                h.StartDate.Date <= date &&
+                h.EndDate.Date >= date)
+            .Select(h => h.UserId)
+            .Distinct()
+            .ToList();
+
+        if (!peopleOff.Contains(userId))
+        {
+            peopleOff.Add(userId);
+        }
+
+        if (peopleOff.Count > capRule.MaxPeopleOff)
+        {
+            return new HolidayCapValidationResult(
+                false,
+                $"Holiday limit exceeded for {bookingGroup} on {date:dd/MM/yyyy}. Limit is {capRule.MaxPeopleOff}; this booking would make {peopleOff.Count} people off.");
+        }
+    }
+
+    return new HolidayCapValidationResult(true, "Holiday cap check passed.");
+}
+
+static async Task<decimal> CalculateHolidayHours(AppDbContext db, int userId, DateTime startDate, DateTime endDate, decimal hoursPerDay, bool isHalfDay)
+{
+    var bankHolidayDates = await db.BankHolidays
+        .Where(b => b.HolidayDate >= startDate.Date && b.HolidayDate <= endDate.Date)
+        .Select(b => b.HolidayDate.Date)
+        .ToListAsync();
+
+    var workingDates = GetWorkingDatesInRange(startDate.Date, endDate.Date, bankHolidayDates);
+
+    if (isHalfDay)
+    {
+        return hoursPerDay / 2;
+    }
+
+    return workingDates.Count * hoursPerDay;
+}
+
+
+static async Task<decimal> CalculateDailyExtraHoursWorked(AppDbContext db, int userId, DateTime weekStartDate, int timesheetWeekId)
+{
+    var weekStart = weekStartDate.Date;
+    var weekEnd = weekStart.AddDays(6);
+
+    var user = await db.Users.FirstOrDefaultAsync(u => u.UserId == userId && u.IsActive);
+
+    WorkingPattern? pattern = null;
+
+    if (user?.WorkingPatternId != null)
+    {
+        pattern = await db.WorkingPatterns
+            .FirstOrDefaultAsync(w => w.WorkingPatternId == user.WorkingPatternId.Value && w.IsActive);
+    }
+
+    pattern ??= await db.WorkingPatterns.FirstOrDefaultAsync(w => w.IsDefault && w.IsActive);
+
+    var baseWeeklyHours = pattern?.WeeklyHours ?? 37.5m;
+    var workingDates = GetWorkingDatesForWeek(pattern, weekStart);
+    var normalDailyHours = workingDates.Count == 0 ? 0 : baseWeeklyHours / workingDates.Count;
+
+    var bankHolidayDates = await db.BankHolidays
+        .Where(b => b.HolidayDate >= weekStart && b.HolidayDate <= weekEnd)
+        .Select(b => b.HolidayDate.Date)
+        .ToListAsync();
+
+    var annualLeaveBookings = await db.HolidayRequests
+        .Where(h =>
+            h.UserId == userId &&
+            h.Status == "Booked" &&
+            !h.UsesExtraHoursWorked &&
+            h.StartDate <= weekEnd &&
+            h.EndDate >= weekStart)
+        .ToListAsync();
+
+    var entries = await db.TimesheetEntries
+        .Where(e => e.TimesheetWeekId == timesheetWeekId)
+        .ToListAsync();
+
+    decimal totalExtraHours = 0;
+
+    for (var i = 0; i < 7; i++)
+    {
+        var day = weekStart.AddDays(i).Date;
+        var dayWorkedHours = entries
+            .Where(e => e.EntryDate.Date == day)
+            .Sum(e => e.Hours);
+
+        if (dayWorkedHours <= 0)
+        {
+            continue;
+        }
+
+        var isWorkingDay = workingDates.Contains(day);
+        var isBankHoliday = bankHolidayDates.Contains(day);
+
+        decimal dayAllocation = 0;
+
+        if (isWorkingDay && !isBankHoliday)
+        {
+            dayAllocation = normalDailyHours;
+
+            foreach (var holiday in annualLeaveBookings)
+            {
+                if (day < holiday.StartDate.Date || day > holiday.EndDate.Date)
+                {
+                    continue;
+                }
+
+                // Deduct the person's real daily rate (weekly ÷ working days),
+                // not the holiday record's HoursPerDay which can carry the 7.5 default.
+                var deduction = holiday.IsHalfDay ? normalDailyHours / 2 : normalDailyHours;
+                dayAllocation -= deduction;
+            }
+
+            if (dayAllocation < 0)
+            {
+                dayAllocation = 0;
+            }
+        }
+
+        // Daily rule:
+        // - Standard working day: only hours above that day's allocation count as extra.
+        // - Bank holidays / weekends / non-working days: all worked hours count as extra.
+        var dayExtra = dayWorkedHours - dayAllocation;
+
+        if (dayExtra > 0)
+        {
+            totalExtraHours += dayExtra;
+        }
+    }
+
+    return decimal.Round(totalExtraHours, 2);
+}
+
+static async Task<AllocatedHoursResult> CalculateAllocatedHours(AppDbContext db, int userId, DateTime weekStartDate)
+{
+    var weekStart = weekStartDate.Date;
+    var weekEnd = weekStart.AddDays(6);
+
+    var user = await db.Users.FirstOrDefaultAsync(u => u.UserId == userId && u.IsActive);
+
+    if (user == null)
+    {
+        return new AllocatedHoursResult
+        {
+            UserId = userId,
+            WeekStartDate = weekStart,
+            BaseWeeklyHours = 37.5m,
+            BankHolidayDeduction = 0,
+            HolidayDeduction = 0,
+            AllocatedHours = 37.5m
+        };
+    }
+
+    WorkingPattern? pattern = null;
+
+    if (user.WorkingPatternId.HasValue)
+    {
+        pattern = await db.WorkingPatterns
+            .FirstOrDefaultAsync(w => w.WorkingPatternId == user.WorkingPatternId.Value && w.IsActive);
+    }
+
+    pattern ??= await db.WorkingPatterns.FirstOrDefaultAsync(w => w.IsDefault && w.IsActive);
+
+    var baseWeeklyHours = pattern?.WeeklyHours ?? 37.5m;
+    var workingDays = GetWorkingDatesForWeek(pattern, weekStart);
+    var dailyHours = workingDays.Count == 0 ? 0 : baseWeeklyHours / workingDays.Count;
+
+    var bankHolidayDates = await db.BankHolidays
+        .Where(b => b.HolidayDate >= weekStart && b.HolidayDate <= weekEnd)
+        .Select(b => b.HolidayDate.Date)
+        .ToListAsync();
+
+    var bankHolidayDeduction = workingDays
+        .Where(d => bankHolidayDates.Contains(d))
+        .Sum(_ => dailyHours);
+
+    var bookedHolidays = await db.HolidayRequests
+        .Where(h =>
+            h.UserId == userId &&
+            h.Status == "Booked" &&
+            !h.UsesExtraHoursWorked &&
+            h.StartDate <= weekEnd &&
+            h.EndDate >= weekStart)
+        .ToListAsync();
+
+    decimal holidayDeduction = 0;
+
+    foreach (var holiday in bookedHolidays)
+    {
+        foreach (var day in workingDays)
+        {
+            if (day < holiday.StartDate.Date || day > holiday.EndDate.Date)
+            {
+                continue;
+            }
+
+            if (bankHolidayDates.Contains(day))
+            {
+                continue;
+            }
+
+            holidayDeduction += holiday.IsHalfDay ? dailyHours / 2 : dailyHours;
+        }
+    }
+
+    var allocated = baseWeeklyHours - bankHolidayDeduction - holidayDeduction;
+
+    if (allocated < 0)
+    {
+        allocated = 0;
+    }
+
+    return new AllocatedHoursResult
+    {
+        UserId = userId,
+        WeekStartDate = weekStart,
+        BaseWeeklyHours = decimal.Round(baseWeeklyHours, 2),
+        BankHolidayDeduction = decimal.Round(bankHolidayDeduction, 2),
+        HolidayDeduction = decimal.Round(holidayDeduction, 2),
+        AllocatedHours = decimal.Round(allocated, 2)
+    };
+}
+
+static List<DateTime> GetWorkingDatesForWeek(WorkingPattern? pattern, DateTime weekStart)
+{
+    var dates = new List<DateTime>();
+
+    for (var i = 0; i < 7; i++)
+    {
+        var date = weekStart.Date.AddDays(i);
+
+        var isWorkingDay = date.DayOfWeek switch
+        {
+            DayOfWeek.Monday => pattern?.Monday ?? true,
+            DayOfWeek.Tuesday => pattern?.Tuesday ?? true,
+            DayOfWeek.Wednesday => pattern?.Wednesday ?? true,
+            DayOfWeek.Thursday => pattern?.Thursday ?? true,
+            DayOfWeek.Friday => pattern?.Friday ?? true,
+            DayOfWeek.Saturday => pattern?.Saturday ?? false,
+            DayOfWeek.Sunday => pattern?.Sunday ?? false,
+            _ => false
+        };
+
+        if (isWorkingDay)
+        {
+            dates.Add(date);
+        }
+    }
+
+    return dates;
+}
+
+// ============================================================
+// REQUEST / RESPONSE TYPES
+// ============================================================
+
+public record HolidayCapValidationResult(bool Success, string Message);
+
+public class AllocatedHoursResult
+{
+    public int UserId { get; set; }
+    public DateTime WeekStartDate { get; set; }
+    public decimal BaseWeeklyHours { get; set; }
+    public decimal BankHolidayDeduction { get; set; }
+    public decimal HolidayDeduction { get; set; }
+    public decimal AllocatedHours { get; set; }
+}
+
+public class LoginRequest
+{
+    public string Username { get; set; } = "";
+    public string Password { get; set; } = "";
+}
+
+public class ProjectAllocationInput
+{
+    public int UserId { get; set; }
+    public decimal AllocatedHours { get; set; }
+}
+
+public class OvertimeLogRequest
+{
+    public int UserId { get; set; }
+    public DateTime WorkDate { get; set; }
+    public DateTime? StartDateTime { get; set; }
+    public DateTime? EndDateTime { get; set; }
+    public decimal Hours { get; set; }
+    public string? TimeType { get; set; }
+    public string? AreaName { get; set; }
+    public string? ActivityName { get; set; }
+    public string? ActivityCategory { get; set; }
+    public string Reason { get; set; } = "";
+}
+
+public class OvertimeDecisionRequest
+{
+    public int OvertimeEntryId { get; set; }
+    public string? Decision { get; set; }        // approve / reject
+    public string? ApprovalType { get; set; }    // Paid / Credit (when approving)
+    public string? RejectionReason { get; set; }
+}
+
+public class CreditAdjustRequest
+{
+    public int UserId { get; set; }
+    public string? EntryType { get; set; }       // Taken / Adjustment
+    public decimal Hours { get; set; }
+    public string? Notes { get; set; }
+}
+
+public class ProjectSaveRequest
+{
+    public string? ProjectCode { get; set; }
+    public string ProjectName { get; set; } = "";
+    public int? ProjectManagerUserId { get; set; }
+    public decimal? BudgetHours { get; set; }
+    public decimal? BudgetCost { get; set; }
+    public string? InternalOrderNumber { get; set; }
+    public DateTime? StartDate { get; set; }
+    public DateTime? TargetEndDate { get; set; }
+    public string? Status { get; set; }
+    public string? ProjectFolderUrl { get; set; }
+    public string? LifecycleStage { get; set; }
+    public string? ProjectType { get; set; }
+    public List<ProjectAllocationInput>? Allocations { get; set; }
+}
+
+public class ProjectUpdateRequest
+{
+    public int ProjectId { get; set; }
+    public string? ProjectCode { get; set; }
+    public string ProjectName { get; set; } = "";
+    public int? ProjectManagerUserId { get; set; }
+    public decimal? BudgetHours { get; set; }
+    public decimal? BudgetCost { get; set; }
+    public string? InternalOrderNumber { get; set; }
+    public DateTime? StartDate { get; set; }
+    public DateTime? TargetEndDate { get; set; }
+    public string? Status { get; set; }
+    public string? ProjectFolderUrl { get; set; }
+    public string? LifecycleStage { get; set; }
+    public string? ProjectType { get; set; }
+    public List<ProjectAllocationInput>? Allocations { get; set; }
+    public bool IsActive { get; set; }
+}
+
+public class ProjectStatusRequest
+{
+    public int ProjectId { get; set; }
+}
+
+public class SaveTimesheetRequest
+{
+    public int UserId { get; set; }
+    public DateTime WeekStartDate { get; set; }
+    public decimal AllocatedHours { get; set; }
+    public List<SaveTimesheetEntryRequest> Entries { get; set; } = new();
+}
+
+public class SaveTimesheetEntryRequest
+{
+    public DateTime EntryDate { get; set; }
+    public string WorkType { get; set; } = "";
+    public int? DepartmentId { get; set; }
+    public int? ProjectId { get; set; }
+    public decimal Hours { get; set; }
+    public string? Notes { get; set; }
+}
+
+public class DeleteTimesheetEntryRequest
+{
+    public int TimesheetEntryId { get; set; }
+}
+
+public class ReplaceTimesheetWeekRequest
+{
+    public int UserId { get; set; }
+    public DateTime WeekStartDate { get; set; }
+    public decimal AllocatedHours { get; set; }
+    public List<SaveTimesheetEntryRequest> Entries { get; set; } = new();
+}
+
+public class SubmitTimesheetRequest
+{
+    public int UserId { get; set; }
+    public DateTime WeekStartDate { get; set; }
+}
+
+public class ReopenTimesheetRequest
+{
+    public int UserId { get; set; }
+    public DateTime WeekStartDate { get; set; }
+}
+
+public class BookHolidayRequest
+{
+    public int UserId { get; set; }
+    public DateTime StartDate { get; set; }
+    public DateTime EndDate { get; set; }
+    public decimal HoursPerDay { get; set; } = 7.5m;
+    public bool IsHalfDay { get; set; }
+    public bool UsesExtraHoursWorked { get; set; }
+    public string? Notes { get; set; }
+}
+
+public class CancelHolidayRequest
+{
+    public int HolidayRequestId { get; set; }
+}
+
+public class SupplierSaveRequest
+{
+    public string? SupplierName { get; set; }
+    public string? VendorCode { get; set; }
+}
+
+public class CostReportSaveRequest
+{
+    public string CostType { get; set; } = "";
+    public string? RequisitionNumber { get; set; }
+    public DateTime RequisitionDate { get; set; } = DateTime.UtcNow.Date;
+    public string? SupplierName { get; set; }
+    public decimal Amount { get; set; }
+    public int? ProjectId { get; set; }
+    public string? AccountCode { get; set; }
+    public string? InternalAccountNumber { get; set; }
+    public string? OpexAccountNumber { get; set; }
+    public string? CostCentreCode { get; set; }
+    public int? DepartmentId { get; set; }
+    public string? Notes { get; set; }
+    public int? CreatedByUserId { get; set; }
+}
+
+public class SaveDepartmentHolidayCapsRequest
+{
+    public List<DepartmentHolidayCapRequest> Caps { get; set; } = new();
+}
+
+public class DepartmentHolidayCapRequest
+{
+    public string HolidayGroupName { get; set; } = "";
+    public int MaxPeopleOff { get; set; }
+}
+
+
+public class SaveHolidayGroupsRequest
+{
+    public List<HolidayGroupSaveRequest> Groups { get; set; } = new();
+}
+
+public class HolidayGroupSaveRequest
+{
+    public int? DepartmentHolidayCapId { get; set; }
+    public string HolidayGroupName { get; set; } = "";
+    public int MaxPeopleOff { get; set; }
+    public bool IsActive { get; set; } = true;
+    public List<int> UserIds { get; set; } = new();
+}
+
+public class CostReportUpdateRequest
+{
+    public int      CostReportId          { get; set; }
+    public string   CostType              { get; set; } = "";
+    public string?  RequisitionNumber     { get; set; }
+    public DateTime RequisitionDate       { get; set; }
+    public string?  SupplierName          { get; set; }
+    public decimal  Amount                { get; set; }
+    public int?     ProjectId             { get; set; }
+    public string?  AccountCode           { get; set; }
+    public string?  InternalAccountNumber { get; set; }
+    public string?  OpexAccountNumber     { get; set; }
+    public string?  CostCentreCode        { get; set; }
+    public int?     DepartmentId          { get; set; }
+    public string?  Notes                 { get; set; }
+}
+
+public class ManagerMessageRequest { public string? Message { get; set; } }
+
+public class CreateUserRequest
+{
+    public string  Username { get; set; } = ""; public string FullName { get; set; } = "";
+    public string? Email { get; set; }          public string Password { get; set; } = "";
+    public int? DepartmentId { get; set; }       public int? WorkingPatternId { get; set; }
+    public string? SalaryNumber { get; set; }    public decimal? HourlyRate { get; set; }
+    public List<string> Roles { get; set; } = new();
+}
+
+public class UpdateUserRequest
+{
+    public int     UserId { get; set; }          public string? Username { get; set; }
+    public string  FullName { get; set; } = "";  public string? Email { get; set; }
+    public string? Password { get; set; }        public int? DepartmentId { get; set; }
+    public int? WorkingPatternId { get; set; }   public bool IsActive { get; set; } = true;
+    public string? SalaryNumber { get; set; }    public decimal? HourlyRate { get; set; }
+    public List<string> Roles { get; set; } = new();
+}
+
+public class UserIdRequest        { public int UserId { get; set; } }
+public class ResetPasswordRequest { public int UserId { get; set; } public string NewPassword { get; set; } = ""; }
+
+public class DeleteCostReportRequest { public int CostReportId { get; set; } }
+public class SaveUserHolidayGroupAssignmentsRequest { public List<UserHolidayGroupAssignment> Assignments { get; set; } = new(); }
+public class UserHolidayGroupAssignment { public int UserId { get; set; } public int HolidayGroupId { get; set; } }
+public class TargetUtilisationRequest { public decimal Value { get; set; } }
+
+public class ChangePasswordRequest
+{
+    public string Username        { get; set; } = "";
+    public string CurrentPassword { get; set; } = "";
+    public string NewPassword     { get; set; } = "";
+}
+
+public class SavePresenceRequest
+{
+    public int      UserId       { get; set; }
+    public DateTime StartDate    { get; set; }
+    public DateTime EndDate      { get; set; }
+    public string   PresenceType { get; set; } = "";
+    public string?  Notes        { get; set; }
+}
+
+public class DeletePresenceRequest { public int PresenceEntryId { get; set; } }
+
+public class SaveStandingAllocationRequest
+{
+    public int     StandingAllocationId { get; set; }
+    public int     UserId               { get; set; }
+    public string  Label                { get; set; } = "";
+    public decimal Percentage           { get; set; }
+}
+
+public class DeleteStandingAllocationRequest { public int StandingAllocationId { get; set; } }
+
+public class SaveProjectUpdateRequest
+{
+    public int    ProjectId  { get; set; }
+    public int    UserId     { get; set; }
+    public string MonthYear  { get; set; } = "";
+    public string UpdateText { get; set; } = "";
+    public string? PlannedText { get; set; }
+    public bool    IsSubmitted { get; set; } = false;
+}

@@ -1,0 +1,68 @@
+const pageMeta = {
+  dashboard: {
+    title: "Dashboard",
+    subtitle: "Department overview and project/cost insights."
+  },
+  timesheets: {
+    title: "Timesheets",
+    subtitle: "Record project work, department support and extra hours."
+  },
+  holidays: {
+    title: "Holiday Planner",
+    subtitle: "Book annual leave and manage team availability."
+  },
+  costs: {
+    title: "Cost Reporting",
+    subtitle: "CAPEX, OPEX, suppliers, cost centres and internal orders."
+  },
+  projects: {
+    title: "Projects",
+    subtitle: "Project setup, budget control and financial dashboard."
+  },
+  me: {
+    title: "My Dashboard",
+    subtitle: "Your projects, hours, leave and availability at a glance."
+  },
+  me: {
+    title: "My Dashboard",
+    subtitle: "Your projects, hours, leave and availability at a glance."
+  },
+  overtimeAdmin: {
+    title: "Overtime Admin",
+    subtitle: "Approve overtime, view submissions and team credit balances."
+  },
+  admin: {
+    title: "Admin",
+    subtitle: "API output, holiday groups, users and access configuration."
+  }
+};
+
+function navigateTo(pageName) {
+  const page = pageName || "dashboard";
+
+  document.querySelectorAll(".nav-btn").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.page === page);
+  });
+
+  document.querySelectorAll(".page").forEach(section => {
+    section.classList.toggle("active-page", section.id === `${page}Page`);
+  });
+
+  document.getElementById("pageTitle").textContent = pageMeta[page]?.title || page;
+  document.getElementById("pageSubtitle").textContent = pageMeta[page]?.subtitle || "";
+
+  if (pageModules[page]?.load) {
+    pageModules[page].load();
+  }
+}
+
+function initialiseNavigation() {
+  document.querySelectorAll(".nav-btn").forEach(btn => {
+    btn.addEventListener("click", () => navigateTo(btn.dataset.page));
+  });
+
+  document.getElementById("refreshCurrentPageBtn").addEventListener("click", () => {
+    const active = document.querySelector(".nav-btn.active")?.dataset.page || "dashboard";
+    navigateTo(active);
+  });
+}

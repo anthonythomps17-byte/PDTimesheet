@@ -1,0 +1,667 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+  <title>Process Development Timesheets</title>
+
+  <link rel="stylesheet" href="styles.css" />
+</head>
+
+<body>
+  <section id="loginScreen" class="login-screen">
+    <div class="login-card">
+      <h1>Process Development Timesheets</h1>
+      <p>Sign in to continue</p>
+
+      <label>
+        Username
+        <input id="usernameInput" type="text" value="anthony" />
+      </label>
+
+      <label>
+        Password
+        <input id="passwordInput" type="password" value="Password123!" />
+      </label>
+
+      <button id="loginBtn">Login</button>
+
+      <div id="loginMessage" class="login-message"></div>
+    </div>
+  </section>
+
+  <section id="appScreen" style="display:none;">
+    <header class="app-header">
+      <div>
+        <h1>Process Development Timesheets</h1>
+        <p>SQL Server connected application</p>
+      </div>
+
+      <div class="header-actions">
+        <div class="user-badge" id="userBadge">User</div>
+        <button id="logoutBtn" class="secondary">Logout</button>
+      </div>
+    </header>
+
+    <nav class="app-nav">
+      <button class="nav-btn active" data-page="dashboardPage">Dashboard</button>
+      <button class="nav-btn" data-page="timesheetPage">Timesheet</button>
+      <button class="nav-btn" data-page="holidayPage">Holiday Planner</button>
+      <button class="nav-btn" data-page="costsPage">Costs</button>
+      <button class="nav-btn" data-page="adminPage">Admin / Projects</button>
+    </nav>
+
+    <main class="layout">
+      <section id="dashboardPage" class="page-section active-page">
+        <section class="card">
+          <h2>Dashboard</h2>
+
+          <button id="refreshDashboardBtn">Refresh Dashboard</button>
+
+          <div class="dashboard-grid">
+            <div class="dash-card">
+              <span>Worked Hours</span>
+              <strong id="dashWorked">0.00</strong>
+            </div>
+
+            <div class="dash-card">
+              <span>Allocated Hours</span>
+              <strong id="dashAllocated">0.00</strong>
+            </div>
+
+            <div class="dash-card">
+              <span>Utilisation</span>
+              <strong id="dashUtilisation">0%</strong>
+            </div>
+
+            <div class="dash-card">
+              <span>Holidays in Range</span>
+              <strong id="dashHolidayCount">0</strong>
+            </div>
+
+            <div class="dash-card">
+              <span>Extra Hours Balance</span>
+              <strong id="dashExtraHours">0.00</strong>
+            </div>
+          </div>
+
+          <div class="report-toolbar">
+            <label>
+              Report Range
+              <select id="reportRangeSelect">
+                <option value="thisWeek">This Week</option>
+                <option value="lastWeek">Last Week</option>
+                <option value="month">This Month</option>
+                <option value="lastMonth">Last Month</option>
+                <option value="quarter" selected>Last 3 Months</option>
+                <option value="ytd">YTD</option>
+                <option value="custom">Custom</option>
+              </select>
+            </label>
+
+            <label>
+              From
+              <input type="date" id="reportFromDate" />
+            </label>
+
+            <label>
+              To
+              <input type="date" id="reportToDate" />
+            </label>
+
+            <button id="loadReportBtn">Load Report</button>
+            <button id="exportReportBtn" class="secondary">Export CSV</button>
+          </div>
+
+          <div class="person-filter-panel">
+            <div class="person-filter-title">People included in report</div>
+            <div id="personFilterChips" class="person-filter-chips"></div>
+          </div>
+
+          <div class="chart-grid">
+            <div class="chart-card">
+              <h3>Time Allocation Breakdown</h3>
+              <div id="projectSupportDonut" class="donut-wrap"></div>
+            </div>
+
+            <div class="chart-card">
+              <h3>Monthly Utilisation</h3>
+              <div id="monthlyTrendChart" class="trend-chart"></div>
+            </div>
+          </div>
+
+          <section class="dashboard-project-control-section">
+            <h3>Project Control Cards</h3>
+            <div id="dashboardProjectCards" class="dashboard-project-cards"></div>
+          </section>
+
+          <details class="dashboard-details">
+            <summary>Project Split</summary>
+            <div id="dashProjectSplit" class="split-list"></div>
+          </details>
+
+          <details class="dashboard-details">
+            <summary>Department Support Split</summary>
+            <div id="dashDepartmentSplit" class="split-list"></div>
+          </details>
+
+          <details class="dashboard-details">
+            <summary>Extra Hours Ledger</summary>
+            <div id="dashboardExtraHoursLedger" class="ledger-table-wrap"></div>
+          </details>
+
+          <details class="dashboard-details">
+            <summary>Timesheet Entry Ledger</summary>
+            <div id="dashboardTimesheetLedger" class="ledger-table-wrap"></div>
+          </details>
+        </section>
+      </section>
+
+      <section id="timesheetPage" class="page-section">
+        <section class="card">
+          <h2>Weekly Timesheet</h2>
+
+          <div class="allocation-panel allocation-panel-top">
+            <div>Base hours: <strong id="baseHours">0.00</strong></div>
+            <div>Bank holiday deduction: <strong id="bankHolidayDeduction">0.00</strong></div>
+            <div>Holiday deduction: <strong id="holidayDeduction">0.00</strong></div>
+            <div>Allocated hours: <strong id="allocatedHours">0.00</strong></div>
+            <div>Worked hours: <strong id="totalHours">0.00</strong></div>
+            <div>Difference: <strong id="hoursDifference">0.00</strong></div>
+            <div>Extra hours balance: <strong id="extraHoursBalance">0.00</strong></div>
+          </div>
+
+          <div class="toolbar">
+            <label>
+              Week start
+              <input type="date" id="weekStart" value="2026-05-04" />
+            </label>
+
+            <button id="loadBtn">Load Week</button>
+            <button id="saveBtn">Save</button>
+            <button id="submitBtn">Submit</button>
+            <button id="reopenBtn" class="secondary">Reopen</button>
+            <button id="addSaturdayBtn" class="secondary" type="button">Add Saturday</button>
+            <button id="addSundayBtn" class="secondary" type="button">Add Sunday</button>
+          </div>
+
+          <div id="weekStatus" class="status-box">
+            Load a week to begin.
+          </div>
+
+          <table class="timesheet-table">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Work Type</th>
+                <th>Project</th>
+                <th>Department</th>
+                <th>Hours</th>
+                <th>Notes</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+
+            <tbody id="timesheetRows"></tbody>
+          </table>
+</section>
+      </section>
+
+      <section id="holidayPage" class="page-section">
+
+        <section class="card module-card holiday-balance-module">
+          <div class="section-title-row">
+            <div>
+              <h2>Annual Leave & Extra Hours Summary</h2>
+              <p class="section-subtitle">Balances are calculated from booked holidays and the extra-hours ledger.</p>
+            </div>
+          </div>
+
+          <div id="holidayBalanceCards" class="holiday-balance-grid">
+            <div class="dash-card compact">
+              <span>Annual Allowance</span>
+              <strong id="annualAllowanceDays">26 days</strong>
+            </div>
+            <div class="dash-card compact">
+              <span>Annual Leave Taken</span>
+              <strong id="annualLeaveTakenDays">0 days</strong>
+            </div>
+            <div class="dash-card compact">
+              <span>Annual Leave Remaining</span>
+              <strong id="annualLeaveRemainingDays">26 days</strong>
+            </div>
+            <div class="dash-card compact">
+              <span>Extra Hours Balance</span>
+              <strong id="holidayExtraHoursBalance">0.00 hrs</strong>
+            </div>
+          </div>
+
+          <details class="ledger-details">
+            <summary>Annual leave ledger</summary>
+            <div id="annualLeaveLedger" class="ledger-table-wrap"></div>
+          </details>
+
+          <details class="ledger-details">
+            <summary>Extra hours worked ledger</summary>
+            <div id="extraHoursLedger" class="ledger-table-wrap"></div>
+          </details>
+        </section>
+
+        <section class="card">
+          <h2>Holiday Planner</h2>
+
+          <div class="holiday-selection-banner">
+            <input type="hidden" id="holidayStart" />
+            <input type="hidden" id="holidayEnd" />
+            <div>
+              <span>Selected holiday range</span>
+              <strong id="holidaySelectedRange">Click a start date on the calendar</strong>
+            </div>
+            <button id="clearHolidaySelectionBtn" class="secondary" type="button">Clear Selection</button>
+          </div>
+
+          <div class="holiday-form compact-holiday-form">
+            <label>
+              Hours per day
+              <input type="number" id="holidayHours" value="7.5" step="0.5" />
+            </label>
+
+            <label class="checkbox-label">
+              <input type="checkbox" id="holidayHalfDay" />
+              Half day
+            </label>
+
+            <label class="checkbox-label">
+              <input type="checkbox" id="holidayUseExtraHours" />
+              Use extra hours worked
+            </label>
+
+            <label>
+              Notes
+              <input type="text" id="holidayNotes" placeholder="Optional notes" />
+            </label>
+
+            <button id="bookHolidayBtn">Book Holiday</button>
+            <button id="loadHolidaysBtn" class="secondary">Refresh Holidays</button>
+          </div>
+
+          <h3>Shared Holiday Calendar</h3>
+
+          <div class="calendar-toolbar">
+            <button id="prevMonthBtn" class="secondary">Previous</button>
+            <strong id="calendarMonthLabel">Month</strong>
+            <button id="nextMonthBtn" class="secondary">Next</button>
+          </div>
+
+          <div id="teamCalendar" class="team-calendar"></div>
+
+          <div class="calendar-legend">
+            <span><i class="legend-dot blue"></i> Team holiday</span>
+            <span><i class="legend-dot amber"></i> Half day</span>
+            <span><i class="legend-dot red"></i> Bank holiday</span>
+          </div>
+
+          <details class="ledger-details">
+            <summary>Holiday ledger / booked and cancelled holidays</summary>
+
+            <h3>My Holidays</h3>
+            <div id="myHolidays" class="holiday-list">
+              No holidays loaded.
+            </div>
+
+            <h3>Team Planner List</h3>
+            <div id="teamHolidays" class="holiday-list">
+              No team holidays loaded.
+            </div>
+          </details>
+        </section>
+      </section>
+
+
+      <section id="costsPage" class="page-section">
+        <section class="card module-card">
+          <div class="section-title-row">
+            <div>
+              <h2>Cost Reporting</h2>
+              <p class="section-subtitle">Record CAPEX and OPEX requisition costs against the logged-in user.</p>
+            </div>
+            <div class="logged-user-chip">
+              Logged by: <strong id="costLoggedUser">Current user</strong>
+            </div>
+          </div>
+
+          <div class="cost-summary-grid">
+            <div class="dash-card compact">
+              <span>Total Reported</span>
+              <strong id="costTotalAmount">£0</strong>
+            </div>
+            <div class="dash-card compact">
+              <span>CAPEX</span>
+              <strong id="costCapexAmount">£0</strong>
+            </div>
+            <div class="dash-card compact">
+              <span>OPEX</span>
+              <strong id="costOpexAmount">£0</strong>
+            </div>
+            <div class="dash-card compact">
+              <span>Reports</span>
+              <strong id="costReportCount">0</strong>
+            </div>
+          </div>
+        </section>
+
+        <section class="cost-layout-grid">
+          <section class="card module-card">
+            <h2>New Cost Report</h2>
+
+            <div class="segmented-control cost-type-toggle" id="costTypeToggle">
+              <button type="button" class="segment active" data-cost-type="CAPEX">CAPEX</button>
+              <button type="button" class="segment" data-cost-type="OPEX">OPEX</button>
+            </div>
+
+            <input type="hidden" id="costType" value="CAPEX" />
+
+            <div class="form-section">
+              <h3>Account Coding</h3>
+
+              <div class="form-grid">
+                <label id="capexAccountGroup">
+                  Internal Account Number
+                  <input type="text" id="costInternalAccount" placeholder="Internal CAPEX account number" />
+                </label>
+
+                <label id="opexAccountGroup" style="display:none;">
+                  OPEX Account Number
+                  <input type="text" id="costOpexAccount" list="costOpexAccountList" placeholder="Start typing account code or description..." />
+                  <datalist id="costOpexAccountList"></datalist>
+                </label>
+
+                <label id="costCentreGroup" style="display:none;">
+                  Cost Centre / Department Code
+                  <input type="text" id="costCentre" list="costCentreList" placeholder="Start typing cost centre or department..." />
+                  <datalist id="costCentreList"></datalist>
+                </label>
+
+                <label>
+                  Department
+                  <select id="costDepartment"></select>
+                </label>
+
+                <label>
+                  Linked Project
+                  <select id="costProject"></select>
+                </label>
+              </div>
+            </div>
+
+            <div class="form-section">
+              <h3>Requisition Details</h3>
+
+              <div class="form-grid">
+                <label>
+                  Requisition Number
+                  <input type="text" id="costReqNumber" placeholder="Purchase requisition number" />
+                </label>
+
+                <label>
+                  Requisition Date
+                  <input type="date" id="costReqDate" />
+                </label>
+
+                <label>
+                  Supplier
+                  <input type="text" id="costSupplier" placeholder="Supplier name" />
+                </label>
+
+                <label>
+                  Amount
+                  <input type="number" id="costAmount" step="0.01" min="0" placeholder="0.00" />
+                </label>
+              </div>
+
+              <label class="full-width-label">
+                Notes
+                <textarea id="costNotes" rows="4" placeholder="Notes / reason / context"></textarea>
+              </label>
+            </div>
+
+            <div class="button-row">
+              <button id="saveCostBtn">Save Cost Report</button>
+              <button id="clearCostBtn" class="secondary">Clear</button>
+            </div>
+          </section>
+
+          <section class="card module-card">
+            <h2>Cost Report Filters</h2>
+
+            <div class="form-grid">
+              <label>
+                Range
+                <select id="costRangeSelect">
+                  <option value="thisMonth" selected>This month</option>
+                  <option value="lastMonth">Last month</option>
+                  <option value="thisWeek">This week</option>
+                  <option value="lastWeek">Last week</option>
+                  <option value="quarter">Last 3 months</option>
+                  <option value="ytd">YTD</option>
+                  <option value="custom">Custom</option>
+                </select>
+              </label>
+
+              <label>
+                From
+                <input type="date" id="costFilterFrom" />
+              </label>
+
+              <label>
+                To
+                <input type="date" id="costFilterTo" />
+              </label>
+
+              <label>
+                Type
+                <select id="costFilterType">
+                  <option value="">All</option>
+                  <option value="CAPEX">CAPEX</option>
+                  <option value="OPEX">OPEX</option>
+                </select>
+              </label>
+
+              <button id="loadCostsBtn">Load Costs</button>
+            </div>
+
+            <div id="costChartsGrid" class="cost-charts-grid">
+              <div class="cost-chart-card">
+                <h3>Spend by Supplier</h3>
+                <div id="supplierSpendChart" class="cost-bar-chart"></div>
+              </div>
+
+              <div class="cost-chart-card">
+                <h3>Account 13701 by Cost Centre</h3>
+                <div id="account13701Chart" class="cost-bar-chart"></div>
+              </div>
+
+              <div class="cost-chart-card">
+                <h3>Account 13701 by Department</h3>
+                <div id="account13701DepartmentChart" class="cost-bar-chart"></div>
+              </div>
+
+              <div class="cost-chart-card">
+                <h3>Account 13701 by Supplier</h3>
+                <div id="account13701SupplierChart" class="cost-bar-chart"></div>
+              </div>
+
+              <div class="cost-chart-card">
+                <h3>Account 14201 by Cost Centre</h3>
+                <div id="account14201Chart" class="cost-bar-chart"></div>
+              </div>
+
+              <div class="cost-chart-card">
+                <h3>CAPEX by Internal Order</h3>
+                <div id="capexInternalOrderChart" class="cost-bar-chart"></div>
+              </div>
+
+              <div class="cost-chart-card">
+                <h3>CAPEX vs OPEX</h3>
+                <div id="capexOpexChart" class="cost-donut-panel"></div>
+              </div>
+            </div>
+
+            <details class="cost-ledger-details">
+              <summary>Cost report ledger</summary>
+              <div id="costReportsList" class="cost-report-list">
+                No cost reports loaded.
+              </div>
+            </details>
+          </section>
+        </section>
+      </section>
+
+      <section id="adminPage" class="page-section">
+        <section class="card">
+          <h2>Project Management</h2>
+
+          <div class="holiday-form">
+            <input type="hidden" id="projectId" />
+
+            <label>
+              Project Code
+              <input type="text" id="projectCode" placeholder="PD-001" />
+            </label>
+
+            <label>
+              Project Name
+              <input type="text" id="projectName" placeholder="Project name" />
+            </label>
+
+            <label>
+              Internal Order Number
+              <input type="text" id="projectInternalOrderNumber" placeholder="Internal order / CAPEX account" />
+            </label>
+
+            <label>
+              Project Manager
+              <select id="projectManager"></select>
+            </label>
+
+            <label>
+              Budget Hours
+              <input type="number" id="projectBudgetHours" step="0.5" />
+            </label>
+
+            <label>
+              Budget Cost
+              <input type="number" id="projectBudgetCost" step="100" />
+            </label>
+
+            <label>
+              Start Date
+              <input type="date" id="projectStartDate" />
+            </label>
+
+            <label>
+              Target End Date
+              <input type="date" id="projectTargetEndDate" />
+            </label>
+
+            <label>
+              Status
+              <select id="projectStatus">
+                <option value="Active">Active</option>
+                <option value="On Hold">On Hold</option>
+                <option value="Complete">Complete</option>
+                <option value="Inactive">Inactive</option>
+              </select>
+            </label>
+
+            <button id="saveProjectBtn">Save Project</button>
+            <button id="clearProjectBtn" class="secondary">Clear</button>
+          </div>
+        </section>
+
+
+        <section class="card project-finance-dashboard-card">
+          <div class="section-title-row">
+            <div>
+              <h2>Project Financial Dashboard</h2>
+              <p class="section-subtitle">Combined project hours, cost spend, budget burn and forecast risk.</p>
+            </div>
+            <button id="refreshProjectFinanceBtn" class="secondary">Refresh Finance</button>
+          </div>
+
+          <div class="project-finance-kpi-grid">
+            <div class="finance-kpi-card">
+              <span>Total Budget</span>
+              <strong id="financeTotalBudget">£0</strong>
+            </div>
+            <div class="finance-kpi-card">
+              <span>Total Spend</span>
+              <strong id="financeTotalSpend">£0</strong>
+            </div>
+            <div class="finance-kpi-card">
+              <span>Remaining Cost</span>
+              <strong id="financeRemainingCost">£0</strong>
+            </div>
+            <div class="finance-kpi-card">
+              <span>Hours Used</span>
+              <strong id="financeHoursUsed">0%</strong>
+            </div>
+            <div class="finance-kpi-card warning">
+              <span>At Risk Projects</span>
+              <strong id="financeAtRiskCount">0</strong>
+            </div>
+          </div>
+
+          <div class="project-finance-grid">
+            <div class="finance-panel">
+              <h3>Project Spend Split</h3>
+              <div id="projectSpendSplitChart" class="finance-bar-chart"></div>
+            </div>
+            <div class="finance-panel">
+              <h3>Monthly Cost Trend</h3>
+              <div id="projectMonthlyCostTrend" class="finance-trend-chart"></div>
+            </div>
+          </div>
+
+          <div class="finance-panel full-width">
+            <h3>Risk Register</h3>
+            <div id="projectFinancialRiskList" class="finance-risk-list"></div>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2>Projects</h2>
+
+          <div class="dashboard-grid">
+            <div class="dash-card">
+              <span>Projects</span>
+              <strong id="adminProjectCount">0</strong>
+            </div>
+
+            <div class="dash-card">
+              <span>Departments</span>
+              <strong id="adminDepartmentCount">0</strong>
+            </div>
+
+            <div class="dash-card">
+              <span>Users</span>
+              <strong id="adminUserCount">0</strong>
+            </div>
+          </div>
+
+          <div id="projectList" class="project-list"></div>
+        </section>
+
+        <section class="card">
+          <h2>API Output</h2>
+          <pre id="output">Waiting...</pre>
+        </section>
+      </section>
+    </main>
+  </section>
+
+  <script src="api.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

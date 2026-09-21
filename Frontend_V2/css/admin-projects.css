@@ -1,0 +1,192 @@
+.project-card,
+.admin-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 16px;
+  box-shadow: var(--shadow);
+}
+
+.project-grid,
+.admin-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 14px;
+}
+
+.risk-pill {
+  display: inline-flex;
+  border-radius: 999px;
+  padding: 4px 9px;
+  font-size: 11px;
+  font-weight: 900;
+}
+
+.risk-pill.green {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.risk-pill.amber {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.risk-pill.red {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.admin-edit-row {
+  display: grid;
+  grid-template-columns: minmax(160px, 1fr) 110px auto;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+
+/* Admin Holiday Groups V2 */
+.admin-section-stack {
+  display: grid;
+  gap: 16px;
+}
+
+.admin-toolbar-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 16px;
+  box-shadow: var(--shadow);
+}
+
+.admin-holiday-grid {
+  display: grid;
+  grid-template-columns: minmax(320px, 0.9fr) minmax(420px, 1.1fr);
+  gap: 16px;
+}
+
+.admin-form-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) 120px 90px auto;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.admin-user-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.1fr) minmax(160px, 0.9fr) 90px;
+  gap: 8px;
+  align-items: center;
+  border-bottom: 1px solid #e2e8f0;
+  padding: 8px 0;
+  font-size: 13px;
+}
+
+.admin-api-output {
+  max-height: 280px;
+  overflow: auto;
+  background: #0f172a;
+  color: #e2e8f0;
+  border-radius: 18px;
+  padding: 12px;
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+
+.admin-muted {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+@media (max-width: 1050px) {
+  .admin-holiday-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .admin-form-row,
+  .admin-user-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+
+/* Project Admin V2 */
+.admin-project-form {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  align-items: end;
+}
+
+.admin-project-form label {
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 900;
+}
+
+.admin-project-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.admin-project-list,
+.admin-allocation-list {
+  display: grid;
+  gap: 8px;
+}
+
+.admin-project-row {
+  display: grid;
+  grid-template-columns: minmax(220px, 1.5fr) minmax(150px, 1fr) 110px 120px 90px auto;
+  gap: 8px;
+  align-items: center;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  padding: 10px;
+  background: #f8fafc;
+  font-size: 12px;
+}
+
+.admin-project-row b {
+  display: block;
+  color: var(--text);
+}
+
+.admin-project-row span {
+  color: var(--muted);
+}
+
+.admin-allocation-row {
+  display: grid;
+  grid-template-columns: minmax(220px, 1.3fr) minmax(180px, 1fr) 120px minmax(180px, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  padding: 10px;
+  background: #f8fafc;
+}
+
+@media (max-width: 1200px) {
+  .admin-project-form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .admin-project-row,
+  .admin-allocation-row {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 720px) {
+  .admin-project-form,
+  .admin-project-row,
+  .admin-allocation-row {
+    grid-template-columns: 1fr;
+  }
+}

@@ -1,0 +1,7424 @@
+* {
+  box-sizing: border-box;
+}
+
+:root {
+  --bg: #f1f5f9;
+  --card: #ffffff;
+  --border: #dbe3ec;
+  --text: #0f172a;
+  --muted: #64748b;
+  --primary: #2563eb;
+  --primary-dark: #1d4ed8;
+  --success: #16a34a;
+  --warning: #f59e0b;
+  --danger: #dc2626;
+  --shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
+  --radius: 18px;
+}
+
+body {
+  margin: 0;
+  background:
+    radial-gradient(circle at top left, #dbeafe 0%, transparent 25%),
+    radial-gradient(circle at bottom right, #e0f2fe 0%, transparent 20%),
+    var(--bg);
+  font-family: Inter, Segoe UI, Arial, sans-serif;
+  color: var(--text);
+  min-height: 100vh;
+}
+
+/* LOGIN */
+
+.login-screen {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.login-card {
+  width: 100%;
+  max-width: 420px;
+  background: rgba(255,255,255,0.92);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255,255,255,0.4);
+  border-radius: 28px;
+  padding: 36px;
+  box-shadow: 0 25px 60px rgba(15, 23, 42, 0.18);
+}
+
+.login-card h1 {
+  margin-top: 0;
+  margin-bottom: 6px;
+  font-size: 32px;
+  line-height: 1.1;
+}
+
+.login-card p {
+  margin-top: 0;
+  margin-bottom: 28px;
+  color: var(--muted);
+}
+
+.login-card label {
+  display: block;
+  margin-bottom: 18px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.login-card input {
+  width: 100%;
+  margin-top: 8px;
+}
+
+.login-message {
+  margin-top: 14px;
+  color: var(--danger);
+  font-size: 14px;
+}
+
+/* HEADER */
+
+.app-header {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: rgba(255,255,255,0.88);
+  backdrop-filter: blur(14px);
+  border-bottom: 1px solid rgba(219,227,236,0.8);
+  padding: 20px 28px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.app-header h1 {
+  margin: 0;
+  font-size: 28px;
+}
+
+.app-header p {
+  margin: 4px 0 0;
+  color: var(--muted);
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.user-badge {
+  background: linear-gradient(135deg, var(--primary), #3b82f6);
+  color: white;
+  padding: 10px 16px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 600;
+  box-shadow: 0 8px 18px rgba(37,99,235,0.25);
+}
+
+/* LAYOUT */
+
+.layout {
+  padding: 28px;
+  display: grid;
+  gap: 24px;
+}
+
+.card {
+  background: rgba(255,255,255,0.92);
+  backdrop-filter: blur(8px);
+  border-radius: var(--radius);
+  border: 1px solid rgba(255,255,255,0.6);
+  padding: 24px;
+  box-shadow: var(--shadow);
+}
+
+.card h2 {
+  margin-top: 0;
+  margin-bottom: 18px;
+  font-size: 22px;
+}
+
+.card h3 {
+  margin-top: 28px;
+  margin-bottom: 12px;
+  font-size: 18px;
+}
+
+/* BUTTONS */
+
+button {
+  border: none;
+  background: linear-gradient(135deg, var(--primary), #3b82f6);
+  color: white;
+  padding: 11px 18px;
+  border-radius: 12px;
+  cursor: pointer;
+  font-weight: 600;
+  transition: 0.2s ease;
+  box-shadow: 0 6px 18px rgba(37,99,235,0.22);
+}
+
+button:hover {
+  transform: translateY(-1px);
+  background: linear-gradient(135deg, var(--primary-dark), var(--primary));
+}
+
+button.secondary {
+  background: white;
+  color: var(--text);
+  border: 1px solid var(--border);
+  box-shadow: none;
+}
+
+button.secondary:hover {
+  background: #f8fafc;
+}
+
+/* FORMS */
+
+input,
+select {
+  width: 100%;
+  border: 1px solid var(--border);
+  background: white;
+  border-radius: 12px;
+  padding: 12px 14px;
+  font-size: 14px;
+  transition: 0.2s ease;
+}
+
+input:focus,
+select:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 4px rgba(37,99,235,0.12);
+}
+
+.toolbar,
+.holiday-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 14px;
+  margin-bottom: 22px;
+}
+
+.checkbox-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 28px;
+}
+
+.checkbox-label input {
+  width: auto;
+}
+
+/* STATUS */
+
+.status-box {
+  background: linear-gradient(135deg, #eff6ff, #dbeafe);
+  border: 1px solid #bfdbfe;
+  padding: 16px;
+  border-radius: 14px;
+  margin-bottom: 18px;
+  color: #1e3a8a;
+  font-weight: 500;
+}
+
+/* TABLE */
+
+.timesheet-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0 10px;
+}
+
+.timesheet-table thead th {
+  text-align: left;
+  color: var(--muted);
+  font-size: 13px;
+  padding: 0 12px 8px;
+}
+
+.timesheet-table tbody tr {
+  background: white;
+  box-shadow: 0 2px 10px rgba(15,23,42,0.04);
+}
+
+.timesheet-table td {
+  padding: 12px;
+  vertical-align: middle;
+}
+
+.timesheet-table tbody tr td:first-child {
+  border-radius: 14px 0 0 14px;
+}
+
+.timesheet-table tbody tr td:last-child {
+  border-radius: 0 14px 14px 0;
+}
+
+/* DAY HEADERS */
+
+.day-header-row td {
+  padding: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.day-header {
+  background: linear-gradient(135deg, #eff6ff, #dbeafe);
+  border: 1px solid #bfdbfe;
+  border-radius: 14px;
+  padding: 12px 16px;
+  margin-top: 10px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+/* ALLOCATION */
+
+.allocation-panel {
+  margin-top: 24px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 14px;
+}
+
+.allocation-panel div {
+  background: linear-gradient(135deg, #ffffff, #f8fafc);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 16px;
+  box-shadow: 0 4px 12px rgba(15,23,42,0.04);
+}
+
+.allocation-panel strong {
+  display: block;
+  margin-top: 8px;
+  font-size: 24px;
+}
+
+/* HOLIDAY */
+
+.holiday-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.holiday-card {
+  background: white;
+  border: 1px solid var(--border);
+  border-left: 5px solid var(--primary);
+  border-radius: 16px;
+  padding: 16px;
+}
+
+.holiday-card.cancelled {
+  opacity: 0.6;
+  border-left-color: var(--danger);
+}
+
+.holiday-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.holiday-status {
+  font-size: 12px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #dbeafe;
+  color: #1e40af;
+}
+
+.holiday-meta {
+  font-size: 13px;
+  color: var(--muted);
+  margin-top: 4px;
+}
+
+.holiday-actions {
+  margin-top: 12px;
+}
+
+/* DASHBOARD */
+
+.dashboard-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 16px;
+  margin: 20px 0;
+}
+
+.dash-card {
+  background:
+    linear-gradient(135deg, rgba(255,255,255,0.96), rgba(248,250,252,0.96));
+  border: 1px solid rgba(255,255,255,0.8);
+  border-radius: 20px;
+  padding: 20px;
+  position: relative;
+  overflow: hidden;
+  box-shadow: 0 12px 30px rgba(15,23,42,0.08);
+}
+
+.dash-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at top right, rgba(59,130,246,0.14), transparent 40%);
+  pointer-events: none;
+}
+
+.dash-card span {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+  margin-bottom: 10px;
+}
+
+.dash-card strong {
+  font-size: 34px;
+  line-height: 1;
+}
+
+.split-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.split-row {
+  background: #f8fafc;
+  border-radius: 16px;
+  padding: 14px;
+}
+
+.split-row-top {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  gap: 12px;
+}
+
+.split-bar {
+  height: 10px;
+  border-radius: 999px;
+  background: #dbeafe;
+  overflow: hidden;
+}
+
+.split-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--primary), #60a5fa);
+}
+
+/* CALENDAR */
+
+.calendar-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin: 18px 0;
+}
+
+.team-calendar {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 8px;
+}
+
+.calendar-day-name {
+  background: #e2e8f0;
+  border-radius: 12px;
+  text-align: center;
+  padding: 10px;
+  font-weight: 700;
+}
+
+.calendar-cell {
+  min-height: 120px;
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 8px;
+  position: relative;
+}
+
+.calendar-cell.outside-month {
+  opacity: 0.35;
+}
+
+.calendar-date {
+  font-weight: 700;
+  margin-bottom: 8px;
+}
+
+.calendar-holiday {
+  background: #dbeafe;
+  border-left: 4px solid var(--primary);
+  border-radius: 10px;
+  padding: 6px;
+  margin-bottom: 6px;
+  font-size: 11px;
+}
+
+.calendar-holiday.half-day {
+  background: #fef3c7;
+  border-left-color: var(--warning);
+}
+
+/* OUTPUT */
+
+pre {
+  background: #0f172a;
+  color: #e2e8f0;
+  border-radius: 18px;
+  padding: 18px;
+  overflow-x: auto;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* MOBILE */
+
+@media (max-width: 900px) {
+  .layout {
+    padding: 18px;
+  }
+
+  .app-header {
+    padding: 18px;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 14px;
+  }
+
+  .team-calendar {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .timesheet-table {
+    display: block;
+    overflow-x: auto;
+  }
+}
+
+@media (max-width: 600px) {
+  .dashboard-grid,
+  .allocation-panel {
+    grid-template-columns: 1fr;
+  }
+
+  .team-calendar {
+    grid-template-columns: 1fr;
+  }
+
+  .calendar-day-name {
+    display: none;
+  }
+}
+.app-nav {
+  position: sticky;
+  top: 86px;
+  z-index: 15;
+  display: flex;
+  gap: 10px;
+  padding: 14px 28px;
+  background: rgba(241,245,249,0.88);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid rgba(219,227,236,0.8);
+  overflow-x: auto;
+}
+
+.nav-btn {
+  background: white;
+  color: var(--text);
+  border: 1px solid var(--border);
+  box-shadow: none;
+  white-space: nowrap;
+}
+
+.nav-btn.active {
+  background: linear-gradient(135deg, var(--primary), #3b82f6);
+  color: white;
+  border-color: transparent;
+  box-shadow: 0 6px 18px rgba(37,99,235,0.22);
+}
+
+.page-section {
+  display: none;
+}
+
+.page-section.active-page {
+  display: block;
+}
+
+@media (max-width: 900px) {
+  .app-nav {
+    top: 132px;
+    padding: 12px 18px;
+  }
+}
+.project-list {
+  display: grid;
+  gap: 14px;
+}
+
+.project-card {
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 18px;
+  box-shadow: 0 6px 18px rgba(15,23,42,0.05);
+}
+
+.project-card-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.project-title {
+  font-size: 18px;
+  font-weight: 800;
+}
+
+.project-code {
+  color: var(--muted);
+  font-size: 13px;
+  margin-top: 4px;
+}
+
+.project-status {
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  background: #dbeafe;
+  color: #1e40af;
+}
+
+.project-status.inactive {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.project-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.project-meta {
+  background: #f8fafc;
+  border-radius: 12px;
+  padding: 10px;
+  font-size: 13px;
+}
+
+.project-meta span {
+  display: block;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+.project-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+.project-status-wrap {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.risk-badge {
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 800;
+  background: #e2e8f0;
+  color: #334155;
+}
+
+.risk-badge.green {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.risk-badge.amber {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.risk-badge.red {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.risk-badge.no-budget {
+  background: #e2e8f0;
+  color: #475569;
+}
+
+.project-burn {
+  margin-top: 16px;
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 12px;
+}
+
+.project-burn-top {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-size: 14px;
+}
+
+.project-burn-bar {
+  height: 12px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+
+.project-burn-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
+.project-burn-fill.green {
+  background: linear-gradient(90deg, #16a34a, #86efac);
+}
+
+.project-burn-fill.amber {
+  background: linear-gradient(90deg, #f59e0b, #fde68a);
+}
+
+.project-burn-fill.red {
+  background: linear-gradient(90deg, #dc2626, #fca5a5);
+}
+
+.project-burn-fill.no-budget {
+  background: linear-gradient(90deg, #64748b, #cbd5e1);
+}
+const API_BASE = "http://localhost:5088";
+
+function getToken() {
+  return localStorage.getItem("pd_token");
+}
+
+function setToken(token) {
+  localStorage.setItem("pd_token", token);
+}
+
+function clearToken() {
+  localStorage.removeItem("pd_token");
+  localStorage.removeItem("pd_user");
+}
+
+function setUser(user) {
+  localStorage.setItem("pd_user", JSON.stringify(user));
+}
+
+function getUser() {
+  const raw = localStorage.getItem("pd_user");
+  return raw ? JSON.parse(raw) : null;
+}
+
+async function apiGet(path) {
+  const response = await fetch(`${API_BASE}${path}`, {
+    headers: {
+      "Authorization": `Bearer ${getToken()}`
+    }
+  });
+
+  if (!response.ok) {
+    throw new Error(`GET failed: ${path}`);
+  }
+
+  return await response.json();
+}
+
+async function apiPost(path, body) {
+  const response = await fetch(`${API_BASE}${path}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": `Bearer ${getToken()}`
+    },
+    body: JSON.stringify(body)
+  });
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(data.message || `POST failed: ${path}`);
+  }
+
+  return data;
+}
+
+const api = {
+  login: async (username, password) => {
+    const data = await apiPost("/api/auth/login", { username, password });
+    setToken(data.token);
+    setUser(data.user);
+    return data;
+  },
+
+  logout: () => clearToken(),
+
+  currentUser: () => getUser(),
+
+  getProjects: () => apiGet("/api/projects"),
+
+  getProjectAnalytics: () =>
+    apiGet("/api/projects/analytics"),
+
+  createProject: (body) =>
+    apiPost("/api/projects/create", body),
+
+  updateProject: (body) =>
+    apiPost("/api/projects/update", body),
+
+  deactivateProject: (projectId) =>
+    apiPost("/api/projects/deactivate", { projectId }),
+
+  reactivateProject: (projectId) =>
+    apiPost("/api/projects/reactivate", { projectId }),
+
+  getDepartments: () => apiGet("/api/departments"),
+
+  getUsers: () => apiGet("/api/users"),
+
+  getWorkingPatterns: () => apiGet("/api/working-patterns"),
+
+  getTimesheet: (userId, weekStartDate) =>
+    apiGet(`/api/timesheets/user/${userId}/week/${weekStartDate}`),
+
+  getAllocatedHours: (userId, weekStartDate) =>
+    apiGet(`/api/timesheets/allocated-hours/user/${userId}/week/${weekStartDate}`),
+
+  getExtraHours: (userId) =>
+    apiGet(`/api/extra-hours/user/${userId}`),
+
+  saveTimesheet: (body) =>
+    apiPost("/api/timesheets/save", body),
+
+  submitTimesheet: (body) =>
+    apiPost("/api/timesheets/submit", body),
+
+  reopenTimesheet: (body) =>
+    apiPost("/api/timesheets/reopen", body),
+
+  bookHoliday: (body) =>
+    apiPost("/api/holidays/book", body),
+
+  cancelHoliday: (holidayRequestId) =>
+    apiPost("/api/holidays/cancel", { holidayRequestId }),
+
+  getMyHolidays: (userId) =>
+    apiGet(`/api/holidays/user/${userId}`),
+
+  getTeamHolidays: () =>
+    apiGet("/api/holidays/team"),
+
+  getPersonalDashboard: (userId) =>
+    apiGet(`/api/dashboard/personal/user/${userId}`),
+
+  getDepartmentDashboard: () =>
+    apiGet("/api/dashboard/department"),
+
+  getDashboardReport: (userId, from, to) =>
+    apiGet(`/api/dashboard/report/user/${userId}?from=${from}&to=${to}`)
+};
+
+/* PROFESSIONAL POLISH PACK */
+:root {
+  --panel: rgba(255,255,255,0.84);
+  --ink-strong: #07111f;
+}
+
+body {
+  background:
+    radial-gradient(circle at 10% 5%, rgba(37,99,235,.18), transparent 28%),
+    radial-gradient(circle at 90% 10%, rgba(20,184,166,.12), transparent 26%),
+    linear-gradient(135deg, #eef4ff 0%, #f8fafc 42%, #edf7f6 100%);
+}
+
+.app-header {
+  background: rgba(255,255,255,.78);
+  box-shadow: 0 10px 30px rgba(15,23,42,.06);
+}
+
+.card {
+  border: 1px solid rgba(255,255,255,.85);
+  box-shadow: 0 20px 50px rgba(15,23,42,.08);
+}
+
+.dashboard-grid .dash-card {
+  min-height: 126px;
+}
+
+.dash-card strong {
+  letter-spacing: -0.04em;
+}
+
+.allocation-panel-top {
+  margin-top: 0;
+  margin-bottom: 22px;
+}
+
+.allocation-panel div:nth-child(4),
+.allocation-panel div:nth-child(5),
+.allocation-panel div:nth-child(6) {
+  background: linear-gradient(135deg, #eff6ff, #ffffff);
+}
+
+.report-toolbar {
+  background: rgba(248,250,252,.8);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  padding: 16px;
+}
+
+.chart-card {
+  background: linear-gradient(145deg, rgba(255,255,255,.95), rgba(248,250,252,.9));
+}
+
+.donut {
+  width: 220px;
+  height: 220px;
+  box-shadow: 0 18px 40px rgba(37,99,235,.14);
+}
+
+.donut-inner {
+  width: 128px;
+  height: 128px;
+}
+
+.donut-inner strong {
+  font-size: 34px;
+}
+
+.trend-row {
+  grid-template-columns: 82px 1fr 78px;
+}
+
+.trend-bar {
+  height: 26px;
+  display: flex;
+  align-items: center;
+}
+
+.holiday-selection-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 16px;
+  padding: 16px;
+  border: 1px solid #bfdbfe;
+  background: linear-gradient(135deg, #eff6ff, #ffffff);
+  border-radius: 18px;
+}
+
+.holiday-selection-banner span {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+  margin-bottom: 4px;
+}
+
+.holiday-selection-banner strong {
+  font-size: 18px;
+}
+
+.compact-holiday-form {
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+}
+
+.calendar-cell {
+  cursor: pointer;
+  transition: .18s ease;
+}
+
+.calendar-cell:hover {
+  transform: translateY(-2px);
+  border-color: #93c5fd;
+  box-shadow: 0 12px 24px rgba(37,99,235,.12);
+}
+
+.calendar-cell.selected-range {
+  background: linear-gradient(135deg, #dbeafe, #ffffff);
+  border-color: #2563eb;
+}
+
+.calendar-bank-holiday {
+  background: #fee2e2;
+  color: #991b1b;
+  border-left: 4px solid #dc2626;
+  border-radius: 10px;
+  padding: 6px;
+  margin-bottom: 6px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.calendar-legend {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin: 14px 0 20px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.calendar-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.legend-dot.red { background: #dc2626; }
+.legend-dot.amber { background: #f59e0b; }
+
+.ledger-details {
+  margin-top: 24px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: rgba(255,255,255,.7);
+  padding: 14px 18px;
+}
+
+.ledger-details summary {
+  cursor: pointer;
+  font-weight: 800;
+  color: var(--ink-strong);
+}
+
+.premium-project-card {
+  border: 1px solid rgba(255,255,255,.92);
+  background: linear-gradient(145deg, rgba(255,255,255,.96), rgba(248,250,252,.92));
+}
+
+.project-risk-summary {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.project-risk-summary.on-track { background: #dcfce7; color: #166534; }
+.project-risk-summary.monitor { background: #fef3c7; color: #92400e; }
+.project-risk-summary.at-risk { background: #ffedd5; color: #9a3412; }
+.project-risk-summary.critical { background: #fee2e2; color: #991b1b; }
+.project-risk-summary.needs-budget { background: #e2e8f0; color: #334155; }
+
+.burn-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 14px;
+  margin-top: 14px;
+}
+
+.project-burn small {
+  display: block;
+  margin-top: 8px;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.risk-badge.on-track,
+.risk-badge.green { background: #dcfce7; color: #166534; }
+.risk-badge.monitor,
+.risk-badge.time-watch { background: #fef3c7; color: #92400e; }
+.risk-badge.at-risk,
+.risk-badge.time-critical { background: #ffedd5; color: #9a3412; }
+.risk-badge.critical,
+.risk-badge.due--overdue { background: #fee2e2; color: #991b1b; }
+.risk-badge.needs-budget,
+.risk-badge.no-dates { background: #e2e8f0; color: #334155; }
+
+.project-burn-fill.on-track,
+.project-burn-fill.green { background: linear-gradient(90deg, #16a34a, #86efac); }
+.project-burn-fill.monitor,
+.project-burn-fill.time-watch { background: linear-gradient(90deg, #f59e0b, #fde68a); }
+.project-burn-fill.at-risk,
+.project-burn-fill.time-critical { background: linear-gradient(90deg, #f97316, #fdba74); }
+.project-burn-fill.critical,
+.project-burn-fill.due--overdue { background: linear-gradient(90deg, #dc2626, #fca5a5); }
+.project-burn-fill.needs-budget,
+.project-burn-fill.no-dates { background: linear-gradient(90deg, #64748b, #cbd5e1); }
+
+@media (max-width: 700px) {
+  .holiday-selection-banner {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+/* DOUBLE RING DONUT + MANAGER FIX POLISH */
+
+.donut-wrap {
+  display: block;
+}
+
+.double-donut-layout {
+  display: grid;
+  grid-template-columns: 260px 1fr;
+  gap: 22px;
+  align-items: center;
+}
+
+.double-donut-card {
+  display: grid;
+  place-items: center;
+  min-height: 260px;
+  background:
+    radial-gradient(circle at 50% 50%, rgba(255,255,255,.98), rgba(248,250,252,.92));
+  border: 1px solid rgba(226,232,240,.9);
+  border-radius: 28px;
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.9),
+    0 18px 46px rgba(15,23,42,.10);
+}
+
+.double-donut-svg {
+  width: 235px;
+  height: 235px;
+  overflow: visible;
+}
+
+.donut-track {
+  fill: none;
+  stroke: #e2e8f0;
+  stroke-width: 18;
+}
+
+.inner-track {
+  stroke: #edf2f7;
+}
+
+.donut-centre {
+  fill: #ffffff;
+  filter: drop-shadow(0 8px 18px rgba(15, 23, 42, .13));
+}
+
+.donut-centre-value {
+  font-size: 28px;
+  font-weight: 900;
+  fill: #0f172a;
+  letter-spacing: -0.06em;
+}
+
+.donut-centre-label {
+  font-size: 12px;
+  font-weight: 700;
+  fill: #64748b;
+  text-transform: uppercase;
+  letter-spacing: .08em;
+}
+
+.allocation-summary-panel {
+  display: grid;
+  gap: 12px;
+  align-content: center;
+}
+
+.allocation-summary-row {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 12px;
+  align-items: center;
+  padding: 14px 16px;
+  border-radius: 18px;
+  background: rgba(248,250,252,.92);
+  border: 1px solid #e2e8f0;
+}
+
+.allocation-summary-row span {
+  font-weight: 800;
+}
+
+.allocation-summary-row strong {
+  font-size: 18px;
+}
+
+.allocation-summary-row em {
+  font-style: normal;
+  font-size: 13px;
+  color: #64748b;
+  font-weight: 800;
+}
+
+.donut-key-note {
+  color: #64748b;
+  font-size: 13px;
+  line-height: 1.4;
+  padding: 0 4px;
+}
+
+.double-donut-legend {
+  margin-top: 18px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.double-donut-legend-item {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 9px;
+  align-items: center;
+  padding: 11px 13px;
+  border-radius: 14px;
+  background: rgba(248,250,252,.9);
+  border: 1px solid #e2e8f0;
+  font-size: 13px;
+}
+
+.double-donut-legend-item strong {
+  font-size: 13px;
+}
+
+.legend-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  display: inline-block;
+}
+
+.legend-dot.blue {
+  background: #2563eb;
+}
+
+.legend-dot.green {
+  background: #16a34a;
+}
+
+.empty-chart-state {
+  min-height: 220px;
+  display: grid;
+  place-items: center;
+  color: #64748b;
+  background: #f8fafc;
+  border: 1px dashed #cbd5e1;
+  border-radius: 20px;
+}
+
+@media (max-width: 900px) {
+  .double-donut-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .double-donut-card {
+    min-height: 230px;
+  }
+
+  .double-donut-svg {
+    width: 215px;
+    height: 215px;
+  }
+
+  .allocation-summary-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* COST REPORTING PROFESSIONAL LAYOUT */
+
+.module-card { overflow: hidden; }
+
+.section-title-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 18px;
+  align-items: flex-start;
+  margin-bottom: 18px;
+}
+
+.section-subtitle {
+  margin: -8px 0 0;
+  color: var(--muted);
+}
+
+.logged-user-chip {
+  padding: 10px 14px;
+  border-radius: 999px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1e3a8a;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.cost-layout-grid {
+  display: grid;
+  grid-template-columns: minmax(360px, 0.95fr) minmax(420px, 1.4fr);
+  gap: 24px;
+}
+
+.cost-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 14px;
+}
+
+.dash-card.compact { padding: 16px; }
+.dash-card.compact strong { font-size: 26px; }
+
+.segmented-control {
+  display: inline-flex;
+  padding: 5px;
+  background: #e2e8f0;
+  border-radius: 16px;
+  margin-bottom: 20px;
+}
+
+.segmented-control .segment {
+  box-shadow: none;
+  border-radius: 12px;
+  background: transparent;
+  color: #334155;
+}
+
+.segmented-control .segment.active {
+  background: linear-gradient(135deg, var(--primary), #3b82f6);
+  color: white;
+  box-shadow: 0 8px 18px rgba(37,99,235,.22);
+}
+
+.form-section {
+  background: rgba(248,250,252,.72);
+  border: 1px solid #e2e8f0;
+  border-radius: 20px;
+  padding: 18px;
+  margin-bottom: 18px;
+}
+
+.form-section h3 { margin-top: 0; }
+
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 14px;
+}
+
+.full-width-label {
+  display: block;
+  margin-top: 14px;
+}
+
+textarea {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 14px;
+  font-family: inherit;
+  font-size: 14px;
+  resize: vertical;
+}
+
+textarea:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 4px rgba(37,99,235,0.12);
+}
+
+.button-row {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.cost-report-list {
+  display: grid;
+  gap: 14px;
+  margin-top: 18px;
+}
+
+.cost-report-card {
+  background: white;
+  border: 1px solid #e2e8f0;
+  border-left: 6px solid #2563eb;
+  border-radius: 18px;
+  padding: 16px;
+  box-shadow: 0 8px 22px rgba(15,23,42,.06);
+}
+
+.cost-report-card.opex { border-left-color: #16a34a; }
+
+.cost-report-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  align-items: flex-start;
+  margin-bottom: 12px;
+}
+
+.cost-report-title {
+  font-size: 18px;
+  font-weight: 900;
+}
+
+.cost-report-subtitle {
+  color: var(--muted);
+  margin-top: 3px;
+}
+
+.cost-report-amount {
+  font-size: 22px;
+  font-weight: 900;
+  white-space: nowrap;
+}
+
+.cost-report-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 10px;
+}
+
+.cost-report-meta-grid div {
+  background: #f8fafc;
+  border-radius: 12px;
+  padding: 10px;
+}
+
+.cost-report-meta-grid span {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  margin-bottom: 4px;
+}
+
+.cost-report-meta-grid strong { font-size: 13px; }
+
+.cost-report-notes {
+  margin-top: 12px;
+  background: #f8fafc;
+  border-radius: 12px;
+  padding: 12px;
+  color: #334155;
+  font-size: 13px;
+}
+
+@media (max-width: 1100px) {
+  .cost-layout-grid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 700px) {
+  .section-title-row { flex-direction: column; }
+}
+
+/* COST REPORTING FIXES + CHARTS */
+
+.cost-charts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 16px;
+  margin: 18px 0;
+}
+
+.cost-chart-card {
+  background: rgba(255,255,255,0.88);
+  border: 1px solid #e2e8f0;
+  border-radius: 20px;
+  padding: 16px;
+  box-shadow: 0 10px 28px rgba(15,23,42,0.06);
+}
+
+.cost-chart-card h3 {
+  margin-top: 0;
+  margin-bottom: 14px;
+}
+
+.cost-bar-chart {
+  display: grid;
+  gap: 12px;
+}
+
+.cost-bar-row {
+  display: grid;
+  gap: 6px;
+}
+
+.cost-bar-row-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.cost-bar-row-top span {
+  color: #334155;
+  font-weight: 700;
+}
+
+.cost-bar-row-top strong {
+  white-space: nowrap;
+}
+
+.cost-bar-track {
+  height: 10px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+
+.cost-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #2563eb, #60a5fa);
+}
+
+.cost-donut-panel {
+  display: flex;
+  gap: 18px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.cost-donut {
+  width: 150px;
+  height: 150px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 12px 28px rgba(15,23,42,.10);
+}
+
+.cost-donut-inner {
+  width: 92px;
+  height: 92px;
+  border-radius: 50%;
+  background: white;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  padding: 8px;
+}
+
+.cost-donut-inner strong {
+  font-size: 16px;
+}
+
+.cost-donut-inner span {
+  color: #64748b;
+  font-size: 12px;
+  margin-top: -12px;
+}
+
+.cost-donut-legend {
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+}
+
+input[list] {
+  background-image: linear-gradient(45deg, transparent 50%, #64748b 50%), linear-gradient(135deg, #64748b 50%, transparent 50%);
+  background-position: calc(100% - 18px) calc(50% - 3px), calc(100% - 13px) calc(50% - 3px);
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+}
+
+/* PROJECT COST LINK + EXTRA COST CHARTS */
+
+.cost-ledger-details {
+  margin-top: 18px;
+  border: 1px solid #e2e8f0;
+  border-radius: 18px;
+  background: #ffffff;
+  overflow: hidden;
+}
+
+.cost-ledger-details summary {
+  cursor: pointer;
+  padding: 16px 18px;
+  font-weight: 900;
+  color: #0f172a;
+  background: linear-gradient(135deg, #f8fafc, #eef2ff);
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.cost-ledger-details[open] summary {
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.cost-ledger-details .cost-report-list {
+  padding: 16px;
+  margin-top: 0;
+}
+
+.cost-charts-grid {
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+}
+
+.cost-chart-card {
+  min-height: 230px;
+}
+
+.cost-chart-card h3 {
+  color: #0f172a;
+  font-size: 16px;
+}
+
+#costProject {
+  border-color: #bfdbfe;
+}
+
+.project-card .project-burn + .project-burn {
+  margin-top: 10px;
+}
+
+/* PROJECT FINANCIAL DASHBOARD */
+
+.project-finance-dashboard-card {
+  border: 1px solid rgba(37, 99, 235, 0.18);
+  background:
+    radial-gradient(circle at top left, rgba(37,99,235,.10), transparent 36%),
+    rgba(255,255,255,.92);
+}
+
+.project-finance-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 14px;
+  margin-bottom: 20px;
+}
+
+.finance-kpi-card {
+  padding: 18px;
+  border-radius: 20px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 8px 22px rgba(15,23,42,.05);
+}
+
+.finance-kpi-card span {
+  display: block;
+  color: #64748b;
+  font-size: 13px;
+  margin-bottom: 8px;
+  font-weight: 700;
+}
+
+.finance-kpi-card strong {
+  font-size: 28px;
+  letter-spacing: -0.04em;
+}
+
+.finance-kpi-card.warning {
+  background: #fff7ed;
+  border-color: #fed7aa;
+}
+
+.project-finance-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 18px;
+}
+
+.finance-panel {
+  background: rgba(248,250,252,.86);
+  border: 1px solid #e2e8f0;
+  border-radius: 22px;
+  padding: 18px;
+}
+
+.finance-panel.full-width {
+  margin-top: 18px;
+}
+
+.finance-panel h3 {
+  margin-top: 0;
+}
+
+.finance-bar-chart {
+  display: grid;
+  gap: 12px;
+}
+
+.finance-bar-row {
+  display: grid;
+  gap: 6px;
+}
+
+.finance-bar-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.finance-bar-top span {
+  font-weight: 800;
+  color: #334155;
+}
+
+.finance-bar-top strong {
+  white-space: nowrap;
+}
+
+.finance-bar-track {
+  height: 12px;
+  background: #e2e8f0;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.finance-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #2563eb, #60a5fa);
+}
+
+.finance-trend-chart {
+  min-height: 190px;
+  display: flex;
+  align-items: end;
+  gap: 12px;
+  overflow-x: auto;
+  padding-top: 12px;
+}
+
+.finance-trend-column {
+  min-width: 84px;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #475569;
+}
+
+.finance-trend-bar {
+  width: 42px;
+  border-radius: 12px 12px 4px 4px;
+  background: linear-gradient(180deg, #2563eb, #93c5fd);
+  box-shadow: 0 8px 18px rgba(37,99,235,.22);
+}
+
+.finance-trend-column strong {
+  font-size: 12px;
+  color: #0f172a;
+}
+
+.finance-risk-list {
+  display: grid;
+  gap: 14px;
+}
+
+.finance-risk-card {
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-left: 7px solid #16a34a;
+  border-radius: 18px;
+  padding: 16px;
+  box-shadow: 0 8px 24px rgba(15,23,42,.05);
+}
+
+.finance-risk-card.watch,
+.finance-risk-card.high-risk {
+  border-left-color: #f59e0b;
+}
+
+.finance-risk-card.critical {
+  border-left-color: #dc2626;
+}
+
+.finance-risk-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  align-items: start;
+}
+
+.finance-risk-header strong {
+  display: block;
+  font-size: 17px;
+}
+
+.finance-risk-header span {
+  color: #64748b;
+  font-size: 13px;
+}
+
+.finance-risk-score {
+  width: 48px;
+  height: 48px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  font-weight: 900;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.finance-risk-message {
+  margin: 10px 0 12px;
+  color: #475569;
+  font-size: 13px;
+}
+
+.finance-risk-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
+  gap: 10px;
+}
+
+.finance-risk-grid div {
+  background: #f8fafc;
+  border-radius: 12px;
+  padding: 10px;
+}
+
+.finance-risk-grid span {
+  display: block;
+  color: #64748b;
+  font-size: 12px;
+  margin-bottom: 4px;
+}
+
+.finance-risk-grid strong {
+  font-size: 13px;
+}
+/* INTERNAL ORDER PROJECT FIX */
+.project-meta strong { word-break: break-word; }
+
+/* PROJECT FINANCIAL DASHBOARD */
+
+.project-finance-dashboard-card {
+  border: 1px solid rgba(37, 99, 235, 0.18);
+  background:
+    radial-gradient(circle at top left, rgba(37,99,235,.10), transparent 36%),
+    rgba(255,255,255,.92);
+}
+
+.project-finance-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 14px;
+  margin-bottom: 20px;
+}
+
+.finance-kpi-card {
+  padding: 18px;
+  border-radius: 20px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 8px 22px rgba(15,23,42,.05);
+}
+
+.finance-kpi-card span {
+  display: block;
+  color: #64748b;
+  font-size: 13px;
+  margin-bottom: 8px;
+  font-weight: 700;
+}
+
+.finance-kpi-card strong {
+  font-size: 28px;
+  letter-spacing: -0.04em;
+}
+
+.finance-kpi-card.warning {
+  background: #fff7ed;
+  border-color: #fed7aa;
+}
+
+.project-finance-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 18px;
+}
+
+.finance-panel {
+  background: rgba(248,250,252,.86);
+  border: 1px solid #e2e8f0;
+  border-radius: 22px;
+  padding: 18px;
+}
+
+.finance-panel.full-width {
+  margin-top: 18px;
+}
+
+.finance-panel h3 {
+  margin-top: 0;
+}
+
+.finance-bar-chart {
+  display: grid;
+  gap: 12px;
+}
+
+.finance-bar-row {
+  display: grid;
+  gap: 6px;
+}
+
+.finance-bar-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.finance-bar-top span {
+  font-weight: 800;
+  color: #334155;
+}
+
+.finance-bar-top strong {
+  white-space: nowrap;
+}
+
+.finance-bar-track {
+  height: 12px;
+  background: #e2e8f0;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.finance-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #2563eb, #60a5fa);
+}
+
+.finance-trend-chart {
+  min-height: 190px;
+  display: flex;
+  align-items: end;
+  gap: 12px;
+  overflow-x: auto;
+  padding-top: 12px;
+}
+
+.finance-trend-column {
+  min-width: 84px;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #475569;
+}
+
+.finance-trend-bar {
+  width: 42px;
+  border-radius: 12px 12px 4px 4px;
+  background: linear-gradient(180deg, #2563eb, #93c5fd);
+  box-shadow: 0 8px 18px rgba(37,99,235,.22);
+}
+
+.finance-trend-column strong {
+  font-size: 12px;
+  color: #0f172a;
+}
+
+.finance-risk-list {
+  display: grid;
+  gap: 14px;
+}
+
+.finance-risk-card {
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-left: 7px solid #16a34a;
+  border-radius: 18px;
+  padding: 16px;
+  box-shadow: 0 8px 24px rgba(15,23,42,.05);
+}
+
+.finance-risk-card.watch,
+.finance-risk-card.high-risk {
+  border-left-color: #f59e0b;
+}
+
+.finance-risk-card.critical {
+  border-left-color: #dc2626;
+}
+
+.finance-risk-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  align-items: start;
+}
+
+.finance-risk-header strong {
+  display: block;
+  font-size: 17px;
+}
+
+.finance-risk-header span {
+  color: #64748b;
+  font-size: 13px;
+}
+
+.finance-risk-score {
+  width: 48px;
+  height: 48px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  font-weight: 900;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.finance-risk-message {
+  margin: 10px 0 12px;
+  color: #475569;
+  font-size: 13px;
+}
+
+.finance-risk-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
+  gap: 10px;
+}
+
+.finance-risk-grid div {
+  background: #f8fafc;
+  border-radius: 12px;
+  padding: 10px;
+}
+
+.finance-risk-grid span {
+  display: block;
+  color: #64748b;
+  font-size: 12px;
+  margin-bottom: 4px;
+}
+
+.finance-risk-grid strong {
+  font-size: 13px;
+}
+
+/* DASHBOARD CONSOLIDATION PATCH */
+
+.report-toolbar {
+  grid-template-columns: minmax(150px, 1.1fr) minmax(130px, .8fr) minmax(130px, .8fr) auto auto;
+  align-items: end;
+  gap: 10px;
+}
+
+.report-toolbar label {
+  margin: 0;
+}
+
+.report-toolbar input,
+.report-toolbar select {
+  min-height: 38px;
+}
+
+.person-filter-panel {
+  margin: 14px 0 18px;
+  padding: 14px;
+  border-radius: 18px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+
+.person-filter-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: #475569;
+  margin-bottom: 10px;
+}
+
+.person-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.person-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid #e2e8f0;
+  border-left: 5px solid var(--person-colour);
+  background: white;
+  padding: 8px 11px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.dashboard-details {
+  margin-top: 14px;
+  border: 1px solid #e2e8f0;
+  border-radius: 18px;
+  background: white;
+  overflow: hidden;
+}
+
+.dashboard-details summary {
+  cursor: pointer;
+  padding: 14px 16px;
+  font-weight: 900;
+  background: #f8fafc;
+}
+
+.dashboard-details > div {
+  padding: 16px;
+}
+
+.dashboard-project-control-section {
+  margin-top: 22px;
+}
+
+.dashboard-project-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
+  gap: 14px;
+}
+
+.dashboard-project-card {
+  background: white;
+  border: 1px solid #e2e8f0;
+  border-left: 7px solid #16a34a;
+  border-radius: 20px;
+  padding: 16px;
+  box-shadow: 0 10px 26px rgba(15,23,42,.06);
+}
+
+.dashboard-project-card.amber { border-left-color: #f59e0b; }
+.dashboard-project-card.red { border-left-color: #dc2626; }
+
+.dashboard-project-card-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.dashboard-project-card-header strong {
+  font-size: 16px;
+}
+
+.dashboard-project-card-header span,
+.project-card-manager {
+  display: block;
+  color: #64748b;
+  font-size: 12px;
+  margin-top: 3px;
+}
+
+.dashboard-project-card-header em {
+  font-style: normal;
+  font-weight: 900;
+  font-size: 12px;
+  background: #f1f5f9;
+  padding: 5px 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.mini-burn-row {
+  margin-top: 12px;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px 10px;
+  align-items: center;
+  font-size: 13px;
+}
+
+.mini-burn-row span { font-weight: 800; }
+
+.mini-burn-track {
+  grid-column: 1 / -1;
+  height: 9px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+
+.mini-burn-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: #16a34a;
+}
+
+.mini-burn-fill.amber { background: #f59e0b; }
+.mini-burn-fill.red { background: #dc2626; }
+
+.dashboard-project-card-footer {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 12px;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.ledger-table-wrap {
+  overflow-x: auto;
+}
+
+.ledger-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.ledger-table th,
+.ledger-table td {
+  text-align: left;
+  padding: 9px 10px;
+  border-bottom: 1px solid #e2e8f0;
+  white-space: nowrap;
+}
+
+.ledger-table th {
+  background: #f8fafc;
+  color: #475569;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+}
+
+.donut-mode-toolbar {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.donut-mode-btn {
+  padding: 7px 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  box-shadow: none;
+  background: #e2e8f0;
+  color: #334155;
+}
+
+.donut-mode-btn.active {
+  background: linear-gradient(135deg, #2563eb, #60a5fa);
+  color: white;
+}
+
+.allocation-summary-row.clickable {
+  cursor: pointer;
+  transition: transform .15s ease, box-shadow .15s ease;
+}
+
+.allocation-summary-row.clickable:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 20px rgba(15,23,42,.08);
+}
+
+.calendar-cell.bank-holiday,
+.bank-holiday {
+  background: #e5e7eb !important;
+  color: #6b7280;
+  cursor: not-allowed !important;
+}
+
+.calendar-bank-holiday {
+  font-size: 11px;
+  font-weight: 800;
+  background: #cbd5e1;
+  color: #334155;
+  border-radius: 8px;
+  padding: 3px 5px;
+  margin-top: 4px;
+}
+
+.calendar-holiday.half-day {
+  background-image: repeating-linear-gradient(45deg, rgba(255,255,255,.28) 0 4px, rgba(255,255,255,0) 4px 8px);
+}
+
+@media (max-width: 900px) {
+  .report-toolbar {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+/* DASHBOARD POLISH + FIXES */
+
+:root {
+  --app-bg: #dbe4ef;
+  --panel-bg: rgba(255,255,255,0.94);
+  --panel-border: #cbd5e1;
+  --title-grad-a: #0f172a;
+  --title-grad-b: #1d4ed8;
+}
+
+body {
+  background:
+    radial-gradient(circle at top left, rgba(37,99,235,.18), transparent 30%),
+    linear-gradient(135deg, #d7e1ee 0%, #cbd7e6 45%, #dbeafe 100%) !important;
+}
+
+.app-header {
+  background: linear-gradient(135deg, var(--title-grad-a), var(--title-grad-b)) !important;
+  color: white !important;
+  border-radius: 0 0 28px 28px;
+  box-shadow: 0 20px 50px rgba(15,23,42,.22);
+}
+
+.app-header p,
+.app-header h1 {
+  color: white !important;
+}
+
+.card,
+.module-card,
+.chart-card,
+.project-card,
+.cost-chart-card {
+  background: var(--panel-bg) !important;
+  border: 1px solid rgba(148,163,184,.55) !important;
+  box-shadow:
+    0 18px 46px rgba(15,23,42,.10),
+    inset 0 1px 0 rgba(255,255,255,.75) !important;
+}
+
+.card > h2,
+.module-card > h2,
+.chart-card > h3,
+.cost-chart-card > h3 {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, rgba(37,99,235,.13), rgba(14,165,233,.13));
+  color: #0f172a;
+}
+
+.report-toolbar,
+.form-grid,
+.toolbar {
+  background: rgba(248,250,252,.86);
+  border: 1px solid #cbd5e1;
+  border-radius: 18px;
+  padding: 12px;
+}
+
+.report-toolbar {
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)) !important;
+}
+
+.chart-grid {
+  align-items: start;
+}
+
+.donut-wrap,
+.double-donut-layout {
+  max-width: 760px;
+  margin: 0 auto;
+}
+
+.double-donut-legend {
+  max-width: 760px;
+  margin-left: auto;
+  margin-right: auto;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)) !important;
+}
+
+.monthly-utilisation-card,
+.trend-chart {
+  background: rgba(248,250,252,.9);
+  border: 1px solid #cbd5e1;
+  border-radius: 20px;
+  padding: 14px;
+}
+
+.trend-row {
+  background: white;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  padding: 10px;
+}
+
+details {
+  background: rgba(248,250,252,.92);
+  border: 1px solid #cbd5e1;
+  border-radius: 18px;
+  padding: 10px 14px;
+  margin-top: 14px;
+}
+
+details summary {
+  cursor: pointer;
+  font-weight: 900;
+  color: #0f172a;
+}
+
+.project-card {
+  position: relative;
+  overflow: hidden;
+  border-left: 10px solid #16a34a !important;
+}
+
+.project-card.project-risk-green {
+  border-left-color: #16a34a !important;
+}
+
+.project-card.project-risk-amber {
+  border-left-color: #f59e0b !important;
+}
+
+.project-card.project-risk-red {
+  border-left-color: #dc2626 !important;
+}
+
+.risk-badge.green,
+.risk-badge.on-budget,
+.risk-badge.on-track {
+  background: #dcfce7 !important;
+  color: #166534 !important;
+}
+
+.risk-badge.amber,
+.risk-badge.monitor,
+.risk-badge.approaching-budget {
+  background: #fef3c7 !important;
+  color: #92400e !important;
+}
+
+.risk-badge.red,
+.risk-badge.budget-exceeded,
+.risk-badge.critical {
+  background: #fee2e2 !important;
+  color: #991b1b !important;
+}
+
+.cost-charts-grid {
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)) !important;
+}
+
+.cost-chart-card {
+  min-height: 240px;
+}
+
+.cost-bar-row {
+  background: white;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  padding: 10px;
+}
+
+input,
+select,
+textarea {
+  background-color: white !important;
+}
+
+.calendar-cell.bank-holiday {
+  background: repeating-linear-gradient(
+    -45deg,
+    #e5e7eb,
+    #e5e7eb 8px,
+    #d1d5db 8px,
+    #d1d5db 16px
+  ) !important;
+  color: #6b7280;
+  cursor: not-allowed !important;
+}
+
+.calendar-bank-holiday {
+  font-size: 11px;
+  font-weight: 900;
+  color: #374151;
+  background: rgba(255,255,255,.72);
+  border-radius: 8px;
+  padding: 3px 6px;
+  margin-top: 4px;
+}
+
+.person-filter-chip {
+  background: white;
+  border: 1px solid #cbd5e1;
+  border-left: 6px solid var(--person-colour, #2563eb);
+  border-radius: 999px;
+  padding: 8px 12px;
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  margin: 4px;
+  box-shadow: 0 6px 18px rgba(15,23,42,.06);
+}
+
+@media (max-width: 900px) {
+  .report-toolbar {
+    grid-template-columns: 1fr 1fr !important;
+  }
+}
+.report-toolbar {
+  display: flex !important;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+}
+
+.report-toolbar label {
+  min-width: 140px;
+  max-width: 180px;
+}
+
+.report-toolbar button {
+  width: auto;
+}
+/* ============================================================
+   PROFESSIONAL STABILITY / LAYOUT RESCUE
+   Paste at the bottom of styles.css
+   ============================================================ */
+
+:root {
+  --pd-bg: #d7e1ec;
+  --pd-card: rgba(255,255,255,0.96);
+  --pd-border: rgba(148,163,184,0.55);
+  --pd-text: #0f172a;
+  --pd-muted: #64748b;
+  --pd-blue: #2563eb;
+  --pd-green: #16a34a;
+  --pd-amber: #f59e0b;
+  --pd-red: #dc2626;
+}
+
+body {
+  background:
+    radial-gradient(circle at top left, rgba(37,99,235,0.17), transparent 34%),
+    linear-gradient(135deg, #d7e1ec 0%, #cbd7e6 48%, #e0ecf8 100%) !important;
+  color: var(--pd-text);
+}
+
+.app-header {
+  background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 55%, #2563eb 100%) !important;
+  color: white !important;
+  border-radius: 0 0 30px 30px;
+  box-shadow: 0 20px 55px rgba(15,23,42,0.28);
+  margin-bottom: 18px;
+}
+
+.app-header h1,
+.app-header p {
+  color: white !important;
+}
+
+.card,
+.module-card,
+.chart-card,
+.project-card,
+.cost-chart-card {
+  background: var(--pd-card) !important;
+  border: 1px solid var(--pd-border) !important;
+  border-radius: 24px !important;
+  box-shadow:
+    0 18px 44px rgba(15,23,42,0.10),
+    inset 0 1px 0 rgba(255,255,255,0.82) !important;
+}
+
+.card h2,
+.module-card h2,
+.chart-card h3,
+.cost-chart-card h3 {
+  color: #0f172a;
+  letter-spacing: -0.02em;
+}
+
+.report-toolbar {
+  display: flex !important;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+  background: rgba(248,250,252,0.9);
+  border: 1px solid #cbd5e1;
+  border-radius: 18px;
+  padding: 12px;
+}
+
+.report-toolbar label {
+  min-width: 130px !important;
+  max-width: 180px !important;
+  flex: 0 1 160px !important;
+}
+
+.report-toolbar button {
+  width: auto !important;
+  flex: 0 0 auto !important;
+}
+
+.chart-grid {
+  display: grid !important;
+  grid-template-columns: minmax(360px, 0.95fr) minmax(420px, 1.25fr) !important;
+  align-items: start;
+  gap: 22px;
+}
+
+.chart-card {
+  min-height: 360px;
+}
+
+.donut-wrap,
+.double-donut-layout {
+  max-width: 760px;
+  margin: 0 auto;
+}
+
+.double-donut-layout {
+  display: grid !important;
+  grid-template-columns: 250px 1fr !important;
+  gap: 20px !important;
+  align-items: center;
+}
+
+.double-donut-legend {
+  max-width: 760px;
+  margin: 16px auto 0;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)) !important;
+}
+
+.trend-chart {
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 20px;
+  padding: 14px;
+}
+
+.trend-row {
+  background: white;
+  border: 1px solid #e2e8f0;
+  border-radius: 15px;
+  padding: 10px;
+  margin-bottom: 8px;
+}
+
+.project-card {
+  position: relative;
+  overflow: hidden;
+  border-left: 10px solid var(--pd-green) !important;
+}
+
+.project-card.project-risk-green,
+.project-card.risk-green {
+  border-left-color: var(--pd-green) !important;
+}
+
+.project-card.project-risk-amber,
+.project-card.risk-amber {
+  border-left-color: var(--pd-amber) !important;
+}
+
+.project-card.project-risk-red,
+.project-card.risk-red {
+  border-left-color: var(--pd-red) !important;
+}
+
+.project-list,
+.project-control-grid,
+.dashboard-project-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 18px;
+}
+
+details {
+  background: rgba(248,250,252,0.92);
+  border: 1px solid #cbd5e1;
+  border-radius: 18px;
+  padding: 10px 14px;
+  margin-top: 14px;
+}
+
+details summary {
+  cursor: pointer;
+  font-weight: 900;
+  color: #0f172a;
+}
+
+.team-calendar {
+  display: grid !important;
+  grid-template-columns: repeat(7, minmax(90px, 1fr)) !important;
+  gap: 8px !important;
+}
+
+.calendar-day-name {
+  text-align: center;
+  font-weight: 900;
+  color: #334155;
+  background: rgba(255,255,255,0.75);
+  border-radius: 12px;
+  padding: 8px;
+}
+
+.calendar-cell {
+  min-height: 105px !important;
+  background: white;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  padding: 8px;
+  box-shadow: 0 6px 16px rgba(15,23,42,0.04);
+}
+
+.calendar-cell.bank-holiday {
+  background: repeating-linear-gradient(
+    -45deg,
+    #e5e7eb,
+    #e5e7eb 8px,
+    #d1d5db 8px,
+    #d1d5db 16px
+  ) !important;
+  color: #475569;
+  cursor: not-allowed !important;
+}
+
+.calendar-bank-holiday {
+  font-size: 11px;
+  font-weight: 900;
+  color: #374151;
+  background: rgba(255,255,255,0.8);
+  border-radius: 8px;
+  padding: 3px 6px;
+  margin-top: 4px;
+}
+
+.calendar-holiday {
+  border-left: 5px solid #2563eb;
+  background: #eff6ff;
+  border-radius: 8px;
+  padding: 3px 6px;
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.calendar-holiday.half-day {
+  background: repeating-linear-gradient(
+    45deg,
+    #eff6ff,
+    #eff6ff 6px,
+    #dbeafe 6px,
+    #dbeafe 12px
+  );
+}
+
+@media (max-width: 1000px) {
+  .chart-grid,
+  .double-donut-layout {
+    grid-template-columns: 1fr !important;
+  }
+
+  .team-calendar {
+    grid-template-columns: repeat(7, minmax(48px, 1fr)) !important;
+  }
+
+  .calendar-cell {
+    min-height: 80px !important;
+    font-size: 11px;
+  }
+}
+/* PROJECT DASHBOARD FRONTEND REPAIR */
+
+.dashboard-project-card,
+.project-card {
+  border-left-width: 10px !important;
+}
+
+.dashboard-project-card.green,
+.project-card.project-risk-green {
+  border-left-color: #16a34a !important;
+}
+
+.dashboard-project-card.amber,
+.project-card.project-risk-amber {
+  border-left-color: #f59e0b !important;
+}
+
+.dashboard-project-card.red,
+.project-card.project-risk-red {
+  border-left-color: #dc2626 !important;
+}
+
+.dashboard-project-numbers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.dashboard-project-numbers div {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 10px;
+}
+
+.dashboard-project-numbers span {
+  display: block;
+  color: #64748b;
+  font-size: 12px;
+  margin-bottom: 4px;
+}
+
+.dashboard-project-numbers strong {
+  font-size: 14px;
+}
+
+.mini-burn-fill.green,
+.project-burn-fill.green {
+  background: linear-gradient(90deg, #16a34a, #86efac) !important;
+}
+
+.mini-burn-fill.amber,
+.project-burn-fill.amber {
+  background: linear-gradient(90deg, #f59e0b, #fde68a) !important;
+}
+
+.mini-burn-fill.red,
+.project-burn-fill.red {
+  background: linear-gradient(90deg, #dc2626, #fca5a5) !important;
+}
+
+.risk-badge.green {
+  background: #dcfce7 !important;
+  color: #166534 !important;
+}
+
+.risk-badge.amber {
+  background: #fef3c7 !important;
+  color: #92400e !important;
+}
+
+.risk-badge.red {
+  background: #fee2e2 !important;
+  color: #991b1b !important;
+}
+/* TIMESHEET + HOLIDAY SUMMARY REFINEMENT */
+
+.enhanced-day-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  background: linear-gradient(135deg, #eff6ff, #f8fafc);
+  border: 1px solid #bfdbfe;
+  border-radius: 14px;
+  padding: 12px 14px;
+}
+
+.day-header-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.day-header-title strong {
+  font-size: 16px;
+  color: #0f172a;
+}
+
+.day-header-title span {
+  font-size: 13px;
+  color: #475569;
+  font-weight: 700;
+}
+
+.day-header-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.day-leave-pill {
+  align-items: center;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 12px;
+  font-weight: 900;
+  border: 1px solid #fde68a;
+}
+
+.holiday-balance-module {
+  margin-bottom: 20px;
+}
+
+.holiday-balance-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.ledger-details {
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 18px;
+  padding: 12px 14px;
+  margin-top: 12px;
+}
+
+.ledger-details summary {
+  cursor: pointer;
+  font-weight: 900;
+  color: #0f172a;
+}
+
+.ledger-table-wrap {
+  overflow-x: auto;
+  margin-top: 12px;
+}
+
+.ledger-table {
+  width: 100%;
+  border-collapse: collapse;
+  background: white;
+  border-radius: 14px;
+  overflow: hidden;
+  min-width: 720px;
+}
+
+.ledger-table th,
+.ledger-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid #e2e8f0;
+  text-align: left;
+  font-size: 13px;
+}
+
+.ledger-table th {
+  background: #e2e8f0;
+  color: #0f172a;
+  font-weight: 900;
+}
+
+.ledger-table tr:last-child td {
+  border-bottom: none;
+}
+
+@media (max-width: 760px) {
+  .enhanced-day-header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
+/* STATUS + LEDGER REFINEMENT */
+
+#weekStatus,
+.week-status,
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 999px;
+  padding: 8px 14px;
+  font-weight: 900;
+  letter-spacing: .02em;
+  border: 1px solid transparent;
+}
+
+#weekStatus.status-submitted {
+  background: #fee2e2;
+  border-color: #fecaca;
+  color: #991b1b;
+}
+
+#weekStatus.status-not-submitted,
+#weekStatus.status-new {
+  background: #dbeafe;
+  border-color: #bfdbfe;
+  color: #1e3a8a;
+}
+
+.entry-date-cell {
+  min-width: 125px;
+}
+
+.entry-date-cell strong {
+  display: block;
+  color: #0f172a;
+  font-size: 13px;
+}
+
+.entry-date-cell span {
+  display: block;
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.cost-ledger-bottom {
+  margin-top: 22px;
+}
+
+.condensed-cost-ledger {
+  margin-top: 12px;
+}
+
+.condensed-table-scroll {
+  overflow-x: auto;
+  max-height: 420px;
+  border-radius: 14px;
+  border: 1px solid #cbd5e1;
+  background: white;
+}
+
+.compact-ledger-table {
+  min-width: 1250px;
+  font-size: 12px;
+}
+
+.compact-ledger-table th,
+.compact-ledger-table td {
+  padding: 8px 9px;
+  white-space: nowrap;
+  vertical-align: top;
+}
+
+.compact-ledger-table td:last-child {
+  white-space: normal;
+  min-width: 220px;
+}
+
+.cost-type-pill {
+  display: inline-flex;
+  border-radius: 999px;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 900;
+}
+
+.cost-type-pill.capex {
+  background: #dbeafe;
+  color: #1e40af;
+}
+
+.cost-type-pill.opex {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.project-burn-fill.red,
+.mini-burn-fill.red {
+  background: linear-gradient(90deg, #dc2626, #fca5a5) !important;
+}
+
+.project-burn-fill.amber,
+.mini-burn-fill.amber {
+  background: linear-gradient(90deg, #f59e0b, #fde68a) !important;
+}
+
+.project-burn-fill.green,
+.mini-burn-fill.green {
+  background: linear-gradient(90deg, #16a34a, #86efac) !important;
+}
+/* TAB NAVIGATION HOTFIX */
+
+.page-section {
+  display: none;
+}
+
+.page-section.active-page {
+  display: block;
+}
+
+.nav-btn {
+  cursor: pointer;
+}
+
+.nav-btn.active {
+  background: linear-gradient(135deg, #2563eb, #1d4ed8) !important;
+  color: white !important;
+}
+/* FRONTEND CORE RECOVERY PATCH CSS */
+
+.entry-date-cell {
+  min-width: 130px;
+}
+
+.entry-date-cell strong {
+  display: block;
+  color: #0f172a;
+  font-size: 13px;
+}
+
+.entry-date-cell span {
+  display: block;
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+#weekStatus.status-submitted {
+  background: #fee2e2 !important;
+  color: #991b1b !important;
+  border: 1px solid #fecaca !important;
+}
+
+#weekStatus.status-not-submitted,
+#weekStatus.status-new {
+  background: #dbeafe !important;
+  color: #1e3a8a !important;
+  border: 1px solid #bfdbfe !important;
+}
+
+.day-leave-pill {
+  display: inline-flex;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 12px;
+  font-weight: 900;
+}
+
+.calendar-cell {
+  cursor: pointer;
+}
+
+.calendar-cell.bank-holiday {
+  cursor: not-allowed;
+}
+
+.condensed-table-scroll {
+  overflow-x: auto;
+  max-height: 420px;
+  border: 1px solid #cbd5e1;
+  border-radius: 14px;
+}
+
+.compact-ledger-table {
+  min-width: 980px;
+  font-size: 12px;
+}
+
+.compact-ledger-table th,
+.compact-ledger-table td {
+  padding: 8px 9px;
+  white-space: nowrap;
+}
+/* HOLIDAY CALENDAR + COST REPORT FINAL FIX */
+
+.calendar-cell:not(.bank-holiday) {
+  cursor: pointer !important;
+}
+
+.calendar-cell:not(.bank-holiday):hover {
+  outline: 2px solid #2563eb;
+  background: #eff6ff !important;
+}
+
+.condensed-table-scroll {
+  overflow-x: auto;
+  max-height: 460px;
+  border: 1px solid #cbd5e1;
+  border-radius: 14px;
+  background: white;
+}
+
+.compact-ledger-table {
+  width: 100%;
+  min-width: 1100px;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.compact-ledger-table th,
+.compact-ledger-table td {
+  padding: 8px 9px;
+  border-bottom: 1px solid #e2e8f0;
+  white-space: nowrap;
+}
+
+.compact-ledger-table th {
+  background: #e2e8f0;
+  color: #0f172a;
+  font-weight: 900;
+}
+/* DATE HELPER + HOLIDAY CLICK + COST LEDGER PATCH */
+
+.calendar-cell:not(.bank-holiday) {
+  cursor: pointer !important;
+}
+
+.calendar-cell:not(.bank-holiday):hover {
+  outline: 2px solid #2563eb;
+  background: #eff6ff !important;
+}
+
+.condensed-table-scroll {
+  overflow-x: auto;
+  max-height: 460px;
+  border: 1px solid #cbd5e1;
+  border-radius: 14px;
+  background: white;
+}
+
+.compact-ledger-table {
+  min-width: 1250px;
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.compact-ledger-table th,
+.compact-ledger-table td {
+  padding: 8px 9px;
+  border-bottom: 1px solid #e2e8f0;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.compact-ledger-table th {
+  background: #e2e8f0;
+  color: #0f172a;
+  font-weight: 900;
+}
+
+.compact-ledger-table td:last-child {
+  white-space: normal;
+  min-width: 180px;
+}
+/* FINAL TIMESHEET / HOLIDAY / COST REPAIR */
+
+.blocked-day-row td {
+  padding: 8px 0 !important;
+}
+
+.blocked-day-panel {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  border-radius: 16px;
+  padding: 14px 16px;
+  border: 1px solid #cbd5e1;
+}
+
+.blocked-day-panel strong {
+  display: block;
+  font-size: 15px;
+  color: #0f172a;
+}
+
+.blocked-day-panel span {
+  display: block;
+  font-weight: 900;
+  margin-top: 3px;
+}
+
+.blocked-day-panel em {
+  display: block;
+  color: #64748b;
+  font-style: normal;
+  font-size: 12px;
+  margin-top: 3px;
+}
+
+.blocked-annual-leave .blocked-day-panel {
+  background: #fef3c7;
+  border-color: #fcd34d;
+}
+
+.blocked-bank-holiday .blocked-day-panel {
+  background: repeating-linear-gradient(
+    -45deg,
+    #e5e7eb,
+    #e5e7eb 9px,
+    #d1d5db 9px,
+    #d1d5db 18px
+  );
+  border-color: #94a3b8;
+}
+
+.addBankHolidayExtraBtn {
+  background: #1d4ed8 !important;
+  color: white !important;
+  border: none !important;
+  border-radius: 999px !important;
+  padding: 8px 13px !important;
+  font-weight: 900 !important;
+  cursor: pointer;
+}
+
+.extra-hours-tag {
+  display: inline-flex;
+  margin-top: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #dbeafe;
+  color: #1e40af;
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 900;
+}
+
+.read-only-entry-row {
+  opacity: 0.65;
+  background: #f8fafc;
+}
+
+.mini-chart-card {
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 18px;
+  padding: 14px;
+  min-height: 170px;
+}
+
+.mini-chart-card h4 {
+  margin: 0 0 12px;
+  color: #0f172a;
+  font-size: 14px;
+}
+
+.mini-chart-row {
+  margin-bottom: 10px;
+}
+
+.mini-chart-label {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  margin-bottom: 4px;
+}
+
+.mini-chart-label span {
+  color: #334155;
+  font-weight: 800;
+}
+
+.mini-chart-label strong {
+  color: #0f172a;
+}
+
+.mini-chart-track {
+  width: 100%;
+  height: 9px;
+  background: #e2e8f0;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.mini-chart-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #2563eb, #38bdf8);
+  border-radius: 999px;
+}
+
+.calendar-cell:not(.bank-holiday) {
+  cursor: pointer !important;
+}
+
+.calendar-cell:not(.bank-holiday):hover {
+  outline: 2px solid #2563eb;
+  background: #eff6ff !important;
+}
+/* HOLIDAY SELECTION SUMMARY + DUPLICATE CLICK FIX */
+
+.holiday-selection-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: linear-gradient(135deg, #eff6ff, #f8fafc);
+  border: 1px solid #bfdbfe;
+  border-left: 7px solid #2563eb;
+  border-radius: 16px;
+  padding: 12px 14px;
+  margin: 12px 0;
+  color: #0f172a;
+}
+
+.holiday-selection-summary strong {
+  font-size: 15px;
+}
+
+.holiday-selection-summary span {
+  font-size: 13px;
+  color: #475569;
+}
+
+.calendar-cell.holiday-selected-start,
+.calendar-cell.holiday-selected-end {
+  outline: 3px solid #2563eb !important;
+  background: #dbeafe !important;
+  box-shadow: inset 0 0 0 2px white;
+}
+
+.calendar-cell.holiday-selected-range {
+  background: #eff6ff !important;
+  outline: 2px dashed #93c5fd !important;
+}
+
+.calendar-holiday {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.calendar-holiday-name {
+  font-weight: 900;
+}
+
+.calendar-holiday-type {
+  display: inline-flex;
+  width: fit-content;
+  border-radius: 999px;
+  padding: 2px 6px;
+  font-size: 10px;
+  font-weight: 900;
+}
+
+.calendar-holiday-type.annual {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.calendar-holiday-type.extra {
+  background: #dbeafe;
+  color: #1e40af;
+}
+
+.calendar-holiday.extra-hours-leave {
+  background: #eff6ff !important;
+}
+
+.calendar-holiday.annual-leave {
+  background: #fffbeb !important;
+}
+/* HOLIDAY EXTRA-HOURS SUMMARY + PROJECT FINANCE PAGE FIX */
+
+.polished-holiday-summary {
+  display: grid !important;
+  grid-template-columns: auto 1fr;
+  gap: 14px;
+  align-items: center;
+  background: linear-gradient(135deg, #ffffff, #eff6ff) !important;
+  border: 1px solid #bfdbfe !important;
+  border-left: 8px solid #2563eb !important;
+  border-radius: 22px !important;
+  padding: 16px !important;
+  box-shadow: 0 14px 34px rgba(15,23,42,0.08);
+}
+
+.holiday-summary-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 16px;
+  display: grid;
+  place-items: center;
+  font-size: 24px;
+  background: #dbeafe;
+}
+
+.holiday-summary-icon.annual {
+  background: #fef3c7;
+}
+
+.holiday-summary-icon.extra {
+  background: #dbeafe;
+}
+
+.holiday-summary-main {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.holiday-summary-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.holiday-summary-title-row strong {
+  font-size: 17px;
+  color: #0f172a;
+}
+
+.holiday-type-badge {
+  display: inline-flex;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 900;
+}
+
+.holiday-type-badge.annual {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.holiday-type-badge.extra {
+  background: #dbeafe;
+  color: #1e40af;
+}
+
+.holiday-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 8px;
+}
+
+.holiday-summary-grid div {
+  background: rgba(255,255,255,0.85);
+  border: 1px solid #dbeafe;
+  border-radius: 13px;
+  padding: 8px 10px;
+}
+
+.holiday-summary-grid span {
+  display: block;
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.holiday-summary-grid b {
+  display: block;
+  color: #0f172a;
+  font-size: 14px;
+  margin-top: 2px;
+}
+
+.project-finance-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(330px, 1fr));
+  gap: 18px;
+}
+
+.project-finance-card {
+  background: white;
+  border: 1px solid #cbd5e1;
+  border-left: 10px solid #16a34a;
+  border-radius: 24px;
+  padding: 18px;
+  box-shadow: 0 16px 36px rgba(15,23,42,0.08);
+}
+
+.project-finance-card.amber {
+  border-left-color: #f59e0b;
+}
+
+.project-finance-card.red {
+  border-left-color: #dc2626;
+}
+
+.project-finance-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: flex-start;
+  margin-bottom: 14px;
+}
+
+.project-finance-head strong {
+  display: block;
+  font-size: 17px;
+  color: #0f172a;
+}
+
+.project-finance-head span {
+  display: block;
+  color: #64748b;
+  font-size: 13px;
+  margin-top: 2px;
+}
+
+.project-finance-head em {
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 900;
+  border-radius: 999px;
+  padding: 4px 9px;
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+.project-finance-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.project-finance-metrics div {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  padding: 10px;
+}
+
+.project-finance-metrics span,
+.finance-burn span,
+.project-finance-footer span {
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.project-finance-metrics b {
+  display: block;
+  color: #0f172a;
+  font-size: 15px;
+  margin-top: 3px;
+}
+
+.finance-burn {
+  margin-top: 10px;
+}
+
+.finance-burn > div:first-child {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 5px;
+}
+
+.finance-track {
+  height: 10px;
+  background: #e2e8f0;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.finance-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #16a34a, #86efac);
+}
+
+.finance-fill.amber {
+  background: linear-gradient(90deg, #f59e0b, #fde68a);
+}
+
+.finance-fill.red {
+  background: linear-gradient(90deg, #dc2626, #fca5a5);
+}
+
+.project-finance-footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid #e2e8f0;
+  flex-wrap: wrap;
+}
+/* ADMIN / PROJECTS SPLIT + DEPARTMENT CAPS + PROJECT FINANCE TOTALS */
+
+.project-finance-summary {
+  background: white;
+  border: 1px solid #cbd5e1;
+  border-radius: 24px;
+  padding: 18px;
+  margin-bottom: 18px;
+  box-shadow: 0 16px 38px rgba(15,23,42,0.08);
+}
+
+.project-finance-summary-head h2 {
+  margin: 0;
+  color: #0f172a;
+}
+
+.project-finance-summary-head p {
+  margin: 4px 0 16px;
+  color: #64748b;
+}
+
+.project-finance-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 14px;
+}
+
+.finance-total-card {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 18px;
+  padding: 14px;
+}
+
+.finance-total-card span {
+  display: block;
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 900;
+  text-transform: uppercase;
+}
+
+.finance-total-card strong {
+  display: block;
+  margin-top: 6px;
+  color: #0f172a;
+  font-size: 22px;
+}
+
+.finance-total-card.green {
+  border-left: 7px solid #16a34a;
+}
+
+.finance-total-card.red {
+  border-left: 7px solid #dc2626;
+}
+
+.admin-caps-card {
+  background: linear-gradient(135deg, #ffffff, #f8fafc);
+  border: 1px solid #cbd5e1;
+  border-radius: 22px;
+  padding: 16px;
+  margin-bottom: 16px;
+}
+
+.admin-caps-head h3 {
+  margin: 0;
+  color: #0f172a;
+}
+
+.admin-caps-head p {
+  margin: 4px 0 14px;
+  color: #64748b;
+}
+
+.admin-caps-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.admin-caps-grid label {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  padding: 12px;
+}
+
+.admin-caps-grid span {
+  display: block;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 900;
+  margin-bottom: 6px;
+}
+
+.admin-caps-grid input {
+  width: 100%;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  padding: 9px;
+}
+
+.admin-ledger-details {
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 18px;
+  padding: 12px;
+}
+
+.admin-ledger-details summary {
+  cursor: pointer;
+  font-weight: 900;
+  color: #0f172a;
+}
+/* DASHBOARD / ADMIN / HOLIDAY REFINEMENT PACK */
+
+.dashboard-insights-panel {
+  background: white;
+  border: 1px solid #cbd5e1;
+  border-radius: 24px;
+  padding: 18px;
+  margin-bottom: 18px;
+  box-shadow: 0 16px 38px rgba(15,23,42,0.08);
+}
+
+.dashboard-insights-head h2 {
+  margin: 0;
+  color: #0f172a;
+}
+
+.dashboard-insights-head p {
+  margin: 4px 0 14px;
+  color: #64748b;
+}
+
+.dashboard-insights-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px;
+}
+
+.insight-card {
+  border-radius: 18px;
+  padding: 14px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  border-left: 8px solid #2563eb;
+}
+
+.insight-card span {
+  display: block;
+  font-size: 12px;
+  color: #64748b;
+  text-transform: uppercase;
+  font-weight: 900;
+  margin-bottom: 6px;
+}
+
+.insight-card strong {
+  display: block;
+  color: #0f172a;
+  font-size: 14px;
+  line-height: 1.35;
+}
+
+.insight-card.risk { border-left-color: #dc2626; }
+.insight-card.good { border-left-color: #16a34a; }
+.insight-card.money { border-left-color: #7c3aed; }
+.insight-card.time { border-left-color: #0891b2; }
+
+.ledger-search-input {
+  width: 100%;
+  max-width: 420px;
+  margin: 10px 0 12px;
+  padding: 10px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  font-weight: 700;
+}
+
+.searchable-ledger-table td,
+.searchable-ledger-table th {
+  font-size: 12px;
+  padding: 8px 9px;
+}
+
+.holiday-selection-summary-horizontal {
+  display: flex !important;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 10px 14px !important;
+  border-radius: 16px !important;
+  background: linear-gradient(135deg, #ffffff, #eff6ff) !important;
+  border: 1px solid #bfdbfe !important;
+  border-left: 6px solid #2563eb !important;
+  margin: 10px 0 !important;
+  box-shadow: 0 8px 20px rgba(15,23,42,0.06);
+}
+
+.holiday-selection-summary-horizontal strong {
+  color: #0f172a;
+  font-size: 14px;
+}
+
+.holiday-selection-summary-horizontal span,
+.holiday-selection-summary-horizontal em {
+  font-size: 12px;
+  color: #475569;
+  font-style: normal;
+}
+
+.holiday-selection-summary-horizontal b {
+  color: #0f172a;
+}
+
+#bookHolidayBtn,
+#loadHolidaysBtn,
+#refreshHolidaysBtn,
+button[id*="Holiday"] {
+  min-height: unset !important;
+  padding-top: 8px !important;
+  padding-bottom: 8px !important;
+  font-size: 13px !important;
+}
+
+.admin-department-caps-panel {
+  background: white;
+  border: 1px solid #cbd5e1;
+  border-radius: 24px;
+  padding: 18px;
+  margin-bottom: 16px;
+  box-shadow: 0 16px 38px rgba(15,23,42,0.08);
+}
+
+.admin-clean-head h2 {
+  margin: 0;
+  color: #0f172a;
+}
+
+.admin-clean-head p {
+  margin: 4px 0 14px;
+  color: #64748b;
+}
+
+.admin-caps-editor {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 20px;
+  padding: 14px;
+  margin-bottom: 14px;
+}
+
+.admin-caps-editor h3 {
+  margin: 0;
+  color: #0f172a;
+}
+
+.admin-caps-editor p {
+  margin: 4px 0 12px;
+  color: #64748b;
+}
+
+.admin-cap-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) 120px auto;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.admin-cap-row select,
+.admin-cap-row input {
+  padding: 9px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+}
+
+.admin-cap-row button,
+.admin-cap-actions button {
+  padding: 9px 12px;
+  border-radius: 12px;
+}
+
+.admin-cap-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.admin-users-table {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 18px;
+  padding: 12px;
+}
+
+.admin-users-table summary {
+  font-weight: 900;
+  color: #0f172a;
+  cursor: pointer;
+}
+
+@media (max-width: 700px) {
+  .admin-cap-row {
+    grid-template-columns: 1fr;
+  }
+
+  .holiday-selection-summary-horizontal {
+    align-items: flex-start;
+  }
+}
+/* FULL STABILISATION CSS */
+
+#bookHolidayBtn:disabled,
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.project-finance-card.green em,
+.project-card.green em {
+  font-size: 0 !important;
+}
+
+.project-finance-card.green em::before,
+.project-card.green em::before {
+  content: "No risk";
+  font-size: 11px !important;
+  font-style: normal;
+}
+
+.project-finance-card.amber em,
+.project-card.amber em {
+  font-size: 0 !important;
+}
+
+.project-finance-card.amber em::before,
+.project-card.amber em::before {
+  content: "Potential risk";
+  font-size: 11px !important;
+  font-style: normal;
+}
+
+.project-finance-card.red em,
+.project-card.red em {
+  font-size: 0 !important;
+}
+
+.project-finance-card.red em::before,
+.project-card.red em::before {
+  content: "At risk";
+  font-size: 11px !important;
+  font-style: normal;
+}
+/* FULL STABILISATION CSS */
+
+#bookHolidayBtn:disabled,
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.project-finance-card.green em,
+.project-card.green em {
+  font-size: 0 !important;
+}
+
+.project-finance-card.green em::before,
+.project-card.green em::before {
+  content: "No risk";
+  font-size: 11px !important;
+  font-style: normal;
+}
+
+.project-finance-card.amber em,
+.project-card.amber em {
+  font-size: 0 !important;
+}
+
+.project-finance-card.amber em::before,
+.project-card.amber em::before {
+  content: "Potential risk";
+  font-size: 11px !important;
+  font-style: normal;
+}
+
+.project-finance-card.red em,
+.project-card.red em {
+  font-size: 0 !important;
+}
+
+.project-finance-card.red em::before,
+.project-card.red em::before {
+  content: "At risk";
+  font-size: 11px !important;
+  font-style: normal;
+}
+
+
+/* ============================================================
+   PROJECT/COST INSIGHTS + SEARCHABLE DASHBOARD LEDGERS
+   ============================================================ */
+
+.project-cost-insights-card {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 22px;
+  padding: 16px;
+  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.08);
+  min-height: 150px;
+}
+
+.project-cost-insights-head h3 {
+  margin: 0;
+  color: #0f172a;
+  font-size: 17px;
+}
+
+.project-cost-insights-head p {
+  margin: 4px 0 12px;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.project-cost-insights-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.project-cost-insight {
+  border: 1px solid #e2e8f0;
+  border-left: 6px solid #2563eb;
+  border-radius: 16px;
+  padding: 10px 12px;
+  background: #f8fafc;
+}
+
+.project-cost-insight.capex {
+  border-left-color: #7c3aed;
+}
+
+.project-cost-insight.opex {
+  border-left-color: #0891b2;
+}
+
+.project-cost-insight.risk {
+  border-left-color: #dc2626;
+}
+
+.project-cost-insight.good {
+  border-left-color: #16a34a;
+}
+
+.project-cost-insight.budget {
+  border-left-color: #f59e0b;
+}
+
+.project-cost-insight span {
+  display: block;
+  color: #64748b;
+  font-size: 10px;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+}
+
+.project-cost-insight strong {
+  display: block;
+  margin-top: 3px;
+  color: #0f172a;
+  font-size: 17px;
+}
+
+.project-cost-insight small {
+  display: block;
+  margin-top: 3px;
+  color: #475569;
+  font-size: 11px;
+  line-height: 1.25;
+}
+
+.dashboard-ledger-search-panel {
+  margin-top: 18px;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 24px;
+  padding: 16px;
+  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.08);
+}
+
+.ledger-panel-head h3 {
+  margin: 0;
+  color: #0f172a;
+}
+
+.ledger-panel-head p {
+  margin: 4px 0 12px;
+  color: #64748b;
+}
+
+.ledger-search-section {
+  border: 1px solid #e2e8f0;
+  border-radius: 18px;
+  background: #f8fafc;
+  padding: 12px;
+  margin-top: 10px;
+}
+
+.ledger-search-section summary {
+  cursor: pointer;
+  color: #0f172a;
+  font-weight: 900;
+}
+
+.ledger-search-input {
+  width: 100%;
+  max-width: 420px;
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  font-weight: 700;
+  background: #ffffff;
+}
+
+.searchable-ledger-table th,
+.searchable-ledger-table td {
+  font-size: 12px;
+  padding: 8px 9px;
+  white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+  .project-cost-insights-grid {
+    grid-template-columns: 1fr;
+  }
+}
+/* FULL STABILISATION CSS */
+
+#bookHolidayBtn:disabled,
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.project-finance-card.green em,
+.project-card.green em {
+  font-size: 0 !important;
+}
+
+.project-finance-card.green em::before,
+.project-card.green em::before {
+  content: "No risk";
+  font-size: 11px !important;
+  font-style: normal;
+}
+
+.project-finance-card.amber em,
+.project-card.amber em {
+  font-size: 0 !important;
+}
+
+.project-finance-card.amber em::before,
+.project-card.amber em::before {
+  content: "Potential risk";
+  font-size: 11px !important;
+  font-style: normal;
+}
+
+.project-finance-card.red em,
+.project-card.red em {
+  font-size: 0 !important;
+}
+
+.project-finance-card.red em::before,
+.project-card.red em::before {
+  content: "At risk";
+  font-size: 11px !important;
+  font-style: normal;
+}
+
+
+/* ============================================================
+   PROJECT/COST INSIGHTS + SEARCHABLE DASHBOARD LEDGERS
+   ============================================================ */
+
+.project-cost-insights-card {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 22px;
+  padding: 16px;
+  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.08);
+  min-height: 150px;
+}
+
+.project-cost-insights-head h3 {
+  margin: 0;
+  color: #0f172a;
+  font-size: 17px;
+}
+
+.project-cost-insights-head p {
+  margin: 4px 0 12px;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.project-cost-insights-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.project-cost-insight {
+  border: 1px solid #e2e8f0;
+  border-left: 6px solid #2563eb;
+  border-radius: 16px;
+  padding: 10px 12px;
+  background: #f8fafc;
+}
+
+.project-cost-insight.capex {
+  border-left-color: #7c3aed;
+}
+
+.project-cost-insight.opex {
+  border-left-color: #0891b2;
+}
+
+.project-cost-insight.risk {
+  border-left-color: #dc2626;
+}
+
+.project-cost-insight.good {
+  border-left-color: #16a34a;
+}
+
+.project-cost-insight.budget {
+  border-left-color: #f59e0b;
+}
+
+.project-cost-insight span {
+  display: block;
+  color: #64748b;
+  font-size: 10px;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+}
+
+.project-cost-insight strong {
+  display: block;
+  margin-top: 3px;
+  color: #0f172a;
+  font-size: 17px;
+}
+
+.project-cost-insight small {
+  display: block;
+  margin-top: 3px;
+  color: #475569;
+  font-size: 11px;
+  line-height: 1.25;
+}
+
+.dashboard-ledger-search-panel {
+  margin-top: 18px;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 24px;
+  padding: 16px;
+  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.08);
+}
+
+.ledger-panel-head h3 {
+  margin: 0;
+  color: #0f172a;
+}
+
+.ledger-panel-head p {
+  margin: 4px 0 12px;
+  color: #64748b;
+}
+
+.ledger-search-section {
+  border: 1px solid #e2e8f0;
+  border-radius: 18px;
+  background: #f8fafc;
+  padding: 12px;
+  margin-top: 10px;
+}
+
+.ledger-search-section summary {
+  cursor: pointer;
+  color: #0f172a;
+  font-weight: 900;
+}
+
+.ledger-search-input {
+  width: 100%;
+  max-width: 420px;
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  font-weight: 700;
+  background: #ffffff;
+}
+
+.searchable-ledger-table th,
+.searchable-ledger-table td {
+  font-size: 12px;
+  padding: 8px 9px;
+  white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+  .project-cost-insights-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+
+/* ============================================================
+   HOLIDAY / TIMESHEET / COST FORM REPAIR CSS
+   ============================================================ */
+
+/* Holiday summary must grow horizontally, not vertically */
+.holiday-selection-summary-horizontal-fixed,
+#holidaySelectionSummary {
+  display: flex !important;
+  flex-direction: row !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  gap: 8px 14px !important;
+  width: 100% !important;
+  max-height: 74px !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  padding: 10px 12px !important;
+  margin: 8px 0 12px !important;
+  border-radius: 16px !important;
+  border: 1px solid #bfdbfe !important;
+  border-left: 6px solid #2563eb !important;
+  background: linear-gradient(135deg, #ffffff, #eff6ff) !important;
+  box-shadow: 0 8px 18px rgba(15, 23, 42, 0.06) !important;
+}
+
+.holiday-selection-summary-horizontal-fixed strong,
+#holidaySelectionSummary strong {
+  font-size: 13px !important;
+  color: #0f172a !important;
+  white-space: nowrap !important;
+}
+
+.holiday-selection-summary-horizontal-fixed span,
+#holidaySelectionSummary span {
+  font-size: 12px !important;
+  color: #475569 !important;
+  white-space: nowrap !important;
+}
+
+/* Stop holiday action buttons becoming huge */
+#bookHolidayBtn,
+#refreshHolidaysBtn,
+#loadHolidaysBtn,
+button[onclick*="bookHoliday"],
+button[onclick*="loadHolidays"],
+button[onclick*="refreshHoliday"] {
+  width: auto !important;
+  min-width: 120px !important;
+  max-width: 180px !important;
+  min-height: 36px !important;
+  height: 36px !important;
+  padding: 7px 12px !important;
+  font-size: 13px !important;
+  line-height: 1 !important;
+  align-self: flex-start !important;
+  flex: 0 0 auto !important;
+}
+
+/* My holidays condensed ledger */
+.holiday-ledger-compact {
+  display: grid;
+  gap: 8px;
+}
+
+.holiday-ledger-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 9px 10px;
+  border-radius: 14px;
+  border: 1px solid #e2e8f0;
+  border-left: 7px solid #64748b;
+  background: #ffffff;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.05);
+}
+
+.holiday-ledger-row.booked.annual {
+  border-left-color: #2563eb;
+}
+
+.holiday-ledger-row.booked.extra {
+  border-left-color: #7c3aed;
+}
+
+.holiday-ledger-row.cancelled {
+  border-left-color: #94a3b8;
+  opacity: .82;
+}
+
+.holiday-ledger-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  min-width: 0;
+}
+
+.holiday-ledger-main strong {
+  color: #0f172a;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.holiday-ledger-main span {
+  color: #475569;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.holiday-status-pill {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #e0f2fe;
+  color: #075985 !important;
+  font-weight: 900;
+  font-size: 11px !important;
+}
+
+.holiday-ledger-row.cancelled .holiday-status-pill {
+  background: #f1f5f9;
+  color: #475569 !important;
+}
+
+.holiday-notes-inline {
+  max-width: 360px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.compact-cancel-btn {
+  min-height: 30px !important;
+  height: 30px !important;
+  padding: 5px 10px !important;
+  font-size: 12px !important;
+}
+
+/* Timesheet delete */
+.timesheet-delete-cell,
+.timesheet-delete-header {
+  text-align: center;
+  width: 80px;
+}
+
+.timesheet-delete-entry {
+  min-height: 30px !important;
+  height: 30px !important;
+  padding: 5px 9px !important;
+  font-size: 12px !important;
+}
+
+/* Week quick toggle */
+.timesheet-week-quick-toggles {
+  display: inline-flex;
+  gap: 8px;
+  margin-left: 8px;
+  vertical-align: middle;
+}
+
+.timesheet-week-quick-toggles button {
+  min-height: 34px !important;
+  height: 34px !important;
+  padding: 6px 10px !important;
+  font-size: 12px !important;
+}
+
+/* Cost form required fields */
+.input-error {
+  border-color: #dc2626 !important;
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.12) !important;
+  background: #fff7f7 !important;
+}
+
+.field-error {
+  margin-top: 4px;
+  color: #b91c1c;
+  font-weight: 800;
+  font-size: 11px;
+}
+
+@media (max-width: 800px) {
+  .holiday-selection-summary-horizontal-fixed,
+  #holidaySelectionSummary {
+    max-height: 96px !important;
+  }
+
+  .holiday-ledger-row {
+    grid-template-columns: 1fr;
+  }
+
+  .holiday-ledger-actions {
+    justify-self: start;
+  }
+
+  .timesheet-week-quick-toggles {
+    display: flex;
+    margin: 8px 0 0;
+  }
+}
+/* FULL STABILISATION CSS */
+
+#bookHolidayBtn:disabled,
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.project-finance-card.green em,
+.project-card.green em {
+  font-size: 0 !important;
+}
+
+.project-finance-card.green em::before,
+.project-card.green em::before {
+  content: "No risk";
+  font-size: 11px !important;
+  font-style: normal;
+}
+
+.project-finance-card.amber em,
+.project-card.amber em {
+  font-size: 0 !important;
+}
+
+.project-finance-card.amber em::before,
+.project-card.amber em::before {
+  content: "Potential risk";
+  font-size: 11px !important;
+  font-style: normal;
+}
+
+.project-finance-card.red em,
+.project-card.red em {
+  font-size: 0 !important;
+}
+
+.project-finance-card.red em::before,
+.project-card.red em::before {
+  content: "At risk";
+  font-size: 11px !important;
+  font-style: normal;
+}
+
+
+/* ============================================================
+   PROJECT/COST INSIGHTS + SEARCHABLE DASHBOARD LEDGERS
+   ============================================================ */
+
+.project-cost-insights-card {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 22px;
+  padding: 16px;
+  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.08);
+  min-height: 150px;
+}
+
+.project-cost-insights-head h3 {
+  margin: 0;
+  color: #0f172a;
+  font-size: 17px;
+}
+
+.project-cost-insights-head p {
+  margin: 4px 0 12px;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.project-cost-insights-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.project-cost-insight {
+  border: 1px solid #e2e8f0;
+  border-left: 6px solid #2563eb;
+  border-radius: 16px;
+  padding: 10px 12px;
+  background: #f8fafc;
+}
+
+.project-cost-insight.capex {
+  border-left-color: #7c3aed;
+}
+
+.project-cost-insight.opex {
+  border-left-color: #0891b2;
+}
+
+.project-cost-insight.risk {
+  border-left-color: #dc2626;
+}
+
+.project-cost-insight.good {
+  border-left-color: #16a34a;
+}
+
+.project-cost-insight.budget {
+  border-left-color: #f59e0b;
+}
+
+.project-cost-insight span {
+  display: block;
+  color: #64748b;
+  font-size: 10px;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+}
+
+.project-cost-insight strong {
+  display: block;
+  margin-top: 3px;
+  color: #0f172a;
+  font-size: 17px;
+}
+
+.project-cost-insight small {
+  display: block;
+  margin-top: 3px;
+  color: #475569;
+  font-size: 11px;
+  line-height: 1.25;
+}
+
+.dashboard-ledger-search-panel {
+  margin-top: 18px;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 24px;
+  padding: 16px;
+  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.08);
+}
+
+.ledger-panel-head h3 {
+  margin: 0;
+  color: #0f172a;
+}
+
+.ledger-panel-head p {
+  margin: 4px 0 12px;
+  color: #64748b;
+}
+
+.ledger-search-section {
+  border: 1px solid #e2e8f0;
+  border-radius: 18px;
+  background: #f8fafc;
+  padding: 12px;
+  margin-top: 10px;
+}
+
+.ledger-search-section summary {
+  cursor: pointer;
+  color: #0f172a;
+  font-weight: 900;
+}
+
+.ledger-search-input {
+  width: 100%;
+  max-width: 420px;
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  font-weight: 700;
+  background: #ffffff;
+}
+
+.searchable-ledger-table th,
+.searchable-ledger-table td {
+  font-size: 12px;
+  padding: 8px 9px;
+  white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+  .project-cost-insights-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+
+/* ============================================================
+   HOLIDAY / TIMESHEET / COST FORM REPAIR CSS
+   ============================================================ */
+
+/* Holiday summary must grow horizontally, not vertically */
+.holiday-selection-summary-horizontal-fixed,
+#holidaySelectionSummary {
+  display: flex !important;
+  flex-direction: row !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  gap: 8px 14px !important;
+  width: 100% !important;
+  max-height: 74px !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  padding: 10px 12px !important;
+  margin: 8px 0 12px !important;
+  border-radius: 16px !important;
+  border: 1px solid #bfdbfe !important;
+  border-left: 6px solid #2563eb !important;
+  background: linear-gradient(135deg, #ffffff, #eff6ff) !important;
+  box-shadow: 0 8px 18px rgba(15, 23, 42, 0.06) !important;
+}
+
+.holiday-selection-summary-horizontal-fixed strong,
+#holidaySelectionSummary strong {
+  font-size: 13px !important;
+  color: #0f172a !important;
+  white-space: nowrap !important;
+}
+
+.holiday-selection-summary-horizontal-fixed span,
+#holidaySelectionSummary span {
+  font-size: 12px !important;
+  color: #475569 !important;
+  white-space: nowrap !important;
+}
+
+/* Stop holiday action buttons becoming huge */
+#bookHolidayBtn,
+#refreshHolidaysBtn,
+#loadHolidaysBtn,
+button[onclick*="bookHoliday"],
+button[onclick*="loadHolidays"],
+button[onclick*="refreshHoliday"] {
+  width: auto !important;
+  min-width: 120px !important;
+  max-width: 180px !important;
+  min-height: 36px !important;
+  height: 36px !important;
+  padding: 7px 12px !important;
+  font-size: 13px !important;
+  line-height: 1 !important;
+  align-self: flex-start !important;
+  flex: 0 0 auto !important;
+}
+
+/* My holidays condensed ledger */
+.holiday-ledger-compact {
+  display: grid;
+  gap: 8px;
+}
+
+.holiday-ledger-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 9px 10px;
+  border-radius: 14px;
+  border: 1px solid #e2e8f0;
+  border-left: 7px solid #64748b;
+  background: #ffffff;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.05);
+}
+
+.holiday-ledger-row.booked.annual {
+  border-left-color: #2563eb;
+}
+
+.holiday-ledger-row.booked.extra {
+  border-left-color: #7c3aed;
+}
+
+.holiday-ledger-row.cancelled {
+  border-left-color: #94a3b8;
+  opacity: .82;
+}
+
+.holiday-ledger-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  min-width: 0;
+}
+
+.holiday-ledger-main strong {
+  color: #0f172a;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.holiday-ledger-main span {
+  color: #475569;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.holiday-status-pill {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #e0f2fe;
+  color: #075985 !important;
+  font-weight: 900;
+  font-size: 11px !important;
+}
+
+.holiday-ledger-row.cancelled .holiday-status-pill {
+  background: #f1f5f9;
+  color: #475569 !important;
+}
+
+.holiday-notes-inline {
+  max-width: 360px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.compact-cancel-btn {
+  min-height: 30px !important;
+  height: 30px !important;
+  padding: 5px 10px !important;
+  font-size: 12px !important;
+}
+
+/* Timesheet delete */
+.timesheet-delete-cell,
+.timesheet-delete-header {
+  text-align: center;
+  width: 80px;
+}
+
+.timesheet-delete-entry {
+  min-height: 30px !important;
+  height: 30px !important;
+  padding: 5px 9px !important;
+  font-size: 12px !important;
+}
+
+/* Week quick toggle */
+.timesheet-week-quick-toggles {
+  display: inline-flex;
+  gap: 8px;
+  margin-left: 8px;
+  vertical-align: middle;
+}
+
+.timesheet-week-quick-toggles button {
+  min-height: 34px !important;
+  height: 34px !important;
+  padding: 6px 10px !important;
+  font-size: 12px !important;
+}
+
+/* Cost form required fields */
+.input-error {
+  border-color: #dc2626 !important;
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.12) !important;
+  background: #fff7f7 !important;
+}
+
+.field-error {
+  margin-top: 4px;
+  color: #b91c1c;
+  font-weight: 800;
+  font-size: 11px;
+}
+
+@media (max-width: 800px) {
+  .holiday-selection-summary-horizontal-fixed,
+  #holidaySelectionSummary {
+    max-height: 96px !important;
+  }
+
+  .holiday-ledger-row {
+    grid-template-columns: 1fr;
+  }
+
+  .holiday-ledger-actions {
+    justify-self: start;
+  }
+
+  .timesheet-week-quick-toggles {
+    display: flex;
+    margin: 8px 0 0;
+  }
+}
+
+
+/* ============================================================
+   TIMESHEET EDIT / TEAM HOLIDAY LIST / COST SEARCH / DASHBOARD DROPDOWN CLEANUP CSS
+   ============================================================ */
+
+.timesheet-delete-cell,
+.timesheet-delete-header {
+  text-align: center;
+  width: 80px;
+}
+
+.timesheet-delete-entry {
+  min-height: 30px !important;
+  height: 30px !important;
+  padding: 5px 9px !important;
+  font-size: 12px !important;
+  width: auto !important;
+}
+
+.team-holiday-ledger-compact {
+  display: grid;
+  gap: 8px;
+}
+
+.team-holiday-ledger-row {
+  display: block;
+  padding: 9px 10px;
+  border-radius: 14px;
+  border: 1px solid #e2e8f0;
+  border-left: 7px solid #64748b;
+  background: #ffffff;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.05);
+}
+
+.team-holiday-ledger-row.booked.annual {
+  border-left-color: #2563eb;
+}
+
+.team-holiday-ledger-row.booked.extra {
+  border-left-color: #7c3aed;
+}
+
+.team-holiday-ledger-row.cancelled {
+  border-left-color: #94a3b8;
+  opacity: .82;
+}
+
+.team-holiday-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  min-width: 0;
+}
+
+.team-holiday-main strong {
+  color: #0f172a;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.team-holiday-main span {
+  color: #475569;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.team-holiday-status {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #e0f2fe;
+  color: #075985 !important;
+  font-weight: 900;
+  font-size: 11px !important;
+}
+
+.team-holiday-ledger-row.cancelled .team-holiday-status {
+  background: #f1f5f9;
+  color: #475569 !important;
+}
+
+.team-holiday-notes {
+  max-width: 360px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#costPageLedgerSearch {
+  width: 100%;
+  max-width: 460px;
+  margin: 10px 0 12px;
+}
+
+.searchable-ledger-table th,
+.searchable-ledger-table td {
+  font-size: 12px;
+  padding: 8px 9px;
+  white-space: nowrap;
+}
+
+@media (max-width: 800px) {
+  .team-holiday-main span,
+  .team-holiday-main strong {
+    white-space: normal;
+  }
+}
+/* FULL STABILISATION CSS */
+
+#bookHolidayBtn:disabled,
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.project-finance-card.green em,
+.project-card.green em {
+  font-size: 0 !important;
+}
+
+.project-finance-card.green em::before,
+.project-card.green em::before {
+  content: "No risk";
+  font-size: 11px !important;
+  font-style: normal;
+}
+
+.project-finance-card.amber em,
+.project-card.amber em {
+  font-size: 0 !important;
+}
+
+.project-finance-card.amber em::before,
+.project-card.amber em::before {
+  content: "Potential risk";
+  font-size: 11px !important;
+  font-style: normal;
+}
+
+.project-finance-card.red em,
+.project-card.red em {
+  font-size: 0 !important;
+}
+
+.project-finance-card.red em::before,
+.project-card.red em::before {
+  content: "At risk";
+  font-size: 11px !important;
+  font-style: normal;
+}
+
+
+/* ============================================================
+   PROJECT/COST INSIGHTS + SEARCHABLE DASHBOARD LEDGERS
+   ============================================================ */
+
+.project-cost-insights-card {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 22px;
+  padding: 16px;
+  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.08);
+  min-height: 150px;
+}
+
+.project-cost-insights-head h3 {
+  margin: 0;
+  color: #0f172a;
+  font-size: 17px;
+}
+
+.project-cost-insights-head p {
+  margin: 4px 0 12px;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.project-cost-insights-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.project-cost-insight {
+  border: 1px solid #e2e8f0;
+  border-left: 6px solid #2563eb;
+  border-radius: 16px;
+  padding: 10px 12px;
+  background: #f8fafc;
+}
+
+.project-cost-insight.capex {
+  border-left-color: #7c3aed;
+}
+
+.project-cost-insight.opex {
+  border-left-color: #0891b2;
+}
+
+.project-cost-insight.risk {
+  border-left-color: #dc2626;
+}
+
+.project-cost-insight.good {
+  border-left-color: #16a34a;
+}
+
+.project-cost-insight.budget {
+  border-left-color: #f59e0b;
+}
+
+.project-cost-insight span {
+  display: block;
+  color: #64748b;
+  font-size: 10px;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+}
+
+.project-cost-insight strong {
+  display: block;
+  margin-top: 3px;
+  color: #0f172a;
+  font-size: 17px;
+}
+
+.project-cost-insight small {
+  display: block;
+  margin-top: 3px;
+  color: #475569;
+  font-size: 11px;
+  line-height: 1.25;
+}
+
+.dashboard-ledger-search-panel {
+  margin-top: 18px;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 24px;
+  padding: 16px;
+  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.08);
+}
+
+.ledger-panel-head h3 {
+  margin: 0;
+  color: #0f172a;
+}
+
+.ledger-panel-head p {
+  margin: 4px 0 12px;
+  color: #64748b;
+}
+
+.ledger-search-section {
+  border: 1px solid #e2e8f0;
+  border-radius: 18px;
+  background: #f8fafc;
+  padding: 12px;
+  margin-top: 10px;
+}
+
+.ledger-search-section summary {
+  cursor: pointer;
+  color: #0f172a;
+  font-weight: 900;
+}
+
+.ledger-search-input {
+  width: 100%;
+  max-width: 420px;
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  font-weight: 700;
+  background: #ffffff;
+}
+
+.searchable-ledger-table th,
+.searchable-ledger-table td {
+  font-size: 12px;
+  padding: 8px 9px;
+  white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+  .project-cost-insights-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+
+/* ============================================================
+   HOLIDAY / TIMESHEET / COST FORM REPAIR CSS
+   ============================================================ */
+
+/* Holiday summary must grow horizontally, not vertically */
+.holiday-selection-summary-horizontal-fixed,
+#holidaySelectionSummary {
+  display: flex !important;
+  flex-direction: row !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  gap: 8px 14px !important;
+  width: 100% !important;
+  max-height: 74px !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  padding: 10px 12px !important;
+  margin: 8px 0 12px !important;
+  border-radius: 16px !important;
+  border: 1px solid #bfdbfe !important;
+  border-left: 6px solid #2563eb !important;
+  background: linear-gradient(135deg, #ffffff, #eff6ff) !important;
+  box-shadow: 0 8px 18px rgba(15, 23, 42, 0.06) !important;
+}
+
+.holiday-selection-summary-horizontal-fixed strong,
+#holidaySelectionSummary strong {
+  font-size: 13px !important;
+  color: #0f172a !important;
+  white-space: nowrap !important;
+}
+
+.holiday-selection-summary-horizontal-fixed span,
+#holidaySelectionSummary span {
+  font-size: 12px !important;
+  color: #475569 !important;
+  white-space: nowrap !important;
+}
+
+/* Stop holiday action buttons becoming huge */
+#bookHolidayBtn,
+#refreshHolidaysBtn,
+#loadHolidaysBtn,
+button[onclick*="bookHoliday"],
+button[onclick*="loadHolidays"],
+button[onclick*="refreshHoliday"] {
+  width: auto !important;
+  min-width: 120px !important;
+  max-width: 180px !important;
+  min-height: 36px !important;
+  height: 36px !important;
+  padding: 7px 12px !important;
+  font-size: 13px !important;
+  line-height: 1 !important;
+  align-self: flex-start !important;
+  flex: 0 0 auto !important;
+}
+
+/* My holidays condensed ledger */
+.holiday-ledger-compact {
+  display: grid;
+  gap: 8px;
+}
+
+.holiday-ledger-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 9px 10px;
+  border-radius: 14px;
+  border: 1px solid #e2e8f0;
+  border-left: 7px solid #64748b;
+  background: #ffffff;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.05);
+}
+
+.holiday-ledger-row.booked.annual {
+  border-left-color: #2563eb;
+}
+
+.holiday-ledger-row.booked.extra {
+  border-left-color: #7c3aed;
+}
+
+.holiday-ledger-row.cancelled {
+  border-left-color: #94a3b8;
+  opacity: .82;
+}
+
+.holiday-ledger-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  min-width: 0;
+}
+
+.holiday-ledger-main strong {
+  color: #0f172a;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.holiday-ledger-main span {
+  color: #475569;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.holiday-status-pill {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #e0f2fe;
+  color: #075985 !important;
+  font-weight: 900;
+  font-size: 11px !important;
+}
+
+.holiday-ledger-row.cancelled .holiday-status-pill {
+  background: #f1f5f9;
+  color: #475569 !important;
+}
+
+.holiday-notes-inline {
+  max-width: 360px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.compact-cancel-btn {
+  min-height: 30px !important;
+  height: 30px !important;
+  padding: 5px 10px !important;
+  font-size: 12px !important;
+}
+
+/* Timesheet delete */
+.timesheet-delete-cell,
+.timesheet-delete-header {
+  text-align: center;
+  width: 80px;
+}
+
+.timesheet-delete-entry {
+  min-height: 30px !important;
+  height: 30px !important;
+  padding: 5px 9px !important;
+  font-size: 12px !important;
+}
+
+/* Week quick toggle */
+.timesheet-week-quick-toggles {
+  display: inline-flex;
+  gap: 8px;
+  margin-left: 8px;
+  vertical-align: middle;
+}
+
+.timesheet-week-quick-toggles button {
+  min-height: 34px !important;
+  height: 34px !important;
+  padding: 6px 10px !important;
+  font-size: 12px !important;
+}
+
+/* Cost form required fields */
+.input-error {
+  border-color: #dc2626 !important;
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.12) !important;
+  background: #fff7f7 !important;
+}
+
+.field-error {
+  margin-top: 4px;
+  color: #b91c1c;
+  font-weight: 800;
+  font-size: 11px;
+}
+
+@media (max-width: 800px) {
+  .holiday-selection-summary-horizontal-fixed,
+  #holidaySelectionSummary {
+    max-height: 96px !important;
+  }
+
+  .holiday-ledger-row {
+    grid-template-columns: 1fr;
+  }
+
+  .holiday-ledger-actions {
+    justify-self: start;
+  }
+
+  .timesheet-week-quick-toggles {
+    display: flex;
+    margin: 8px 0 0;
+  }
+}
+
+
+/* ============================================================
+   TIMESHEET EDIT / TEAM HOLIDAY LIST / COST SEARCH / DASHBOARD DROPDOWN CLEANUP CSS
+   ============================================================ */
+
+.timesheet-delete-cell,
+.timesheet-delete-header {
+  text-align: center;
+  width: 80px;
+}
+
+.timesheet-delete-entry {
+  min-height: 30px !important;
+  height: 30px !important;
+  padding: 5px 9px !important;
+  font-size: 12px !important;
+  width: auto !important;
+}
+
+.team-holiday-ledger-compact {
+  display: grid;
+  gap: 8px;
+}
+
+.team-holiday-ledger-row {
+  display: block;
+  padding: 9px 10px;
+  border-radius: 14px;
+  border: 1px solid #e2e8f0;
+  border-left: 7px solid #64748b;
+  background: #ffffff;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.05);
+}
+
+.team-holiday-ledger-row.booked.annual {
+  border-left-color: #2563eb;
+}
+
+.team-holiday-ledger-row.booked.extra {
+  border-left-color: #7c3aed;
+}
+
+.team-holiday-ledger-row.cancelled {
+  border-left-color: #94a3b8;
+  opacity: .82;
+}
+
+.team-holiday-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  min-width: 0;
+}
+
+.team-holiday-main strong {
+  color: #0f172a;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.team-holiday-main span {
+  color: #475569;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.team-holiday-status {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #e0f2fe;
+  color: #075985 !important;
+  font-weight: 900;
+  font-size: 11px !important;
+}
+
+.team-holiday-ledger-row.cancelled .team-holiday-status {
+  background: #f1f5f9;
+  color: #475569 !important;
+}
+
+.team-holiday-notes {
+  max-width: 360px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#costPageLedgerSearch {
+  width: 100%;
+  max-width: 460px;
+  margin: 10px 0 12px;
+}
+
+.searchable-ledger-table th,
+.searchable-ledger-table td {
+  font-size: 12px;
+  padding: 8px 9px;
+  white-space: nowrap;
+}
+
+@media (max-width: 800px) {
+  .team-holiday-main span,
+  .team-holiday-main strong {
+    white-space: normal;
+  }
+}
+
+.final-delete-timesheet-row{min-height:30px!important;height:30px!important;padding:5px 9px!important;font-size:12px!important;width:auto!important;}
+/* FULL STABILISATION CSS */
+
+#bookHolidayBtn:disabled,
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.project-finance-card.green em,
+.project-card.green em {
+  font-size: 0 !important;
+}
+
+.project-finance-card.green em::before,
+.project-card.green em::before {
+  content: "No risk";
+  font-size: 11px !important;
+  font-style: normal;
+}
+
+.project-finance-card.amber em,
+.project-card.amber em {
+  font-size: 0 !important;
+}
+
+.project-finance-card.amber em::before,
+.project-card.amber em::before {
+  content: "Potential risk";
+  font-size: 11px !important;
+  font-style: normal;
+}
+
+.project-finance-card.red em,
+.project-card.red em {
+  font-size: 0 !important;
+}
+
+.project-finance-card.red em::before,
+.project-card.red em::before {
+  content: "At risk";
+  font-size: 11px !important;
+  font-style: normal;
+}
+
+
+/* ============================================================
+   PROJECT/COST INSIGHTS + SEARCHABLE DASHBOARD LEDGERS
+   ============================================================ */
+
+.project-cost-insights-card {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 22px;
+  padding: 16px;
+  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.08);
+  min-height: 150px;
+}
+
+.project-cost-insights-head h3 {
+  margin: 0;
+  color: #0f172a;
+  font-size: 17px;
+}
+
+.project-cost-insights-head p {
+  margin: 4px 0 12px;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.project-cost-insights-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.project-cost-insight {
+  border: 1px solid #e2e8f0;
+  border-left: 6px solid #2563eb;
+  border-radius: 16px;
+  padding: 10px 12px;
+  background: #f8fafc;
+}
+
+.project-cost-insight.capex {
+  border-left-color: #7c3aed;
+}
+
+.project-cost-insight.opex {
+  border-left-color: #0891b2;
+}
+
+.project-cost-insight.risk {
+  border-left-color: #dc2626;
+}
+
+.project-cost-insight.good {
+  border-left-color: #16a34a;
+}
+
+.project-cost-insight.budget {
+  border-left-color: #f59e0b;
+}
+
+.project-cost-insight span {
+  display: block;
+  color: #64748b;
+  font-size: 10px;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+}
+
+.project-cost-insight strong {
+  display: block;
+  margin-top: 3px;
+  color: #0f172a;
+  font-size: 17px;
+}
+
+.project-cost-insight small {
+  display: block;
+  margin-top: 3px;
+  color: #475569;
+  font-size: 11px;
+  line-height: 1.25;
+}
+
+.dashboard-ledger-search-panel {
+  margin-top: 18px;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 24px;
+  padding: 16px;
+  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.08);
+}
+
+.ledger-panel-head h3 {
+  margin: 0;
+  color: #0f172a;
+}
+
+.ledger-panel-head p {
+  margin: 4px 0 12px;
+  color: #64748b;
+}
+
+.ledger-search-section {
+  border: 1px solid #e2e8f0;
+  border-radius: 18px;
+  background: #f8fafc;
+  padding: 12px;
+  margin-top: 10px;
+}
+
+.ledger-search-section summary {
+  cursor: pointer;
+  color: #0f172a;
+  font-weight: 900;
+}
+
+.ledger-search-input {
+  width: 100%;
+  max-width: 420px;
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  font-weight: 700;
+  background: #ffffff;
+}
+
+.searchable-ledger-table th,
+.searchable-ledger-table td {
+  font-size: 12px;
+  padding: 8px 9px;
+  white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+  .project-cost-insights-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+
+/* ============================================================
+   HOLIDAY / TIMESHEET / COST FORM REPAIR CSS
+   ============================================================ */
+
+/* Holiday summary must grow horizontally, not vertically */
+.holiday-selection-summary-horizontal-fixed,
+#holidaySelectionSummary {
+  display: flex !important;
+  flex-direction: row !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  gap: 8px 14px !important;
+  width: 100% !important;
+  max-height: 74px !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  padding: 10px 12px !important;
+  margin: 8px 0 12px !important;
+  border-radius: 16px !important;
+  border: 1px solid #bfdbfe !important;
+  border-left: 6px solid #2563eb !important;
+  background: linear-gradient(135deg, #ffffff, #eff6ff) !important;
+  box-shadow: 0 8px 18px rgba(15, 23, 42, 0.06) !important;
+}
+
+.holiday-selection-summary-horizontal-fixed strong,
+#holidaySelectionSummary strong {
+  font-size: 13px !important;
+  color: #0f172a !important;
+  white-space: nowrap !important;
+}
+
+.holiday-selection-summary-horizontal-fixed span,
+#holidaySelectionSummary span {
+  font-size: 12px !important;
+  color: #475569 !important;
+  white-space: nowrap !important;
+}
+
+/* Stop holiday action buttons becoming huge */
+#bookHolidayBtn,
+#refreshHolidaysBtn,
+#loadHolidaysBtn,
+button[onclick*="bookHoliday"],
+button[onclick*="loadHolidays"],
+button[onclick*="refreshHoliday"] {
+  width: auto !important;
+  min-width: 120px !important;
+  max-width: 180px !important;
+  min-height: 36px !important;
+  height: 36px !important;
+  padding: 7px 12px !important;
+  font-size: 13px !important;
+  line-height: 1 !important;
+  align-self: flex-start !important;
+  flex: 0 0 auto !important;
+}
+
+/* My holidays condensed ledger */
+.holiday-ledger-compact {
+  display: grid;
+  gap: 8px;
+}
+
+.holiday-ledger-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 9px 10px;
+  border-radius: 14px;
+  border: 1px solid #e2e8f0;
+  border-left: 7px solid #64748b;
+  background: #ffffff;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.05);
+}
+
+.holiday-ledger-row.booked.annual {
+  border-left-color: #2563eb;
+}
+
+.holiday-ledger-row.booked.extra {
+  border-left-color: #7c3aed;
+}
+
+.holiday-ledger-row.cancelled {
+  border-left-color: #94a3b8;
+  opacity: .82;
+}
+
+.holiday-ledger-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  min-width: 0;
+}
+
+.holiday-ledger-main strong {
+  color: #0f172a;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.holiday-ledger-main span {
+  color: #475569;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.holiday-status-pill {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #e0f2fe;
+  color: #075985 !important;
+  font-weight: 900;
+  font-size: 11px !important;
+}
+
+.holiday-ledger-row.cancelled .holiday-status-pill {
+  background: #f1f5f9;
+  color: #475569 !important;
+}
+
+.holiday-notes-inline {
+  max-width: 360px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.compact-cancel-btn {
+  min-height: 30px !important;
+  height: 30px !important;
+  padding: 5px 10px !important;
+  font-size: 12px !important;
+}
+
+/* Timesheet delete */
+.timesheet-delete-cell,
+.timesheet-delete-header {
+  text-align: center;
+  width: 80px;
+}
+
+.timesheet-delete-entry {
+  min-height: 30px !important;
+  height: 30px !important;
+  padding: 5px 9px !important;
+  font-size: 12px !important;
+}
+
+/* Week quick toggle */
+.timesheet-week-quick-toggles {
+  display: inline-flex;
+  gap: 8px;
+  margin-left: 8px;
+  vertical-align: middle;
+}
+
+.timesheet-week-quick-toggles button {
+  min-height: 34px !important;
+  height: 34px !important;
+  padding: 6px 10px !important;
+  font-size: 12px !important;
+}
+
+/* Cost form required fields */
+.input-error {
+  border-color: #dc2626 !important;
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.12) !important;
+  background: #fff7f7 !important;
+}
+
+.field-error {
+  margin-top: 4px;
+  color: #b91c1c;
+  font-weight: 800;
+  font-size: 11px;
+}
+
+@media (max-width: 800px) {
+  .holiday-selection-summary-horizontal-fixed,
+  #holidaySelectionSummary {
+    max-height: 96px !important;
+  }
+
+  .holiday-ledger-row {
+    grid-template-columns: 1fr;
+  }
+
+  .holiday-ledger-actions {
+    justify-self: start;
+  }
+
+  .timesheet-week-quick-toggles {
+    display: flex;
+    margin: 8px 0 0;
+  }
+}
+
+
+/* ============================================================
+   TIMESHEET EDIT / TEAM HOLIDAY LIST / COST SEARCH / DASHBOARD DROPDOWN CLEANUP CSS
+   ============================================================ */
+
+.timesheet-delete-cell,
+.timesheet-delete-header {
+  text-align: center;
+  width: 80px;
+}
+
+.timesheet-delete-entry {
+  min-height: 30px !important;
+  height: 30px !important;
+  padding: 5px 9px !important;
+  font-size: 12px !important;
+  width: auto !important;
+}
+
+.team-holiday-ledger-compact {
+  display: grid;
+  gap: 8px;
+}
+
+.team-holiday-ledger-row {
+  display: block;
+  padding: 9px 10px;
+  border-radius: 14px;
+  border: 1px solid #e2e8f0;
+  border-left: 7px solid #64748b;
+  background: #ffffff;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.05);
+}
+
+.team-holiday-ledger-row.booked.annual {
+  border-left-color: #2563eb;
+}
+
+.team-holiday-ledger-row.booked.extra {
+  border-left-color: #7c3aed;
+}
+
+.team-holiday-ledger-row.cancelled {
+  border-left-color: #94a3b8;
+  opacity: .82;
+}
+
+.team-holiday-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  min-width: 0;
+}
+
+.team-holiday-main strong {
+  color: #0f172a;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.team-holiday-main span {
+  color: #475569;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.team-holiday-status {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #e0f2fe;
+  color: #075985 !important;
+  font-weight: 900;
+  font-size: 11px !important;
+}
+
+.team-holiday-ledger-row.cancelled .team-holiday-status {
+  background: #f1f5f9;
+  color: #475569 !important;
+}
+
+.team-holiday-notes {
+  max-width: 360px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#costPageLedgerSearch {
+  width: 100%;
+  max-width: 460px;
+  margin: 10px 0 12px;
+}
+
+.searchable-ledger-table th,
+.searchable-ledger-table td {
+  font-size: 12px;
+  padding: 8px 9px;
+  white-space: nowrap;
+}
+
+@media (max-width: 800px) {
+  .team-holiday-main span,
+  .team-holiday-main strong {
+    white-space: normal;
+  }
+}
+
+.final-delete-timesheet-row{min-height:30px!important;height:30px!important;padding:5px 9px!important;font-size:12px!important;width:auto!important;}
+
+
+/* EXTRA HOURS / COST LAYOUT / ADMIN-PROJECT SPLIT / PROJECT FINANCE REPAIR CSS */
+.cost-top-compact-wrap{display:grid;grid-template-columns:minmax(260px,.85fr) minmax(320px,1.15fr);gap:14px;align-items:start;margin-bottom:16px}.cost-compact-card{max-width:100%!important;padding:14px!important;border-radius:18px!important}.cost-compact-card input,.cost-compact-card select,.cost-compact-card textarea{min-height:34px!important;padding:7px 9px!important;font-size:13px!important}.cost-compact-card textarea{max-height:70px!important}.cost-ledger-full-width-card{width:100%;background:#fff;border:1px solid #cbd5e1;border-radius:24px;padding:16px;box-shadow:0 14px 34px rgba(15,23,42,.08);overflow:visible}.cost-ledger-full-width-card .condensed-table-scroll{overflow-x:visible!important}.cost-ledger-full-width-card table{width:100%!important;table-layout:auto}.project-finance-headline,.admin-overview-panel{background:#fff;border:1px solid #cbd5e1;border-radius:24px;padding:18px;box-shadow:0 14px 34px rgba(15,23,42,.08);margin-bottom:16px}.project-finance-headline h2,.admin-overview-head h2{margin:0;color:#0f172a}.project-finance-headline p,.admin-overview-head p{margin:4px 0 0;color:#64748b}.project-finance-kpis{display:grid;grid-template-columns:repeat(4,minmax(120px,1fr));gap:12px;margin-bottom:16px}.project-finance-kpis article{background:#fff;border:1px solid #e2e8f0;border-radius:18px;padding:14px;box-shadow:0 8px 20px rgba(15,23,42,.06)}.project-finance-kpis span,.project-finance-card span{color:#64748b;font-size:12px;font-weight:800}.project-finance-kpis strong{display:block;margin-top:4px;color:#0f172a;font-size:22px}.project-finance-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:14px}.project-finance-card{background:#fff;border:1px solid #e2e8f0;border-left:8px solid #16a34a;border-radius:22px;padding:16px;box-shadow:0 12px 28px rgba(15,23,42,.07)}.project-finance-card.amber{border-left-color:#f59e0b}.project-finance-card.red{border-left-color:#dc2626}.project-card-top{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}.project-card-top h3{margin:3px 0;color:#0f172a}.project-card-top small{color:#64748b}.project-card-top em{white-space:nowrap;border-radius:999px;padding:5px 9px;font-size:11px;font-style:normal;font-weight:900;background:#dcfce7;color:#166534}.project-finance-card.amber .project-card-top em{background:#fef3c7;color:#92400e}.project-finance-card.red .project-card-top em{background:#fee2e2;color:#991b1b}.project-progress-line{margin-top:14px}.project-progress-line label{display:block;font-weight:900;color:#0f172a;font-size:12px;margin-bottom:5px}.project-progress-line div{height:10px;border-radius:999px;background:#e2e8f0;overflow:hidden}.project-progress-line i{display:block;height:100%;background:#2563eb;border-radius:999px}.project-finance-card.amber .project-progress-line i{background:#f59e0b}.project-finance-card.red .project-progress-line i{background:#dc2626}.project-progress-line small{display:block;margin-top:4px;color:#64748b}.project-meta-row{margin-top:14px;display:flex;flex-wrap:wrap;gap:8px 14px;color:#475569;font-size:12px}.admin-api-output,.admin-caps-ledger,.admin-department-card{background:#f8fafc;border:1px solid #e2e8f0;border-radius:18px;padding:14px;margin-top:14px}.api-output-grid{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:13px;color:#475569}.admin-department-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin-top:14px}.admin-department-card-head{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}.admin-department-card h3{margin:0;color:#0f172a}.admin-department-card p{margin:6px 0;color:#475569}.admin-users-list{display:flex;flex-wrap:wrap;gap:6px}.admin-users-list span{background:#e0f2fe;color:#075985;border-radius:999px;padding:4px 8px;font-size:12px;font-weight:800}.admin-api-output pre{max-height:180px;overflow:auto;background:#0f172a;color:#e2e8f0;padding:10px;border-radius:12px}@media(max-width:900px){.cost-top-compact-wrap{grid-template-columns:1fr}.project-finance-kpis{grid-template-columns:repeat(2,minmax(120px,1fr))}}
+/* FULL STABILISATION CSS */
+
+#bookHolidayBtn:disabled,
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.project-finance-card.green em,
+.project-card.green em {
+  font-size: 0 !important;
+}
+
+.project-finance-card.green em::before,
+.project-card.green em::before {
+  content: "No risk";
+  font-size: 11px !important;
+  font-style: normal;
+}
+
+.project-finance-card.amber em,
+.project-card.amber em {
+  font-size: 0 !important;
+}
+
+.project-finance-card.amber em::before,
+.project-card.amber em::before {
+  content: "Potential risk";
+  font-size: 11px !important;
+  font-style: normal;
+}
+
+.project-finance-card.red em,
+.project-card.red em {
+  font-size: 0 !important;
+}
+
+.project-finance-card.red em::before,
+.project-card.red em::before {
+  content: "At risk";
+  font-size: 11px !important;
+  font-style: normal;
+}
+
+
+/* ============================================================
+   PROJECT/COST INSIGHTS + SEARCHABLE DASHBOARD LEDGERS
+   ============================================================ */
+
+.project-cost-insights-card {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 22px;
+  padding: 16px;
+  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.08);
+  min-height: 150px;
+}
+
+.project-cost-insights-head h3 {
+  margin: 0;
+  color: #0f172a;
+  font-size: 17px;
+}
+
+.project-cost-insights-head p {
+  margin: 4px 0 12px;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.project-cost-insights-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.project-cost-insight {
+  border: 1px solid #e2e8f0;
+  border-left: 6px solid #2563eb;
+  border-radius: 16px;
+  padding: 10px 12px;
+  background: #f8fafc;
+}
+
+.project-cost-insight.capex {
+  border-left-color: #7c3aed;
+}
+
+.project-cost-insight.opex {
+  border-left-color: #0891b2;
+}
+
+.project-cost-insight.risk {
+  border-left-color: #dc2626;
+}
+
+.project-cost-insight.good {
+  border-left-color: #16a34a;
+}
+
+.project-cost-insight.budget {
+  border-left-color: #f59e0b;
+}
+
+.project-cost-insight span {
+  display: block;
+  color: #64748b;
+  font-size: 10px;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+}
+
+.project-cost-insight strong {
+  display: block;
+  margin-top: 3px;
+  color: #0f172a;
+  font-size: 17px;
+}
+
+.project-cost-insight small {
+  display: block;
+  margin-top: 3px;
+  color: #475569;
+  font-size: 11px;
+  line-height: 1.25;
+}
+
+.dashboard-ledger-search-panel {
+  margin-top: 18px;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 24px;
+  padding: 16px;
+  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.08);
+}
+
+.ledger-panel-head h3 {
+  margin: 0;
+  color: #0f172a;
+}
+
+.ledger-panel-head p {
+  margin: 4px 0 12px;
+  color: #64748b;
+}
+
+.ledger-search-section {
+  border: 1px solid #e2e8f0;
+  border-radius: 18px;
+  background: #f8fafc;
+  padding: 12px;
+  margin-top: 10px;
+}
+
+.ledger-search-section summary {
+  cursor: pointer;
+  color: #0f172a;
+  font-weight: 900;
+}
+
+.ledger-search-input {
+  width: 100%;
+  max-width: 420px;
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  font-weight: 700;
+  background: #ffffff;
+}
+
+.searchable-ledger-table th,
+.searchable-ledger-table td {
+  font-size: 12px;
+  padding: 8px 9px;
+  white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+  .project-cost-insights-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+
+/* ============================================================
+   HOLIDAY / TIMESHEET / COST FORM REPAIR CSS
+   ============================================================ */
+
+/* Holiday summary must grow horizontally, not vertically */
+.holiday-selection-summary-horizontal-fixed,
+#holidaySelectionSummary {
+  display: flex !important;
+  flex-direction: row !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  gap: 8px 14px !important;
+  width: 100% !important;
+  max-height: 74px !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  padding: 10px 12px !important;
+  margin: 8px 0 12px !important;
+  border-radius: 16px !important;
+  border: 1px solid #bfdbfe !important;
+  border-left: 6px solid #2563eb !important;
+  background: linear-gradient(135deg, #ffffff, #eff6ff) !important;
+  box-shadow: 0 8px 18px rgba(15, 23, 42, 0.06) !important;
+}
+
+.holiday-selection-summary-horizontal-fixed strong,
+#holidaySelectionSummary strong {
+  font-size: 13px !important;
+  color: #0f172a !important;
+  white-space: nowrap !important;
+}
+
+.holiday-selection-summary-horizontal-fixed span,
+#holidaySelectionSummary span {
+  font-size: 12px !important;
+  color: #475569 !important;
+  white-space: nowrap !important;
+}
+
+/* Stop holiday action buttons becoming huge */
+#bookHolidayBtn,
+#refreshHolidaysBtn,
+#loadHolidaysBtn,
+button[onclick*="bookHoliday"],
+button[onclick*="loadHolidays"],
+button[onclick*="refreshHoliday"] {
+  width: auto !important;
+  min-width: 120px !important;
+  max-width: 180px !important;
+  min-height: 36px !important;
+  height: 36px !important;
+  padding: 7px 12px !important;
+  font-size: 13px !important;
+  line-height: 1 !important;
+  align-self: flex-start !important;
+  flex: 0 0 auto !important;
+}
+
+/* My holidays condensed ledger */
+.holiday-ledger-compact {
+  display: grid;
+  gap: 8px;
+}
+
+.holiday-ledger-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 9px 10px;
+  border-radius: 14px;
+  border: 1px solid #e2e8f0;
+  border-left: 7px solid #64748b;
+  background: #ffffff;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.05);
+}
+
+.holiday-ledger-row.booked.annual {
+  border-left-color: #2563eb;
+}
+
+.holiday-ledger-row.booked.extra {
+  border-left-color: #7c3aed;
+}
+
+.holiday-ledger-row.cancelled {
+  border-left-color: #94a3b8;
+  opacity: .82;
+}
+
+.holiday-ledger-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  min-width: 0;
+}
+
+.holiday-ledger-main strong {
+  color: #0f172a;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.holiday-ledger-main span {
+  color: #475569;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.holiday-status-pill {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #e0f2fe;
+  color: #075985 !important;
+  font-weight: 900;
+  font-size: 11px !important;
+}
+
+.holiday-ledger-row.cancelled .holiday-status-pill {
+  background: #f1f5f9;
+  color: #475569 !important;
+}
+
+.holiday-notes-inline {
+  max-width: 360px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.compact-cancel-btn {
+  min-height: 30px !important;
+  height: 30px !important;
+  padding: 5px 10px !important;
+  font-size: 12px !important;
+}
+
+/* Timesheet delete */
+.timesheet-delete-cell,
+.timesheet-delete-header {
+  text-align: center;
+  width: 80px;
+}
+
+.timesheet-delete-entry {
+  min-height: 30px !important;
+  height: 30px !important;
+  padding: 5px 9px !important;
+  font-size: 12px !important;
+}
+
+/* Week quick toggle */
+.timesheet-week-quick-toggles {
+  display: inline-flex;
+  gap: 8px;
+  margin-left: 8px;
+  vertical-align: middle;
+}
+
+.timesheet-week-quick-toggles button {
+  min-height: 34px !important;
+  height: 34px !important;
+  padding: 6px 10px !important;
+  font-size: 12px !important;
+}
+
+/* Cost form required fields */
+.input-error {
+  border-color: #dc2626 !important;
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.12) !important;
+  background: #fff7f7 !important;
+}
+
+.field-error {
+  margin-top: 4px;
+  color: #b91c1c;
+  font-weight: 800;
+  font-size: 11px;
+}
+
+@media (max-width: 800px) {
+  .holiday-selection-summary-horizontal-fixed,
+  #holidaySelectionSummary {
+    max-height: 96px !important;
+  }
+
+  .holiday-ledger-row {
+    grid-template-columns: 1fr;
+  }
+
+  .holiday-ledger-actions {
+    justify-self: start;
+  }
+
+  .timesheet-week-quick-toggles {
+    display: flex;
+    margin: 8px 0 0;
+  }
+}
+
+
+/* ============================================================
+   TIMESHEET EDIT / TEAM HOLIDAY LIST / COST SEARCH / DASHBOARD DROPDOWN CLEANUP CSS
+   ============================================================ */
+
+.timesheet-delete-cell,
+.timesheet-delete-header {
+  text-align: center;
+  width: 80px;
+}
+
+.timesheet-delete-entry {
+  min-height: 30px !important;
+  height: 30px !important;
+  padding: 5px 9px !important;
+  font-size: 12px !important;
+  width: auto !important;
+}
+
+.team-holiday-ledger-compact {
+  display: grid;
+  gap: 8px;
+}
+
+.team-holiday-ledger-row {
+  display: block;
+  padding: 9px 10px;
+  border-radius: 14px;
+  border: 1px solid #e2e8f0;
+  border-left: 7px solid #64748b;
+  background: #ffffff;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.05);
+}
+
+.team-holiday-ledger-row.booked.annual {
+  border-left-color: #2563eb;
+}
+
+.team-holiday-ledger-row.booked.extra {
+  border-left-color: #7c3aed;
+}
+
+.team-holiday-ledger-row.cancelled {
+  border-left-color: #94a3b8;
+  opacity: .82;
+}
+
+.team-holiday-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  min-width: 0;
+}
+
+.team-holiday-main strong {
+  color: #0f172a;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.team-holiday-main span {
+  color: #475569;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.team-holiday-status {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #e0f2fe;
+  color: #075985 !important;
+  font-weight: 900;
+  font-size: 11px !important;
+}
+
+.team-holiday-ledger-row.cancelled .team-holiday-status {
+  background: #f1f5f9;
+  color: #475569 !important;
+}
+
+.team-holiday-notes {
+  max-width: 360px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#costPageLedgerSearch {
+  width: 100%;
+  max-width: 460px;
+  margin: 10px 0 12px;
+}
+
+.searchable-ledger-table th,
+.searchable-ledger-table td {
+  font-size: 12px;
+  padding: 8px 9px;
+  white-space: nowrap;
+}
+
+@media (max-width: 800px) {
+  .team-holiday-main span,
+  .team-holiday-main strong {
+    white-space: normal;
+  }
+}
+
+.final-delete-timesheet-row{min-height:30px!important;height:30px!important;padding:5px 9px!important;font-size:12px!important;width:auto!important;}
+
+
+/* EXTRA HOURS / COST LAYOUT / ADMIN-PROJECT SPLIT / PROJECT FINANCE REPAIR CSS */
+.cost-top-compact-wrap{display:grid;grid-template-columns:minmax(260px,.85fr) minmax(320px,1.15fr);gap:14px;align-items:start;margin-bottom:16px}.cost-compact-card{max-width:100%!important;padding:14px!important;border-radius:18px!important}.cost-compact-card input,.cost-compact-card select,.cost-compact-card textarea{min-height:34px!important;padding:7px 9px!important;font-size:13px!important}.cost-compact-card textarea{max-height:70px!important}.cost-ledger-full-width-card{width:100%;background:#fff;border:1px solid #cbd5e1;border-radius:24px;padding:16px;box-shadow:0 14px 34px rgba(15,23,42,.08);overflow:visible}.cost-ledger-full-width-card .condensed-table-scroll{overflow-x:visible!important}.cost-ledger-full-width-card table{width:100%!important;table-layout:auto}.project-finance-headline,.admin-overview-panel{background:#fff;border:1px solid #cbd5e1;border-radius:24px;padding:18px;box-shadow:0 14px 34px rgba(15,23,42,.08);margin-bottom:16px}.project-finance-headline h2,.admin-overview-head h2{margin:0;color:#0f172a}.project-finance-headline p,.admin-overview-head p{margin:4px 0 0;color:#64748b}.project-finance-kpis{display:grid;grid-template-columns:repeat(4,minmax(120px,1fr));gap:12px;margin-bottom:16px}.project-finance-kpis article{background:#fff;border:1px solid #e2e8f0;border-radius:18px;padding:14px;box-shadow:0 8px 20px rgba(15,23,42,.06)}.project-finance-kpis span,.project-finance-card span{color:#64748b;font-size:12px;font-weight:800}.project-finance-kpis strong{display:block;margin-top:4px;color:#0f172a;font-size:22px}.project-finance-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:14px}.project-finance-card{background:#fff;border:1px solid #e2e8f0;border-left:8px solid #16a34a;border-radius:22px;padding:16px;box-shadow:0 12px 28px rgba(15,23,42,.07)}.project-finance-card.amber{border-left-color:#f59e0b}.project-finance-card.red{border-left-color:#dc2626}.project-card-top{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}.project-card-top h3{margin:3px 0;color:#0f172a}.project-card-top small{color:#64748b}.project-card-top em{white-space:nowrap;border-radius:999px;padding:5px 9px;font-size:11px;font-style:normal;font-weight:900;background:#dcfce7;color:#166534}.project-finance-card.amber .project-card-top em{background:#fef3c7;color:#92400e}.project-finance-card.red .project-card-top em{background:#fee2e2;color:#991b1b}.project-progress-line{margin-top:14px}.project-progress-line label{display:block;font-weight:900;color:#0f172a;font-size:12px;margin-bottom:5px}.project-progress-line div{height:10px;border-radius:999px;background:#e2e8f0;overflow:hidden}.project-progress-line i{display:block;height:100%;background:#2563eb;border-radius:999px}.project-finance-card.amber .project-progress-line i{background:#f59e0b}.project-finance-card.red .project-progress-line i{background:#dc2626}.project-progress-line small{display:block;margin-top:4px;color:#64748b}.project-meta-row{margin-top:14px;display:flex;flex-wrap:wrap;gap:8px 14px;color:#475569;font-size:12px}.admin-api-output,.admin-caps-ledger,.admin-department-card{background:#f8fafc;border:1px solid #e2e8f0;border-radius:18px;padding:14px;margin-top:14px}.api-output-grid{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:13px;color:#475569}.admin-department-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin-top:14px}.admin-department-card-head{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}.admin-department-card h3{margin:0;color:#0f172a}.admin-department-card p{margin:6px 0;color:#475569}.admin-users-list{display:flex;flex-wrap:wrap;gap:6px}.admin-users-list span{background:#e0f2fe;color:#075985;border-radius:999px;padding:4px 8px;font-size:12px;font-weight:800}.admin-api-output pre{max-height:180px;overflow:auto;background:#0f172a;color:#e2e8f0;padding:10px;border-radius:12px}@media(max-width:900px){.cost-top-compact-wrap{grid-template-columns:1fr}.project-finance-kpis{grid-template-columns:repeat(2,minmax(120px,1fr))}}
+
+
+/* FINAL DEPLOYMENT TWEAKS */
+#holidaySelectionSummary.holiday-summary-one-line,
+.holiday-summary-one-line{display:flex!important;flex-direction:row!important;align-items:center!important;gap:14px!important;white-space:nowrap!important;overflow-x:auto!important;overflow-y:hidden!important;max-height:46px!important;min-height:42px!important;padding:9px 12px!important;width:100%!important;border-radius:14px!important}
+.holiday-summary-one-line span,.holiday-summary-one-line strong{white-space:nowrap!important;font-size:12px!important}
+.dt-cost-top-wrap{display:grid!important;grid-template-columns:1fr 1fr!important;gap:16px!important;width:100%!important;align-items:start!important;margin-bottom:16px!important}
+.dt-cost-equal-card{width:100%!important;max-width:none!important;min-width:0!important}
+.dt-cost-reporting-top{width:100%!important;margin-bottom:16px!important}
+.dt-cost-ledger-card{width:100%!important;background:#fff;border:1px solid #cbd5e1;border-radius:24px;padding:16px;box-shadow:0 14px 34px rgba(15,23,42,.08);overflow:visible;margin-top:16px}
+.dt-cost-ledger-card .condensed-table-scroll{overflow-x:visible!important}.dt-cost-ledger-card table{width:100%!important}
+.dt-projects-dashboard,.dt-admin{background:#fff;border:1px solid #cbd5e1;border-radius:24px;padding:18px;box-shadow:0 14px 34px rgba(15,23,42,.08)}
+.dt-projects-dashboard h2,.dt-admin h2{margin:0;color:#0f172a}.dt-projects-dashboard p,.dt-admin p{color:#64748b}
+.dt-project-kpis{display:grid;grid-template-columns:repeat(4,minmax(120px,1fr));gap:12px;margin:14px 0}.dt-project-kpis article{border:1px solid #e2e8f0;border-radius:16px;padding:12px;background:#f8fafc}.dt-project-kpis span{display:block;color:#64748b;font-size:12px;font-weight:800}.dt-project-kpis b{display:block;font-size:22px;color:#0f172a;margin-top:4px}
+.dt-project-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}.dt-project-card{border:1px solid #e2e8f0;border-left:8px solid #16a34a;border-radius:20px;background:#fff;padding:14px;box-shadow:0 10px 24px rgba(15,23,42,.06)}.dt-project-card.amber{border-left-color:#f59e0b}.dt-project-card.red{border-left-color:#dc2626}.dt-project-card h3{margin:4px 0;color:#0f172a}.dt-project-card em{float:right;border-radius:999px;background:#dcfce7;color:#166534;font-style:normal;font-weight:900;font-size:11px;padding:5px 8px}.dt-project-card.amber em{background:#fef3c7;color:#92400e}.dt-project-card.red em{background:#fee2e2;color:#991b1b}.dt-bar{height:10px;background:#e2e8f0;border-radius:999px;overflow:hidden;margin:4px 0 8px}.dt-bar i{display:block;height:100%;background:#2563eb;border-radius:999px}.dt-project-card.amber .dt-bar i{background:#f59e0b}.dt-project-card.red .dt-bar i{background:#dc2626}
+.dt-api,.dt-group-card{background:#f8fafc;border:1px solid #e2e8f0;border-radius:18px;padding:14px;margin-top:14px}.dt-api pre{background:#0f172a;color:#e2e8f0;padding:10px;border-radius:12px;max-height:180px;overflow:auto}.dt-group-head{display:grid;grid-template-columns:minmax(220px,1fr) 130px 100px;gap:10px;align-items:center}.dt-group-head input[type=text],.dt-group-name,.dt-group-max{padding:8px 10px;border:1px solid #cbd5e1;border-radius:10px}.dt-user-chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.dt-user-chips label{background:#e0f2fe;color:#075985;border-radius:999px;padding:5px 9px;font-size:12px;font-weight:800}#dtAddHolidayGroup,#dtSaveHolidayGroups{width:auto!important;min-height:36px!important;margin:12px 8px 0 0!important}
+@media(max-width:900px){.dt-cost-top-wrap{grid-template-columns:1fr!important}.dt-project-kpis{grid-template-columns:repeat(2,1fr)}.dt-group-head{grid-template-columns:1fr}}
+/* FULL STABILISATION CSS */
+
+#bookHolidayBtn:disabled,
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.project-finance-card.green em,
+.project-card.green em {
+  font-size: 0 !important;
+}
+
+.project-finance-card.green em::before,
+.project-card.green em::before {
+  content: "No risk";
+  font-size: 11px !important;
+  font-style: normal;
+}
+
+.project-finance-card.amber em,
+.project-card.amber em {
+  font-size: 0 !important;
+}
+
+.project-finance-card.amber em::before,
+.project-card.amber em::before {
+  content: "Potential risk";
+  font-size: 11px !important;
+  font-style: normal;
+}
+
+.project-finance-card.red em,
+.project-card.red em {
+  font-size: 0 !important;
+}
+
+.project-finance-card.red em::before,
+.project-card.red em::before {
+  content: "At risk";
+  font-size: 11px !important;
+  font-style: normal;
+}
+
+
+/* ============================================================
+   PROJECT/COST INSIGHTS + SEARCHABLE DASHBOARD LEDGERS
+   ============================================================ */
+
+.project-cost-insights-card {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 22px;
+  padding: 16px;
+  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.08);
+  min-height: 150px;
+}
+
+.project-cost-insights-head h3 {
+  margin: 0;
+  color: #0f172a;
+  font-size: 17px;
+}
+
+.project-cost-insights-head p {
+  margin: 4px 0 12px;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.project-cost-insights-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.project-cost-insight {
+  border: 1px solid #e2e8f0;
+  border-left: 6px solid #2563eb;
+  border-radius: 16px;
+  padding: 10px 12px;
+  background: #f8fafc;
+}
+
+.project-cost-insight.capex {
+  border-left-color: #7c3aed;
+}
+
+.project-cost-insight.opex {
+  border-left-color: #0891b2;
+}
+
+.project-cost-insight.risk {
+  border-left-color: #dc2626;
+}
+
+.project-cost-insight.good {
+  border-left-color: #16a34a;
+}
+
+.project-cost-insight.budget {
+  border-left-color: #f59e0b;
+}
+
+.project-cost-insight span {
+  display: block;
+  color: #64748b;
+  font-size: 10px;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+}
+
+.project-cost-insight strong {
+  display: block;
+  margin-top: 3px;
+  color: #0f172a;
+  font-size: 17px;
+}
+
+.project-cost-insight small {
+  display: block;
+  margin-top: 3px;
+  color: #475569;
+  font-size: 11px;
+  line-height: 1.25;
+}
+
+.dashboard-ledger-search-panel {
+  margin-top: 18px;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 24px;
+  padding: 16px;
+  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.08);
+}
+
+.ledger-panel-head h3 {
+  margin: 0;
+  color: #0f172a;
+}
+
+.ledger-panel-head p {
+  margin: 4px 0 12px;
+  color: #64748b;
+}
+
+.ledger-search-section {
+  border: 1px solid #e2e8f0;
+  border-radius: 18px;
+  background: #f8fafc;
+  padding: 12px;
+  margin-top: 10px;
+}
+
+.ledger-search-section summary {
+  cursor: pointer;
+  color: #0f172a;
+  font-weight: 900;
+}
+
+.ledger-search-input {
+  width: 100%;
+  max-width: 420px;
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  font-weight: 700;
+  background: #ffffff;
+}
+
+.searchable-ledger-table th,
+.searchable-ledger-table td {
+  font-size: 12px;
+  padding: 8px 9px;
+  white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+  .project-cost-insights-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+
+/* ============================================================
+   HOLIDAY / TIMESHEET / COST FORM REPAIR CSS
+   ============================================================ */
+
+/* Holiday summary must grow horizontally, not vertically */
+.holiday-selection-summary-horizontal-fixed,
+#holidaySelectionSummary {
+  display: flex !important;
+  flex-direction: row !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  gap: 8px 14px !important;
+  width: 100% !important;
+  max-height: 74px !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  padding: 10px 12px !important;
+  margin: 8px 0 12px !important;
+  border-radius: 16px !important;
+  border: 1px solid #bfdbfe !important;
+  border-left: 6px solid #2563eb !important;
+  background: linear-gradient(135deg, #ffffff, #eff6ff) !important;
+  box-shadow: 0 8px 18px rgba(15, 23, 42, 0.06) !important;
+}
+
+.holiday-selection-summary-horizontal-fixed strong,
+#holidaySelectionSummary strong {
+  font-size: 13px !important;
+  color: #0f172a !important;
+  white-space: nowrap !important;
+}
+
+.holiday-selection-summary-horizontal-fixed span,
+#holidaySelectionSummary span {
+  font-size: 12px !important;
+  color: #475569 !important;
+  white-space: nowrap !important;
+}
+
+/* Stop holiday action buttons becoming huge */
+#bookHolidayBtn,
+#refreshHolidaysBtn,
+#loadHolidaysBtn,
+button[onclick*="bookHoliday"],
+button[onclick*="loadHolidays"],
+button[onclick*="refreshHoliday"] {
+  width: auto !important;
+  min-width: 120px !important;
+  max-width: 180px !important;
+  min-height: 36px !important;
+  height: 36px !important;
+  padding: 7px 12px !important;
+  font-size: 13px !important;
+  line-height: 1 !important;
+  align-self: flex-start !important;
+  flex: 0 0 auto !important;
+}
+
+/* My holidays condensed ledger */
+.holiday-ledger-compact {
+  display: grid;
+  gap: 8px;
+}
+
+.holiday-ledger-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 9px 10px;
+  border-radius: 14px;
+  border: 1px solid #e2e8f0;
+  border-left: 7px solid #64748b;
+  background: #ffffff;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.05);
+}
+
+.holiday-ledger-row.booked.annual {
+  border-left-color: #2563eb;
+}
+
+.holiday-ledger-row.booked.extra {
+  border-left-color: #7c3aed;
+}
+
+.holiday-ledger-row.cancelled {
+  border-left-color: #94a3b8;
+  opacity: .82;
+}
+
+.holiday-ledger-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  min-width: 0;
+}
+
+.holiday-ledger-main strong {
+  color: #0f172a;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.holiday-ledger-main span {
+  color: #475569;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.holiday-status-pill {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #e0f2fe;
+  color: #075985 !important;
+  font-weight: 900;
+  font-size: 11px !important;
+}
+
+.holiday-ledger-row.cancelled .holiday-status-pill {
+  background: #f1f5f9;
+  color: #475569 !important;
+}
+
+.holiday-notes-inline {
+  max-width: 360px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.compact-cancel-btn {
+  min-height: 30px !important;
+  height: 30px !important;
+  padding: 5px 10px !important;
+  font-size: 12px !important;
+}
+
+/* Timesheet delete */
+.timesheet-delete-cell,
+.timesheet-delete-header {
+  text-align: center;
+  width: 80px;
+}
+
+.timesheet-delete-entry {
+  min-height: 30px !important;
+  height: 30px !important;
+  padding: 5px 9px !important;
+  font-size: 12px !important;
+}
+
+/* Week quick toggle */
+.timesheet-week-quick-toggles {
+  display: inline-flex;
+  gap: 8px;
+  margin-left: 8px;
+  vertical-align: middle;
+}
+
+.timesheet-week-quick-toggles button {
+  min-height: 34px !important;
+  height: 34px !important;
+  padding: 6px 10px !important;
+  font-size: 12px !important;
+}
+
+/* Cost form required fields */
+.input-error {
+  border-color: #dc2626 !important;
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.12) !important;
+  background: #fff7f7 !important;
+}
+
+.field-error {
+  margin-top: 4px;
+  color: #b91c1c;
+  font-weight: 800;
+  font-size: 11px;
+}
+
+@media (max-width: 800px) {
+  .holiday-selection-summary-horizontal-fixed,
+  #holidaySelectionSummary {
+    max-height: 96px !important;
+  }
+
+  .holiday-ledger-row {
+    grid-template-columns: 1fr;
+  }
+
+  .holiday-ledger-actions {
+    justify-self: start;
+  }
+
+  .timesheet-week-quick-toggles {
+    display: flex;
+    margin: 8px 0 0;
+  }
+}
+
+
+/* ============================================================
+   TIMESHEET EDIT / TEAM HOLIDAY LIST / COST SEARCH / DASHBOARD DROPDOWN CLEANUP CSS
+   ============================================================ */
+
+.timesheet-delete-cell,
+.timesheet-delete-header {
+  text-align: center;
+  width: 80px;
+}
+
+.timesheet-delete-entry {
+  min-height: 30px !important;
+  height: 30px !important;
+  padding: 5px 9px !important;
+  font-size: 12px !important;
+  width: auto !important;
+}
+
+.team-holiday-ledger-compact {
+  display: grid;
+  gap: 8px;
+}
+
+.team-holiday-ledger-row {
+  display: block;
+  padding: 9px 10px;
+  border-radius: 14px;
+  border: 1px solid #e2e8f0;
+  border-left: 7px solid #64748b;
+  background: #ffffff;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.05);
+}
+
+.team-holiday-ledger-row.booked.annual {
+  border-left-color: #2563eb;
+}
+
+.team-holiday-ledger-row.booked.extra {
+  border-left-color: #7c3aed;
+}
+
+.team-holiday-ledger-row.cancelled {
+  border-left-color: #94a3b8;
+  opacity: .82;
+}
+
+.team-holiday-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  min-width: 0;
+}
+
+.team-holiday-main strong {
+  color: #0f172a;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.team-holiday-main span {
+  color: #475569;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.team-holiday-status {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #e0f2fe;
+  color: #075985 !important;
+  font-weight: 900;
+  font-size: 11px !important;
+}
+
+.team-holiday-ledger-row.cancelled .team-holiday-status {
+  background: #f1f5f9;
+  color: #475569 !important;
+}
+
+.team-holiday-notes {
+  max-width: 360px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#costPageLedgerSearch {
+  width: 100%;
+  max-width: 460px;
+  margin: 10px 0 12px;
+}
+
+.searchable-ledger-table th,
+.searchable-ledger-table td {
+  font-size: 12px;
+  padding: 8px 9px;
+  white-space: nowrap;
+}
+
+@media (max-width: 800px) {
+  .team-holiday-main span,
+  .team-holiday-main strong {
+    white-space: normal;
+  }
+}
+
+.final-delete-timesheet-row{min-height:30px!important;height:30px!important;padding:5px 9px!important;font-size:12px!important;width:auto!important;}
+
+
+/* EXTRA HOURS / COST LAYOUT / ADMIN-PROJECT SPLIT / PROJECT FINANCE REPAIR CSS */
+.cost-top-compact-wrap{display:grid;grid-template-columns:minmax(260px,.85fr) minmax(320px,1.15fr);gap:14px;align-items:start;margin-bottom:16px}.cost-compact-card{max-width:100%!important;padding:14px!important;border-radius:18px!important}.cost-compact-card input,.cost-compact-card select,.cost-compact-card textarea{min-height:34px!important;padding:7px 9px!important;font-size:13px!important}.cost-compact-card textarea{max-height:70px!important}.cost-ledger-full-width-card{width:100%;background:#fff;border:1px solid #cbd5e1;border-radius:24px;padding:16px;box-shadow:0 14px 34px rgba(15,23,42,.08);overflow:visible}.cost-ledger-full-width-card .condensed-table-scroll{overflow-x:visible!important}.cost-ledger-full-width-card table{width:100%!important;table-layout:auto}.project-finance-headline,.admin-overview-panel{background:#fff;border:1px solid #cbd5e1;border-radius:24px;padding:18px;box-shadow:0 14px 34px rgba(15,23,42,.08);margin-bottom:16px}.project-finance-headline h2,.admin-overview-head h2{margin:0;color:#0f172a}.project-finance-headline p,.admin-overview-head p{margin:4px 0 0;color:#64748b}.project-finance-kpis{display:grid;grid-template-columns:repeat(4,minmax(120px,1fr));gap:12px;margin-bottom:16px}.project-finance-kpis article{background:#fff;border:1px solid #e2e8f0;border-radius:18px;padding:14px;box-shadow:0 8px 20px rgba(15,23,42,.06)}.project-finance-kpis span,.project-finance-card span{color:#64748b;font-size:12px;font-weight:800}.project-finance-kpis strong{display:block;margin-top:4px;color:#0f172a;font-size:22px}.project-finance-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:14px}.project-finance-card{background:#fff;border:1px solid #e2e8f0;border-left:8px solid #16a34a;border-radius:22px;padding:16px;box-shadow:0 12px 28px rgba(15,23,42,.07)}.project-finance-card.amber{border-left-color:#f59e0b}.project-finance-card.red{border-left-color:#dc2626}.project-card-top{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}.project-card-top h3{margin:3px 0;color:#0f172a}.project-card-top small{color:#64748b}.project-card-top em{white-space:nowrap;border-radius:999px;padding:5px 9px;font-size:11px;font-style:normal;font-weight:900;background:#dcfce7;color:#166534}.project-finance-card.amber .project-card-top em{background:#fef3c7;color:#92400e}.project-finance-card.red .project-card-top em{background:#fee2e2;color:#991b1b}.project-progress-line{margin-top:14px}.project-progress-line label{display:block;font-weight:900;color:#0f172a;font-size:12px;margin-bottom:5px}.project-progress-line div{height:10px;border-radius:999px;background:#e2e8f0;overflow:hidden}.project-progress-line i{display:block;height:100%;background:#2563eb;border-radius:999px}.project-finance-card.amber .project-progress-line i{background:#f59e0b}.project-finance-card.red .project-progress-line i{background:#dc2626}.project-progress-line small{display:block;margin-top:4px;color:#64748b}.project-meta-row{margin-top:14px;display:flex;flex-wrap:wrap;gap:8px 14px;color:#475569;font-size:12px}.admin-api-output,.admin-caps-ledger,.admin-department-card{background:#f8fafc;border:1px solid #e2e8f0;border-radius:18px;padding:14px;margin-top:14px}.api-output-grid{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:13px;color:#475569}.admin-department-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin-top:14px}.admin-department-card-head{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}.admin-department-card h3{margin:0;color:#0f172a}.admin-department-card p{margin:6px 0;color:#475569}.admin-users-list{display:flex;flex-wrap:wrap;gap:6px}.admin-users-list span{background:#e0f2fe;color:#075985;border-radius:999px;padding:4px 8px;font-size:12px;font-weight:800}.admin-api-output pre{max-height:180px;overflow:auto;background:#0f172a;color:#e2e8f0;padding:10px;border-radius:12px}@media(max-width:900px){.cost-top-compact-wrap{grid-template-columns:1fr}.project-finance-kpis{grid-template-columns:repeat(2,minmax(120px,1fr))}}
+
+
+/* FINAL DEPLOYMENT TWEAKS */
+#holidaySelectionSummary.holiday-summary-one-line,
+.holiday-summary-one-line{display:flex!important;flex-direction:row!important;align-items:center!important;gap:14px!important;white-space:nowrap!important;overflow-x:auto!important;overflow-y:hidden!important;max-height:46px!important;min-height:42px!important;padding:9px 12px!important;width:100%!important;border-radius:14px!important}
+.holiday-summary-one-line span,.holiday-summary-one-line strong{white-space:nowrap!important;font-size:12px!important}
+.dt-cost-top-wrap{display:grid!important;grid-template-columns:1fr 1fr!important;gap:16px!important;width:100%!important;align-items:start!important;margin-bottom:16px!important}
+.dt-cost-equal-card{width:100%!important;max-width:none!important;min-width:0!important}
+.dt-cost-reporting-top{width:100%!important;margin-bottom:16px!important}
+.dt-cost-ledger-card{width:100%!important;background:#fff;border:1px solid #cbd5e1;border-radius:24px;padding:16px;box-shadow:0 14px 34px rgba(15,23,42,.08);overflow:visible;margin-top:16px}
+.dt-cost-ledger-card .condensed-table-scroll{overflow-x:visible!important}.dt-cost-ledger-card table{width:100%!important}
+.dt-projects-dashboard,.dt-admin{background:#fff;border:1px solid #cbd5e1;border-radius:24px;padding:18px;box-shadow:0 14px 34px rgba(15,23,42,.08)}
+.dt-projects-dashboard h2,.dt-admin h2{margin:0;color:#0f172a}.dt-projects-dashboard p,.dt-admin p{color:#64748b}
+.dt-project-kpis{display:grid;grid-template-columns:repeat(4,minmax(120px,1fr));gap:12px;margin:14px 0}.dt-project-kpis article{border:1px solid #e2e8f0;border-radius:16px;padding:12px;background:#f8fafc}.dt-project-kpis span{display:block;color:#64748b;font-size:12px;font-weight:800}.dt-project-kpis b{display:block;font-size:22px;color:#0f172a;margin-top:4px}
+.dt-project-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}.dt-project-card{border:1px solid #e2e8f0;border-left:8px solid #16a34a;border-radius:20px;background:#fff;padding:14px;box-shadow:0 10px 24px rgba(15,23,42,.06)}.dt-project-card.amber{border-left-color:#f59e0b}.dt-project-card.red{border-left-color:#dc2626}.dt-project-card h3{margin:4px 0;color:#0f172a}.dt-project-card em{float:right;border-radius:999px;background:#dcfce7;color:#166534;font-style:normal;font-weight:900;font-size:11px;padding:5px 8px}.dt-project-card.amber em{background:#fef3c7;color:#92400e}.dt-project-card.red em{background:#fee2e2;color:#991b1b}.dt-bar{height:10px;background:#e2e8f0;border-radius:999px;overflow:hidden;margin:4px 0 8px}.dt-bar i{display:block;height:100%;background:#2563eb;border-radius:999px}.dt-project-card.amber .dt-bar i{background:#f59e0b}.dt-project-card.red .dt-bar i{background:#dc2626}
+.dt-api,.dt-group-card{background:#f8fafc;border:1px solid #e2e8f0;border-radius:18px;padding:14px;margin-top:14px}.dt-api pre{background:#0f172a;color:#e2e8f0;padding:10px;border-radius:12px;max-height:180px;overflow:auto}.dt-group-head{display:grid;grid-template-columns:minmax(220px,1fr) 130px 100px;gap:10px;align-items:center}.dt-group-head input[type=text],.dt-group-name,.dt-group-max{padding:8px 10px;border:1px solid #cbd5e1;border-radius:10px}.dt-user-chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.dt-user-chips label{background:#e0f2fe;color:#075985;border-radius:999px;padding:5px 9px;font-size:12px;font-weight:800}#dtAddHolidayGroup,#dtSaveHolidayGroups{width:auto!important;min-height:36px!important;margin:12px 8px 0 0!important}
+@media(max-width:900px){.dt-cost-top-wrap{grid-template-columns:1fr!important}.dt-project-kpis{grid-template-columns:repeat(2,1fr)}.dt-group-head{grid-template-columns:1fr}}
+
+
+/* ============================================================
+   FINAL UI: COST LAYOUT, HOLIDAY SUMMARY, ADMIN GROUPS, PROJECT TAB
+   ============================================================ */
+
+.holiday-summary-single-line,
+#holidaySelectionSummary.holiday-summary-single-line {
+  display: flex !important;
+  flex-direction: row !important;
+  flex-wrap: nowrap !important;
+  align-items: center !important;
+  gap: 16px !important;
+  width: 100% !important;
+  max-height: none !important;
+  min-height: 42px !important;
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
+  padding: 9px 12px !important;
+  border-radius: 14px !important;
+  border: 1px solid #bfdbfe !important;
+  border-left: 6px solid #2563eb !important;
+  background: linear-gradient(135deg, #ffffff, #eff6ff) !important;
+  box-shadow: 0 8px 18px rgba(15,23,42,.06) !important;
+  white-space: nowrap !important;
+}
+
+.holiday-summary-single-line span {
+  display: inline-flex !important;
+  align-items: center !important;
+  color: #475569 !important;
+  font-size: 12px !important;
+  white-space: nowrap !important;
+}
+
+.holiday-summary-single-line b {
+  color: #0f172a !important;
+}
+
+#bookHolidayBtn,
+#refreshHolidaysBtn,
+#loadHolidaysBtn,
+button[onclick*="bookHoliday"],
+button[onclick*="loadHolidays"],
+button[onclick*="refreshHoliday"] {
+  width: auto !important;
+  min-width: 116px !important;
+  max-width: 180px !important;
+  height: 36px !important;
+  min-height: 36px !important;
+  padding: 7px 12px !important;
+  font-size: 13px !important;
+  flex: 0 0 auto !important;
+}
+
+.cost-page-final-layout {
+  display: block;
+  width: 100%;
+}
+
+.cost-reporting-banner,
+.projects-final-panel,
+.admin-final-panel {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 24px;
+  padding: 18px;
+  box-shadow: 0 14px 34px rgba(15,23,42,.08);
+  margin-bottom: 16px;
+}
+
+.cost-reporting-banner h2,
+.projects-final-head h2,
+.admin-final-head h2 {
+  margin: 0;
+  color: #0f172a;
+}
+
+.cost-reporting-banner p,
+.projects-final-head p,
+.admin-final-head p {
+  margin: 4px 0 0;
+  color: #64748b;
+}
+
+.cost-controls-two-column {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+  width: 100%;
+  margin-bottom: 16px;
+}
+
+.cost-control-panel-final {
+  width: 100% !important;
+  max-width: none !important;
+  min-width: 0 !important;
+  border-radius: 22px !important;
+  padding: 16px !important;
+  box-sizing: border-box !important;
+}
+
+.cost-control-panel-final input,
+.cost-control-panel-final select,
+.cost-control-panel-final textarea {
+  min-height: 34px !important;
+  padding: 7px 9px !important;
+  font-size: 13px !important;
+}
+
+.cost-control-panel-final textarea {
+  max-height: 76px !important;
+}
+
+.cost-ledger-container-final {
+  width: 100%;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 24px;
+  padding: 16px;
+  box-shadow: 0 14px 34px rgba(15,23,42,.08);
+  overflow: visible;
+}
+
+.cost-ledger-container-final .condensed-table-scroll {
+  overflow-x: visible !important;
+}
+
+.cost-ledger-container-final table {
+  width: 100% !important;
+  table-layout: auto;
+}
+
+#costPageLedgerSearchFinal {
+  width: 100%;
+  max-width: 520px;
+  margin: 0 0 12px;
+}
+
+.admin-api-box,
+.admin-editor-card {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 18px;
+  padding: 14px;
+  margin-top: 14px;
+}
+
+.admin-api-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  font-size: 13px;
+  color: #475569;
+}
+
+.admin-api-box pre {
+  background: #0f172a;
+  color: #e2e8f0;
+  border-radius: 12px;
+  padding: 10px;
+  max-height: 180px;
+  overflow: auto;
+}
+
+.admin-editor-grid {
+  display: grid;
+  grid-template-columns: minmax(280px, .9fr) minmax(360px, 1.1fr);
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.holiday-group-edit-row,
+.admin-user-assignment-row {
+  display: grid;
+  grid-template-columns: minmax(160px, 1fr) 90px auto;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.admin-user-assignment-row {
+  grid-template-columns: minmax(180px, 1fr) minmax(180px, 1fr);
+}
+
+.holiday-group-edit-row input,
+.admin-user-assignment-row select {
+  padding: 8px 9px;
+  border-radius: 12px;
+  border: 1px solid #cbd5e1;
+}
+
+.admin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.project-finance-kpis-final {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(120px, 1fr));
+  gap: 12px;
+  margin: 16px 0;
+}
+
+.project-finance-kpis-final article {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 18px;
+  padding: 14px;
+}
+
+.project-finance-kpis-final span {
+  display: block;
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 900;
+}
+
+.project-finance-kpis-final strong {
+  display: block;
+  margin-top: 4px;
+  color: #0f172a;
+  font-size: 22px;
+}
+
+.project-finance-grid-final {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+  gap: 14px;
+}
+
+.project-finance-card-final {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-left: 8px solid #16a34a;
+  border-radius: 22px;
+  padding: 16px;
+  box-shadow: 0 12px 28px rgba(15,23,42,.07);
+}
+
+.project-finance-card-final.amber {
+  border-left-color: #f59e0b;
+}
+
+.project-finance-card-final.red {
+  border-left-color: #dc2626;
+}
+
+.project-final-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.project-final-top h3 {
+  margin: 3px 0;
+  color: #0f172a;
+}
+
+.project-final-top span,
+.project-final-top small {
+  color: #64748b;
+}
+
+.project-final-top em {
+  white-space: nowrap;
+  border-radius: 999px;
+  padding: 5px 9px;
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 900;
+  background: #dcfce7;
+  color: #166534;
+}
+
+.project-finance-card-final.amber .project-final-top em {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.project-finance-card-final.red .project-final-top em {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.project-final-progress {
+  margin-top: 14px;
+}
+
+.project-final-progress label {
+  display: block;
+  font-weight: 900;
+  color: #0f172a;
+  font-size: 12px;
+  margin-bottom: 5px;
+}
+
+.project-final-progress div {
+  height: 10px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+
+.project-final-progress i {
+  display: block;
+  height: 100%;
+  background: #2563eb;
+  border-radius: 999px;
+}
+
+.project-finance-card-final.amber .project-final-progress i {
+  background: #f59e0b;
+}
+
+.project-finance-card-final.red .project-final-progress i {
+  background: #dc2626;
+}
+
+.project-final-progress small,
+.project-final-meta {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.project-final-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-top: 14px;
+}
+
+@media (max-width: 900px) {
+  .cost-controls-two-column,
+  .admin-editor-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .project-finance-kpis-final {
+    grid-template-columns: repeat(2, minmax(120px, 1fr));
+  }
+}
+
+
+
+

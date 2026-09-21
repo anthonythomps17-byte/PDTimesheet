@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Process Development Department Platform</title>
+
+  <link rel="stylesheet" href="css/base.css" />
+  <link rel="stylesheet" href="css/layout.css" />
+  <link rel="stylesheet" href="css/dashboard.css" />
+  <link rel="stylesheet" href="css/timesheet.css" />
+  <link rel="stylesheet" href="css/holidays.css" />
+  <link rel="stylesheet" href="css/costs.css" />
+  <link rel="stylesheet" href="css/admin-projects.css" />
+  <link rel="stylesheet" href="css/admin-projects-sync.css" />
+  <link rel="stylesheet" href="css/project-filter-restore.css" />
+  <link rel="stylesheet" href="css/admin-projects-consolidated.css" />
+</head>
+
+<body>
+  <div id="toastHost" class="toast-host"></div>
+
+  <section id="loginView" class="login-view">
+    <div class="login-card">
+      <div class="brand-mark">PD</div>
+      <h1>Process Development</h1>
+      <p>Department timesheets, holidays, costs and project control.</p>
+
+      <form id="loginForm" class="form-stack">
+        <label>
+          Username
+          <input id="loginUsername" autocomplete="username" required />
+        </label>
+
+        <label>
+          Password
+          <input id="loginPassword" type="password" autocomplete="current-password" required />
+        </label>
+
+        <button type="submit" class="primary-btn">Sign in</button>
+      </form>
+
+      <div id="loginMessage" class="form-message"></div>
+
+      <p style="margin-top:14px;text-align:center;font-size:13px;">
+        <a href="#" id="changePasswordLink" style="color:var(--blue);font-weight:800;">Change password</a>
+      </p>
+
+      <!-- Change password panel -->
+      <div id="changePasswordPanel" style="display:none;margin-top:8px;">
+        <h3 style="font-size:15px;font-weight:900;margin:0 0 12px;">Change Password</h3>
+        <form id="changePasswordForm" class="form-stack">
+          <label>Username<input id="cpUsername" autocomplete="username" required /></label>
+          <label>Current password<input id="cpCurrentPassword" type="password" required /></label>
+          <label>New password<input id="cpNewPassword" type="password" required minlength="6" /></label>
+          <label>Confirm new password<input id="cpConfirmPassword" type="password" required minlength="6" /></label>
+          <button type="submit" class="primary-btn">Change password</button>
+        </form>
+        <div id="changePasswordMsg" class="form-message" style="margin-top:8px;"></div>
+        <p style="margin-top:10px;text-align:center;font-size:13px;">
+          <a href="#" id="backToLoginLink" style="color:var(--blue);font-weight:800;">← Back to sign in</a>
+        </p>
+      </div>
+
+    </div>
+  </section>
+
+  <section id="appShell" class="app-shell hidden">
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-mark small">PD</div>
+        <div>
+          <strong>Process Development</strong>
+          <span>Department Platform</span>
+        </div>
+      </div>
+
+      <nav class="side-nav" aria-label="Main navigation">
+        <button class="nav-btn active" data-page="dashboard">Dashboard</button>
+        <button class="nav-btn" data-page="me">My Dashboard</button>
+        <button class="nav-btn" data-page="timesheets">Timesheets</button>
+        <button class="nav-btn" data-page="holidays">Holiday Planner</button>
+        <button class="nav-btn" data-page="costs">Cost Reporting</button>
+        <button class="nav-btn" data-page="projects">Projects</button>
+        <button class="nav-btn" data-page="overtimeAdmin">Overtime Admin</button>
+        <button class="nav-btn" data-page="admin">Admin</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <span id="signedInUser">Not signed in</span>
+        <button id="logoutBtn" class="secondary-btn">Sign out</button>
+      </div>
+    </aside>
+
+    <main class="main-content">
+      <header class="topbar">
+        <div>
+          <h1 id="pageTitle">Dashboard</h1>
+          <p id="pageSubtitle">Department overview and project/cost insights.</p>
+          <div id="managerMessage" class="manager-message"><strong>Never Waste a Journey</strong></div>
+        </div>
+
+        <div class="topbar-actions">
+          <button id="refreshCurrentPageBtn" class="secondary-btn">Refresh</button>
+          <span id="apiStatusPill" class="status-pill">API unknown</span>
+        </div>
+      </header>
+
+      <section id="dashboardPage" class="page active-page">
+        <div class="section-head">
+          <h2>Dashboard</h2>
+          <p>V2 shell loaded. Dashboard module will be wired next.</p>
+        </div>
+        <div id="dashboardContent" class="placeholder-panel"></div>
+      </section>
+
+      <section id="timesheetsPage" class="page">
+        <div class="section-head">
+          <h2>Timesheets</h2>
+          <p>Timesheet module placeholder. Existing working API logic will be wired here next.</p>
+        </div>
+        <div id="timesheetContent" class="placeholder-panel"></div>
+      </section>
+
+      <section id="holidaysPage" class="page">
+        <div class="section-head">
+          <h2>Holiday Planner</h2>
+          <p>Holiday planner placeholder. Calendar, summary row and group-limit logic will be rebuilt here.</p>
+        </div>
+        <div id="holidayContent" class="placeholder-panel"></div>
+      </section>
+
+      <section id="costsPage" class="page">
+        <div class="section-head">
+          <h2>Cost Reporting</h2>
+          <p>Cost reporting placeholder. Layout will use equal-width filter/form cards and full-width ledger.</p>
+        </div>
+        <div id="costContent" class="placeholder-panel"></div>
+      </section>
+
+      <section id="projectsPage" class="page">
+        <div class="section-head">
+          <h2>Projects</h2>
+          <p>Project dashboard placeholder. Project setup and financial dashboard will live here.</p>
+        </div>
+        <div id="projectsContent" class="placeholder-panel"></div>
+      </section>
+
+      <section id="mePage" class="page">
+        <div id="meContent" class="placeholder-panel"></div>
+      </section>
+
+      <section id="overtimeAdminPage" class="page">
+        <div id="overtimeAdminContent" class="placeholder-panel"></div>
+      </section>
+
+      <section id="adminPage" class="page">
+        <div class="section-head">
+          <h2>Admin</h2>
+          <p>Admin placeholder. API output, holiday groups and user assignments will live here.</p>
+        </div>
+        <div id="adminContent" class="placeholder-panel"></div>
+      </section>
+    </main>
+  </section>
+
+  <script src="js/api.js"></script>
+  <script src="js/auth.js"></script>
+  <script src="js/navigation.js"></script>
+  <script src="js/dashboard.js"></script>
+  <script src="js/timesheet.js"></script>
+  <script src="js/holidays.js"></script>
+  <script src="js/costs.js"></script>
+  <script src="js/admin-projects.js"></script>
+  <script src="js/overtime.js"></script>
+  <script src="js/me.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
