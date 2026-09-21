@@ -1,0 +1,47 @@
+/* Overtime admin — filter toolbars, kept in keeping with the app shell */
+
+.ot-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px;
+  margin-top: 4px;
+}
+
+.ot-filter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px 12px;
+  flex: 1 1 420px;
+}
+
+.ot-filter-grid label {
+  display: grid;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.ot-filter-grid input,
+.ot-filter-grid select {
+  text-transform: none;
+  letter-spacing: normal;
+  font-weight: 600;
+}
+
+.ot-filter-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+@media (max-width: 640px) {
+  .ot-filter-actions { width: 100%; }
+  .ot-filter-actions .secondary-btn { flex: 1 1 auto; }
+}

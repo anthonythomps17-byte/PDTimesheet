@@ -152,7 +152,6 @@ const overtimeAdminModule = {
     const host = document.getElementById("overtimeAdminContent");
     if (!host) return;
     host.classList.remove("placeholder-panel");
-    const inp = "border:1px solid #e2e8f0;border-radius:8px;padding:4px 8px;";
     host.innerHTML = `
       <section class="cost-control-card">
         <h3>Pending approvals</h3>
@@ -160,15 +159,16 @@ const overtimeAdminModule = {
       </section>
 
       <section class="cost-control-card" style="margin-top:16px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-          <h3 style="margin:0;">Overtime summary</h3>
-          <div style="display:flex;gap:6px;align-items:center;">
-            <input type="date" id="otStatFrom" style="${inp}" />
-            <input type="date" id="otStatTo" style="${inp}" />
-            <button type="button" id="otStatBtn" class="secondary-btn">Update</button>
+        <div class="ot-toolbar">
+          <div class="ot-filter-grid" style="max-width:340px;">
+            <label>From<input type="date" id="otStatFrom" /></label>
+            <label>To<input type="date" id="otStatTo" /></label>
+          </div>
+          <div class="ot-filter-actions">
+            <button type="button" id="otStatBtn" class="secondary-btn">Update summary</button>
           </div>
         </div>
-        <div id="otStats" style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:14px;"></div>
+        <div id="otStats" style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:16px;"></div>
         <div id="otStatsByType" style="margin-top:12px;"></div>
       </section>
 
@@ -178,38 +178,43 @@ const overtimeAdminModule = {
       </section>
 
       <section class="cost-control-card" style="margin-top:16px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-          <h3 style="margin:0;">All overtime</h3>
-          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-            <input type="date" id="otFilterFrom" style="${inp}" />
-            <input type="date" id="otFilterTo" style="${inp}" />
-            <select id="otFilterStatus" style="${inp}">
+        <h3 style="margin:0 0 12px;">All overtime</h3>
+        <div class="ot-toolbar">
+          <div class="ot-filter-grid">
+            <label>From<input type="date" id="otFilterFrom" /></label>
+            <label>To<input type="date" id="otFilterTo" /></label>
+            <label>Status<select id="otFilterStatus">
               <option value="">All statuses</option>
               <option value="Pending">Pending</option>
               <option value="Approved">Approved</option>
               <option value="Rejected">Rejected</option>
-            </select>
-            <select id="otFilterPerson" style="${inp}"><option value="">All people</option></select>
-            <select id="otFilterType" style="${inp}"><option value="">All types</option></select>
-            <select id="otFilterArea" style="${inp}"><option value="">All areas</option></select>
-            <button type="button" id="otFilterBtn" class="secondary-btn">Filter</button>
-            <button type="button" id="otExportXlsx" class="secondary-btn" title="Download the filtered overtime as Excel">⬇ Excel</button>
-            <button type="button" id="otExportPdf" class="secondary-btn" title="Download the filtered overtime as PDF">⬇ PDF</button>
+            </select></label>
+            <label>Person<select id="otFilterPerson"><option value="">All people</option></select></label>
+            <label>Type<select id="otFilterType"><option value="">All types</option></select></label>
+            <label>Area<select id="otFilterArea"><option value="">All areas</option></select></label>
+          </div>
+          <div class="ot-filter-actions">
+            <button type="button" id="otFilterBtn" class="secondary-btn">Apply</button>
+            <button type="button" id="otExportXlsx" class="secondary-btn" title="Export the current filter selection to Excel">⬇ Excel</button>
+            <button type="button" id="otExportPdf" class="secondary-btn" title="Export the current filter selection to PDF">⬇ PDF</button>
           </div>
         </div>
-        <div id="otAll" style="margin-top:10px;"></div>
+        <div id="otAll" style="margin-top:14px;"></div>
       </section>
 
       <section class="cost-control-card" style="margin-top:16px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-          <h3 style="margin:0;">Pay hours for HR</h3>
-          <div style="display:flex;gap:6px;align-items:center;">
-            <input type="date" id="otPayFrom" style="${inp}" />
-            <input type="date" id="otPayTo" style="${inp}" />
+        <h3 style="margin:0 0 12px;">Pay hours for HR</h3>
+        <div class="ot-toolbar">
+          <div class="ot-filter-grid" style="max-width:340px;">
+            <label>From<input type="date" id="otPayFrom" /></label>
+            <label>To<input type="date" id="otPayTo" /></label>
+          </div>
+          <div class="ot-filter-actions">
             <button type="button" id="otPayBtn" class="secondary-btn">Update</button>
+            <button type="button" id="otPayXlsx" class="secondary-btn" title="Export pay hours to Excel">⬇ Excel</button>
           </div>
         </div>
-        <p style="color:#64748b;font-size:12px;margin:6px 0 0;">Approved <b>Pay Hours</b> accrued per person over the selected period, for submission to HR.</p>
+        <p style="color:#64748b;font-size:12px;margin:10px 0 0;">Approved <b>Pay Hours</b> accrued per person over the selected period, for submission to HR.</p>
         <div id="otPayTable" style="margin-top:12px;"></div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:16px;">
           <div>
@@ -235,6 +240,7 @@ const overtimeAdminModule = {
     document.getElementById("otPayTo").value = nowStr;
     document.getElementById("otStatBtn").addEventListener("click", () => overtimeAdminModule.loadStats());
     document.getElementById("otPayBtn").addEventListener("click", () => overtimeAdminModule.loadPaySummary());
+    document.getElementById("otPayXlsx").addEventListener("click", () => overtimeAdminModule.exportPaySummary());
 
     document.getElementById("otFilterBtn").addEventListener("click", () => overtimeAdminModule.loadAll());
     ["otFilterPerson","otFilterType","otFilterArea"].forEach(id =>
@@ -248,31 +254,21 @@ const overtimeAdminModule = {
     ]);
   },
 
-  // Download the current filtered overtime as an Excel or PDF file.
-  // File downloads need the auth header, so we fetch a blob rather than navigating.
-  async exportReport(format) {
-    const from = document.getElementById("otFilterFrom").value;
-    const to   = document.getElementById("otFilterTo").value;
-    const status = document.getElementById("otFilterStatus").value;
-    const p = new URLSearchParams();
-    if (from) p.set("from", from);
-    if (to) p.set("to", to);
-    if (status) p.set("status", status);
-    const btn = document.getElementById(format === "excel" ? "otExportXlsx" : "otExportPdf");
+  // Fetch a file endpoint with the auth header and trigger a browser download.
+  async downloadFile(path, fallbackName, btn) {
     const original = btn ? btn.textContent : "";
     if (btn) { btn.disabled = true; btn.textContent = "…"; }
     try {
-      const res = await fetch(`${API_BASE}/api/overtime/report/${format}?${p.toString()}`, {
+      const res = await fetch(`${API_BASE}${path}`, {
         headers: apiState && apiState.token ? { Authorization: `Bearer ${apiState.token}` } : {}
       });
       if (!res.ok) throw new Error(`Export failed (${res.status})`);
       const blob = await res.blob();
       const cd = res.headers.get("Content-Disposition") || "";
       const m = cd.match(/filename="?([^"]+)"?/i);
-      const fname = m ? m[1] : `Overtime.${format === "excel" ? "xlsx" : "pdf"}`;
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
-      a.href = url; a.download = fname;
+      a.href = url; a.download = m ? m[1] : fallbackName;
       document.body.appendChild(a); a.click(); a.remove();
       URL.revokeObjectURL(url);
     } catch (err) {
@@ -280,6 +276,35 @@ const overtimeAdminModule = {
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = original; }
     }
+  },
+
+  // Export the All-overtime view — using the WHOLE filter selection (date, status,
+  // person, type, area) so the file matches exactly what's on screen.
+  async exportReport(format) {
+    const p = new URLSearchParams();
+    const set = (id, key) => { const v = document.getElementById(id).value; if (v) p.set(key, v); };
+    set("otFilterFrom", "from");
+    set("otFilterTo", "to");
+    set("otFilterStatus", "status");
+    set("otFilterPerson", "person");
+    set("otFilterType", "type");
+    set("otFilterArea", "area");
+    const btn = document.getElementById(format === "excel" ? "otExportXlsx" : "otExportPdf");
+    await overtimeAdminModule.downloadFile(
+      `/api/overtime/report/${format}?${p.toString()}`,
+      `Overtime.${format === "excel" ? "xlsx" : "pdf"}`, btn);
+  },
+
+  // Export the HR pay-hours summary to Excel
+  async exportPaySummary() {
+    const p = new URLSearchParams();
+    const from = document.getElementById("otPayFrom").value;
+    const to   = document.getElementById("otPayTo").value;
+    if (from) p.set("from", from);
+    if (to) p.set("to", to);
+    await overtimeAdminModule.downloadFile(
+      `/api/overtime/pay-summary/excel?${p.toString()}`, "Overtime_PayHours.xlsx",
+      document.getElementById("otPayXlsx"));
   },
 
   async loadStats() {

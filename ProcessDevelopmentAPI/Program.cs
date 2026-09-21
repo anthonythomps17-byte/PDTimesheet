@@ -4291,9 +4291,9 @@ app.MapPost("/api/overtime/adjust-credit", async (CreditAdjustRequest request, C
 });
 
 // Manager: export overtime as an Excel workbook (columns mirror the legacy spreadsheet)
-app.MapGet("/api/overtime/report/excel", async (DateTime? from, DateTime? to, string? status, AppDbContext db) =>
+app.MapGet("/api/overtime/report/excel", async (DateTime? from, DateTime? to, string? status, string? person, string? type, string? area, AppDbContext db) =>
 {
-    var rows = await OvertimeReporting.GetRowsAsync(db, from, to, status);
+    var rows = await OvertimeReporting.GetRowsAsync(db, from, to, status, null, person, type, area);
 
     using var wb = new ClosedXML.Excel.XLWorkbook();
     var ws = wb.Worksheets.Add("Overtime");
@@ -4348,9 +4348,9 @@ app.MapGet("/api/overtime/report/excel", async (DateTime? from, DateTime? to, st
 });
 
 // Manager: export overtime as a PDF report (summary + detail table)
-app.MapGet("/api/overtime/report/pdf", async (DateTime? from, DateTime? to, string? status, AppDbContext db) =>
+app.MapGet("/api/overtime/report/pdf", async (DateTime? from, DateTime? to, string? status, string? person, string? type, string? area, AppDbContext db) =>
 {
-    var rows = await OvertimeReporting.GetRowsAsync(db, from, to, status);
+    var rows = await OvertimeReporting.GetRowsAsync(db, from, to, status, null, person, type, area);
 
     var navy = "#1e3a5f"; var teal = "#2a9d8f"; var grey = "#64748b";
     decimal totalHours = rows.Sum(o => o.Hours);
@@ -4539,6 +4539,81 @@ app.MapGet("/api/overtime/pay-summary", async (DateTime? from, DateTime? to, App
         totalHours = decimal.Round(byPerson.Sum(x => x.hours), 2),
         byPerson, byArea, byCategory
     });
+});
+
+// Manager/HR: Pay Hours summary as an Excel workbook (per-person, by-area, by-category sheets)
+app.MapGet("/api/overtime/pay-summary/excel", async (DateTime? from, DateTime? to, AppDbContext db) =>
+{
+    var q = db.OvertimeEntries.Where(o => o.Status == "Approved" && o.TimeType == "Pay Hours");
+    if (from.HasValue) q = q.Where(o => o.WorkDate >= from.Value.Date);
+    if (to.HasValue)   q = q.Where(o => o.WorkDate <= to.Value.Date);
+    var entries = await q.ToListAsync();
+
+    var users = await db.Users.ToListAsync();
+    var rateById = users.ToDictionary(u => u.UserId, u => u.HourlyRate ?? 0m);
+    var nameById = users.ToDictionary(u => u.UserId, u => u.FullName);
+    var salaryById = users.ToDictionary(u => u.UserId, u => u.SalaryNumber);
+    decimal PayOf(OvertimeEntry e) => e.Pay ?? decimal.Round(e.Hours * (rateById.TryGetValue(e.UserId, out var r) ? r : 0m), 2);
+
+    using var wb = new ClosedXML.Excel.XLWorkbook();
+    var navy = ClosedXML.Excel.XLColor.FromHtml("#1e3a5f");
+
+    void HeaderRow(ClosedXML.Excel.IXLWorksheet ws, params string[] headers)
+    {
+        for (int c = 0; c < headers.Length; c++)
+        {
+            var cell = ws.Cell(1, c + 1);
+            cell.Value = headers[c];
+            cell.Style.Font.Bold = true;
+            cell.Style.Fill.BackgroundColor = navy;
+            cell.Style.Font.FontColor = ClosedXML.Excel.XLColor.White;
+        }
+    }
+
+    // Sheet 1: per person
+    var wsP = wb.Worksheets.Add("Pay Hours by Person");
+    HeaderRow(wsP, "Name", "Salary No", "Pay Hours", "Pay £");
+    int r1 = 2;
+    foreach (var g in entries.GroupBy(e => e.UserId).OrderByDescending(g => g.Sum(PayOf)))
+    {
+        wsP.Cell(r1, 1).Value = nameById.TryGetValue(g.Key, out var n) ? n : "—";
+        wsP.Cell(r1, 2).Value = salaryById.TryGetValue(g.Key, out var s) ? (s ?? "") : "";
+        wsP.Cell(r1, 3).Value = decimal.Round(g.Sum(e => e.Hours), 2);
+        wsP.Cell(r1, 4).Value = decimal.Round(g.Sum(PayOf), 2);
+        r1++;
+    }
+    if (r1 > 2)
+    {
+        wsP.Cell(r1, 1).Value = "Total"; wsP.Cell(r1, 1).Style.Font.Bold = true;
+        wsP.Cell(r1, 3).FormulaA1 = $"SUM(C2:C{r1 - 1})";
+        wsP.Cell(r1, 4).FormulaA1 = $"SUM(D2:D{r1 - 1})";
+        wsP.Row(r1).Style.Font.Bold = true;
+    }
+    wsP.Column(3).Style.NumberFormat.Format = "0.00";
+    wsP.Column(4).Style.NumberFormat.Format = "#,##0.00";
+
+    // Sheet 2: by area
+    var wsA = wb.Worksheets.Add("Pay by Area");
+    HeaderRow(wsA, "Area", "Pay £");
+    int r2 = 2;
+    foreach (var g in entries.Where(e => !string.IsNullOrWhiteSpace(e.AreaName)).GroupBy(e => e.AreaName!).OrderByDescending(g => g.Sum(PayOf)))
+    { wsA.Cell(r2, 1).Value = g.Key; wsA.Cell(r2, 2).Value = decimal.Round(g.Sum(PayOf), 2); r2++; }
+    wsA.Column(2).Style.NumberFormat.Format = "#,##0.00";
+
+    // Sheet 3: by activity category
+    var wsC = wb.Worksheets.Add("Pay by Category");
+    HeaderRow(wsC, "Activity Category", "Pay £");
+    int r3 = 2;
+    foreach (var g in entries.Where(e => !string.IsNullOrWhiteSpace(e.ActivityCategory)).GroupBy(e => e.ActivityCategory!).OrderByDescending(g => g.Sum(PayOf)))
+    { wsC.Cell(r3, 1).Value = g.Key; wsC.Cell(r3, 2).Value = decimal.Round(g.Sum(PayOf), 2); r3++; }
+    wsC.Column(2).Style.NumberFormat.Format = "#,##0.00";
+
+    foreach (var ws in wb.Worksheets) { ws.Range(1, 1, 1, ws.LastColumnUsed()?.ColumnNumber() ?? 1).SetAutoFilter(); ws.Columns().AdjustToContents(); }
+
+    using var ms = new MemoryStream();
+    wb.SaveAs(ms);
+    var fileName = $"Overtime_PayHours_{from:yyyyMMdd}_{to:yyyyMMdd}.xlsx".Replace("00010101", "all");
+    return Results.File(ms.ToArray(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName);
 });
 
 app.Run();
@@ -5044,15 +5119,18 @@ public static class OvertimeReporting
 {
     // Shared filtered query used by the Excel / PDF exports and the per-user report
     public static async Task<List<OvertimeReportRow>> GetRowsAsync(
-        AppDbContext db, DateTime? from, DateTime? to, string? status, int? userId = null)
+        AppDbContext db, DateTime? from, DateTime? to, string? status, int? userId = null,
+        string? person = null, string? type = null, string? area = null)
     {
         var q = db.OvertimeEntries.AsQueryable();
         if (userId.HasValue) q = q.Where(o => o.UserId == userId.Value);
         if (from.HasValue) q = q.Where(o => o.WorkDate >= from.Value.Date);
         if (to.HasValue)   q = q.Where(o => o.WorkDate <= to.Value.Date);
         if (!string.IsNullOrWhiteSpace(status)) q = q.Where(o => o.Status == status);
+        if (!string.IsNullOrWhiteSpace(type)) q = q.Where(o => o.TimeType == type);
+        if (!string.IsNullOrWhiteSpace(area)) q = q.Where(o => o.AreaName == area);
 
-        return await q
+        var rows = q
             .Join(db.Users, o => o.UserId, u => u.UserId, (o, u) => new OvertimeReportRow
             {
                 WorkDate = o.WorkDate,
@@ -5071,7 +5149,12 @@ public static class OvertimeReporting
                 FullName = u.FullName,
                 SalaryNo = u.SalaryNumber,
                 Status = o.Status
-            })
+            });
+
+        // Person is on the joined user, so filter after the join
+        if (!string.IsNullOrWhiteSpace(person)) rows = rows.Where(r => r.FullName == person);
+
+        return await rows
             .OrderByDescending(o => o.WorkDate)
             .ToListAsync();
     }
