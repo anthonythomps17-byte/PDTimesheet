@@ -109,29 +109,67 @@ const overtimeModule = {
   }
 };
 
+// Palette + Chart.js helpers for the overtime admin pies
+const OT_PALETTE = ["#1e3a5f","#2a9d8f","#457b9d","#6a4c93","#e9a23b","#c0392b","#16a34a","#b45309","#0891b2","#7c3aed","#db2777","#65a30d","#9333ea","#0d9488","#e11d48","#4f46e5"];
+const otCharts = {};
+async function otEnsureChart() {
+  if (window.Chart) return true;
+  try {
+    await new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = "chart.umd.min.js"; s.onload = resolve; s.onerror = reject;
+      document.head.appendChild(s);
+    });
+    return !!window.Chart;
+  } catch { return false; }
+}
+function otPie(canvasId, labels, values) {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas || !window.Chart) return;
+  if (otCharts[canvasId]) otCharts[canvasId].destroy();
+  otCharts[canvasId] = new Chart(canvas, {
+    type: "doughnut",
+    data: { labels, datasets: [{ data: values, backgroundColor: labels.map((_, i) => OT_PALETTE[i % OT_PALETTE.length]), borderWidth: 2, borderColor: "#fff" }] },
+    options: {
+      responsive: true, maintainAspectRatio: false, cutout: "55%",
+      plugins: {
+        legend: { position: "right", labels: { boxWidth: 12, font: { size: 11 } } },
+        tooltip: { callbacks: { label(ctx) {
+          const t = ctx.dataset.data.reduce((s, v) => s + (v || 0), 0);
+          const pct = t ? ((ctx.parsed / t) * 100).toFixed(1) : "0.0";
+          return `  £${Number(ctx.parsed).toLocaleString("en-GB", { minimumFractionDigits: 2 })} (${pct}%)`;
+        } } }
+      }
+    }
+  });
+}
+
 // ── Manager tab ────────────────────────────────────────────────────────────
 const overtimeAdminModule = {
+  _allList: [],   // last fetched All-overtime rows (before client person/type/area filter)
+
   async load() {
     const host = document.getElementById("overtimeAdminContent");
     if (!host) return;
     host.classList.remove("placeholder-panel");
+    const inp = "border:1px solid #e2e8f0;border-radius:8px;padding:4px 8px;";
     host.innerHTML = `
       <section class="cost-control-card">
-        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-          <h3 style="margin:0;">Overtime summary</h3>
-          <div style="display:flex;gap:6px;align-items:center;">
-            <input type="date" id="otStatFrom" style="border:1px solid #e2e8f0;border-radius:8px;padding:4px 8px;" />
-            <input type="date" id="otStatTo" style="border:1px solid #e2e8f0;border-radius:8px;padding:4px 8px;" />
-            <button type="button" id="otStatBtn" class="secondary-btn">Update</button>
-          </div>
-        </div>
-        <div id="otStats" style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:14px;"></div>
-        <div id="otStatsByType" style="margin-top:12px;"></div>
+        <h3>Pending approvals</h3>
+        <div id="otPending"></div>
       </section>
 
       <section class="cost-control-card" style="margin-top:16px;">
-        <h3>Pending approvals</h3>
-        <div id="otPending"></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+          <h3 style="margin:0;">Overtime summary</h3>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <input type="date" id="otStatFrom" style="${inp}" />
+            <input type="date" id="otStatTo" style="${inp}" />
+            <button type="button" id="otStatBtn" class="secondary-btn">Update</button>
+          </div>
+        </div>
+        <div id="otStats" style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:14px;"></div>
+        <div id="otStatsByType" style="margin-top:12px;"></div>
       </section>
 
       <section class="cost-control-card" style="margin-top:16px;">
@@ -142,15 +180,18 @@ const overtimeAdminModule = {
       <section class="cost-control-card" style="margin-top:16px;">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
           <h3 style="margin:0;">All overtime</h3>
-          <div style="display:flex;gap:6px;align-items:center;">
-            <input type="date" id="otFilterFrom" style="border:1px solid #e2e8f0;border-radius:8px;padding:4px 8px;" />
-            <input type="date" id="otFilterTo" style="border:1px solid #e2e8f0;border-radius:8px;padding:4px 8px;" />
-            <select id="otFilterStatus" style="border:1px solid #e2e8f0;border-radius:8px;padding:4px 8px;">
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+            <input type="date" id="otFilterFrom" style="${inp}" />
+            <input type="date" id="otFilterTo" style="${inp}" />
+            <select id="otFilterStatus" style="${inp}">
               <option value="">All statuses</option>
               <option value="Pending">Pending</option>
               <option value="Approved">Approved</option>
               <option value="Rejected">Rejected</option>
             </select>
+            <select id="otFilterPerson" style="${inp}"><option value="">All people</option></select>
+            <select id="otFilterType" style="${inp}"><option value="">All types</option></select>
+            <select id="otFilterArea" style="${inp}"><option value="">All areas</option></select>
             <button type="button" id="otFilterBtn" class="secondary-btn">Filter</button>
             <button type="button" id="otExportXlsx" class="secondary-btn" title="Download the filtered overtime as Excel">⬇ Excel</button>
             <button type="button" id="otExportPdf" class="secondary-btn" title="Download the filtered overtime as PDF">⬇ PDF</button>
@@ -158,19 +199,53 @@ const overtimeAdminModule = {
         </div>
         <div id="otAll" style="margin-top:10px;"></div>
       </section>
+
+      <section class="cost-control-card" style="margin-top:16px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+          <h3 style="margin:0;">Pay hours for HR</h3>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <input type="date" id="otPayFrom" style="${inp}" />
+            <input type="date" id="otPayTo" style="${inp}" />
+            <button type="button" id="otPayBtn" class="secondary-btn">Update</button>
+          </div>
+        </div>
+        <p style="color:#64748b;font-size:12px;margin:6px 0 0;">Approved <b>Pay Hours</b> accrued per person over the selected period, for submission to HR.</p>
+        <div id="otPayTable" style="margin-top:12px;"></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:16px;">
+          <div>
+            <div style="font-size:12px;font-weight:800;color:#94a3b8;text-transform:uppercase;margin-bottom:6px;">Pay hours by area</div>
+            <div style="height:260px;position:relative;"><canvas id="otPieArea"></canvas></div>
+          </div>
+          <div>
+            <div style="font-size:12px;font-weight:800;color:#94a3b8;text-transform:uppercase;margin-bottom:6px;">Pay hours by activity category</div>
+            <div style="height:260px;position:relative;"><canvas id="otPieCategory"></canvas></div>
+          </div>
+        </div>
+      </section>
     `;
 
-    // Default the summary period to the current month
+    // Default all periods to the current month
     const now = new Date();
     const first = new Date(now.getFullYear(), now.getMonth(), 1);
-    document.getElementById("otStatFrom").value = first.toISOString().slice(0,10);
-    document.getElementById("otStatTo").value = now.toISOString().slice(0,10);
+    const firstStr = first.toISOString().slice(0,10);
+    const nowStr = now.toISOString().slice(0,10);
+    document.getElementById("otStatFrom").value = firstStr;
+    document.getElementById("otStatTo").value = nowStr;
+    document.getElementById("otPayFrom").value = firstStr;
+    document.getElementById("otPayTo").value = nowStr;
     document.getElementById("otStatBtn").addEventListener("click", () => overtimeAdminModule.loadStats());
+    document.getElementById("otPayBtn").addEventListener("click", () => overtimeAdminModule.loadPaySummary());
 
     document.getElementById("otFilterBtn").addEventListener("click", () => overtimeAdminModule.loadAll());
+    ["otFilterPerson","otFilterType","otFilterArea"].forEach(id =>
+      document.getElementById(id).addEventListener("change", () => overtimeAdminModule.renderAll()));
     document.getElementById("otExportXlsx").addEventListener("click", () => overtimeAdminModule.exportReport("excel"));
     document.getElementById("otExportPdf").addEventListener("click", () => overtimeAdminModule.exportReport("pdf"));
-    await Promise.all([overtimeAdminModule.loadStats(), overtimeAdminModule.loadPending(), overtimeAdminModule.loadBalances(), overtimeAdminModule.loadAll()]);
+    await Promise.all([
+      overtimeAdminModule.loadPending(), overtimeAdminModule.loadStats(),
+      overtimeAdminModule.loadBalances(), overtimeAdminModule.loadAll(),
+      overtimeAdminModule.loadPaySummary()
+    ]);
   },
 
   // Download the current filtered overtime as an Excel or PDF file.
@@ -226,7 +301,6 @@ const overtimeAdminModule = {
         </div>`;
       el.innerHTML =
         tile("Overtime worked", `${Number(s.totalHours).toFixed(1)}h`, `${s.entryCount} entr${s.entryCount===1?"y":"ies"}`) +
-        tile("Highest", s.topPerson ? s.topPerson.name : "—", s.topPerson ? `${Number(s.topPerson.hours).toFixed(1)}h` : "") +
         tile("Total cost (pay hours)", `£${Number(s.totalCost).toLocaleString("en-GB",{minimumFractionDigits:2})}`, "") +
         tile("Biggest area", s.biggestArea ? s.biggestArea.area : "—", s.biggestArea ? `${Number(s.biggestArea.hours).toFixed(1)}h` : "");
       byTypeEl.innerHTML = (s.byType||[]).length
@@ -289,7 +363,6 @@ const overtimeAdminModule = {
   },
 
   async loadAll() {
-    const el = document.getElementById("otAll");
     const from = document.getElementById("otFilterFrom").value;
     const to   = document.getElementById("otFilterTo").value;
     const status = document.getElementById("otFilterStatus").value;
@@ -298,41 +371,110 @@ const overtimeAdminModule = {
     if (to) p.set("to", to);
     if (status) p.set("status", status);
     try {
-      const list = await apiRequest(`/api/overtime/all?${p.toString()}`).catch(() => []);
-      if (!list.length) { el.innerHTML = `<p style="color:#94a3b8;">No overtime for this filter.</p>`; return; }
-      const paidTotal = list.filter(o => o.status === "Approved" && o.approvalType === "Paid").reduce((s, o) => s + Number(o.hours), 0);
-      const creditTotal = list.filter(o => o.status === "Approved" && o.approvalType === "Credit").reduce((s, o) => s + Number(o.hours), 0);
-      el.innerHTML = `
-        <div style="display:flex;gap:16px;font-size:12px;color:#475569;margin-bottom:8px;">
-          <span>Approved paid: <b>${paidTotal.toFixed(2)}h</b></span>
-          <span>Approved credit: <b>${creditTotal.toFixed(2)}h</b></span>
-        </div>
-        <div style="overflow-x:auto;">
-        <table style="width:100%;border-collapse:collapse;font-size:13px;white-space:nowrap;">
+      overtimeAdminModule._allList = await apiRequest(`/api/overtime/all?${p.toString()}`).catch(() => []);
+    } catch { overtimeAdminModule._allList = []; }
+    overtimeAdminModule.populateFilterOptions();
+    overtimeAdminModule.renderAll();
+  },
+
+  // Populate the person/type/area dropdowns from the fetched list, keeping current picks
+  populateFilterOptions() {
+    const list = overtimeAdminModule._allList || [];
+    const fill = (id, values, allLabel) => {
+      const sel = document.getElementById(id); if (!sel) return;
+      const cur = sel.value;
+      const opts = [...new Set(values.filter(Boolean))].sort();
+      sel.innerHTML = `<option value="">${allLabel}</option>` + opts.map(v => `<option value="${v}">${v}</option>`).join("");
+      if (opts.includes(cur)) sel.value = cur;
+    };
+    fill("otFilterPerson", list.map(o => o.userName), "All people");
+    fill("otFilterType", list.map(o => o.timeType), "All types");
+    fill("otFilterArea", list.map(o => o.areaName), "All areas");
+  },
+
+  renderAll() {
+    const el = document.getElementById("otAll");
+    if (!el) return;
+    const person = document.getElementById("otFilterPerson").value;
+    const type   = document.getElementById("otFilterType").value;
+    const area   = document.getElementById("otFilterArea").value;
+    const list = (overtimeAdminModule._allList || []).filter(o =>
+      (!person || o.userName === person) &&
+      (!type   || o.timeType === type) &&
+      (!area   || o.areaName === area));
+    if (!list.length) { el.innerHTML = `<p style="color:#94a3b8;">No overtime for this filter.</p>`; return; }
+    const paidTotal = list.filter(o => o.status === "Approved" && o.approvalType === "Paid").reduce((s, o) => s + Number(o.hours), 0);
+    const creditTotal = list.filter(o => o.status === "Approved" && o.approvalType === "Credit").reduce((s, o) => s + Number(o.hours), 0);
+    el.innerHTML = `
+      <div style="display:flex;gap:16px;font-size:12px;color:#475569;margin-bottom:8px;">
+        <span>Showing <b>${list.length}</b> entr${list.length===1?"y":"ies"}</span>
+        <span>Approved paid: <b>${paidTotal.toFixed(2)}h</b></span>
+        <span>Approved credit: <b>${creditTotal.toFixed(2)}h</b></span>
+      </div>
+      <div style="overflow-x:auto;">
+      <table style="width:100%;border-collapse:collapse;font-size:13px;white-space:nowrap;">
+        <thead><tr style="text-align:left;color:#64748b;">
+          <th style="padding:4px 8px;">Date</th><th style="padding:4px 8px;">Who</th>
+          <th style="padding:4px 8px;">Salary&nbsp;No</th>
+          <th style="padding:4px 8px;">Type</th><th style="padding:4px 8px;">Hours</th>
+          <th style="padding:4px 8px;">Pay&nbsp;£</th><th style="padding:4px 8px;">Area</th>
+          <th style="padding:4px 8px;">Charge</th>
+          <th style="padding:4px 8px;">Activity</th><th style="padding:4px 8px;">Reason</th>
+          <th style="padding:4px 8px;">Auth</th>
+          <th style="padding:4px 8px;">Status</th></tr></thead>
+        <tbody>${list.map(o => `<tr style="border-top:1px solid #f1f5f9;">
+          <td style="padding:4px 8px;">${otFmtDate(o.workDate)}</td>
+          <td style="padding:4px 8px;">${o.userName}</td>
+          <td style="padding:4px 8px;">${o.salaryNo || ""}</td>
+          <td style="padding:4px 8px;">${o.timeType || ""}</td>
+          <td style="padding:4px 8px;">${Number(o.hours).toFixed(2)}</td>
+          <td style="padding:4px 8px;">${o.pay != null ? Number(o.pay).toFixed(2) : ""}</td>
+          <td style="padding:4px 8px;">${o.areaName || ""}</td>
+          <td style="padding:4px 8px;">${o.chargeCode || ""}</td>
+          <td style="padding:4px 8px;">${o.activityName || ""}</td>
+          <td style="padding:4px 8px;white-space:normal;">${o.reason || ""}</td>
+          <td style="padding:4px 8px;">${o.auth || ""}</td>
+          <td style="padding:4px 8px;">${otStatusPill(o.status, o.approvalType)}</td>
+        </tr>`).join("")}</tbody></table></div>`;
+  },
+
+  // HR: Pay Hours accrued per person over a period, plus pay-by-area / pay-by-category pies
+  async loadPaySummary() {
+    const from = document.getElementById("otPayFrom").value;
+    const to   = document.getElementById("otPayTo").value;
+    const p = new URLSearchParams();
+    if (from) p.set("from", from);
+    if (to) p.set("to", to);
+    const tableEl = document.getElementById("otPayTable");
+    let s;
+    try { s = await apiRequest(`/api/overtime/pay-summary?${p.toString()}`); }
+    catch { if (tableEl) tableEl.innerHTML = `<p style="color:#c0392b;">Could not load pay hours.</p>`; return; }
+
+    const people = s.byPerson || [];
+    tableEl.innerHTML = people.length
+      ? `<table style="width:100%;border-collapse:collapse;font-size:13px;">
           <thead><tr style="text-align:left;color:#64748b;">
-            <th style="padding:4px 8px;">Date</th><th style="padding:4px 8px;">Who</th>
-            <th style="padding:4px 8px;">Salary&nbsp;No</th>
-            <th style="padding:4px 8px;">Type</th><th style="padding:4px 8px;">Hours</th>
-            <th style="padding:4px 8px;">Pay&nbsp;£</th><th style="padding:4px 8px;">Area</th>
-            <th style="padding:4px 8px;">Charge</th>
-            <th style="padding:4px 8px;">Activity</th><th style="padding:4px 8px;">Reason</th>
-            <th style="padding:4px 8px;">Auth</th>
-            <th style="padding:4px 8px;">Status</th></tr></thead>
-          <tbody>${list.map(o => `<tr style="border-top:1px solid #f1f5f9;">
-            <td style="padding:4px 8px;">${otFmtDate(o.workDate)}</td>
-            <td style="padding:4px 8px;">${o.userName}</td>
-            <td style="padding:4px 8px;">${o.salaryNo || ""}</td>
-            <td style="padding:4px 8px;">${o.timeType || ""}</td>
-            <td style="padding:4px 8px;">${Number(o.hours).toFixed(2)}</td>
-            <td style="padding:4px 8px;">${o.pay != null ? Number(o.pay).toFixed(2) : ""}</td>
-            <td style="padding:4px 8px;">${o.areaName || ""}</td>
-            <td style="padding:4px 8px;">${o.chargeCode || ""}</td>
-            <td style="padding:4px 8px;">${o.activityName || ""}</td>
-            <td style="padding:4px 8px;white-space:normal;">${o.reason || ""}</td>
-            <td style="padding:4px 8px;">${o.auth || ""}</td>
-            <td style="padding:4px 8px;">${otStatusPill(o.status, o.approvalType)}</td>
-          </tr>`).join("")}</tbody></table></div>`;
-    } catch { el.innerHTML = `<p style="color:#c0392b;">Could not load overtime.</p>`; }
+            <th style="padding:4px 8px;">Name</th><th style="padding:4px 8px;">Salary&nbsp;No</th>
+            <th style="padding:4px 8px;text-align:right;">Pay hours</th>
+            <th style="padding:4px 8px;text-align:right;">Pay £</th></tr></thead>
+          <tbody>${people.map(r => `<tr style="border-top:1px solid #f1f5f9;">
+            <td style="padding:4px 8px;">${r.name}</td>
+            <td style="padding:4px 8px;">${r.salaryNo || ""}</td>
+            <td style="padding:4px 8px;text-align:right;font-weight:700;">${Number(r.hours).toFixed(2)}</td>
+            <td style="padding:4px 8px;text-align:right;font-weight:800;color:#1e3a5f;">£${Number(r.pay).toLocaleString("en-GB",{minimumFractionDigits:2})}</td>
+          </tr>`).join("")}</tbody>
+          <tfoot><tr style="border-top:2px solid #e2e8f0;font-weight:800;">
+            <td style="padding:6px 8px;" colspan="2">Total</td>
+            <td style="padding:6px 8px;text-align:right;">${Number(s.totalHours).toFixed(2)}</td>
+            <td style="padding:6px 8px;text-align:right;color:#1e3a5f;">£${Number(s.totalPay).toLocaleString("en-GB",{minimumFractionDigits:2})}</td>
+          </tr></tfoot></table>`
+      : `<p style="color:#94a3b8;">No approved pay hours in this period.</p>`;
+
+    // Pies (pay £ by area / by category)
+    if (await otEnsureChart()) {
+      otPie("otPieArea", (s.byArea||[]).map(x => x.label), (s.byArea||[]).map(x => Number(x.pay)));
+      otPie("otPieCategory", (s.byCategory||[]).map(x => x.label), (s.byCategory||[]).map(x => Number(x.pay)));
+    }
   }
 };
 

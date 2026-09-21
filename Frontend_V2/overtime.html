@@ -46,6 +46,7 @@
   .btn.sec{background:var(--surface);color:var(--muted);border:1px solid var(--border);width:auto}
   .btn.credit{background:var(--credit)}
   .btn.bad{background:var(--bad)}
+  .linkbtn{background:none;border:none;color:var(--brand);font-weight:700;cursor:pointer;font-size:13px;font-family:var(--ui);text-decoration:underline;padding:6px}
   .msg{font-size:13px;margin-top:12px;min-height:18px}
   .msg.err{color:var(--bad)} .msg.ok{color:var(--ok)}
 
@@ -57,18 +58,24 @@
   }
   .top h1{margin:0;font-size:20px;font-weight:800}
   .top .who{font-size:14px;opacity:.9}
-  .wrap{max-width:900px;margin:0 auto;padding:20px 16px 60px}
+  /* Full page width */
+  .wrap{max-width:1600px;margin:0 auto;padding:20px 24px 60px}
   .card{background:var(--surface);border-radius:var(--radius);box-shadow:var(--shadow);padding:20px;margin-bottom:16px}
   .card h2{margin:0 0 14px;font-size:16px}
-  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
-  @media(max-width:640px){.grid2{grid-template-columns:1fr}}
+  /* Two-column work area: log (left) + calendar (right) */
+  .work-grid{display:grid;grid-template-columns:minmax(380px,460px) 1fr;gap:16px;align-items:start}
+  @media(max-width:960px){.work-grid{grid-template-columns:1fr}}
   textarea,select,input.f{
     width:100%;padding:11px 12px;font-size:15px;font-family:var(--ui);
-    border:2px solid var(--border);border-radius:10px;
+    border:2px solid var(--border);border-radius:10px;background:#fff;
   }
-  textarea:focus,input.f:focus{outline:none;border-color:var(--brand)}
+  textarea:focus,input.f:focus,select:focus{outline:none;border-color:var(--brand)}
   .lbl{display:block;font-size:13px;font-weight:700;color:var(--muted);margin-bottom:6px}
-  .balance{font-size:40px;font-weight:900;color:var(--brand)}
+  .dt-row{display:grid;grid-template-columns:1fr auto auto;gap:6px;align-items:center}
+  .dt-row .sep{color:var(--muted);font-weight:800;padding:0 2px}
+  .time-sel{min-width:64px;padding:11px 8px}
+  .balance{font-size:44px;font-weight:900;color:var(--brand);line-height:1}
+  .balance-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
   table{width:100%;border-collapse:collapse;font-size:14px}
   th{text-align:left;color:var(--muted);font-weight:700;padding:6px 8px;font-size:12px}
   td{padding:8px;border-top:1px solid var(--border)}
@@ -76,6 +83,11 @@
   .pill.ok{color:var(--ok);background:var(--ok-soft)}
   .pill.warn{color:var(--warn);background:var(--warn-soft)}
   .pill.bad{color:var(--bad);background:var(--bad-soft)}
+  details.ledger{margin-top:14px;border-top:1px solid var(--border);padding-top:10px}
+  details.ledger summary{cursor:pointer;font-weight:700;color:var(--brand);font-size:14px;list-style:none}
+  details.ledger summary::-webkit-details-marker{display:none}
+  details.ledger summary::before{content:"▸ ";color:var(--muted)}
+  details.ledger[open] summary::before{content:"▾ "}
   .toast{
     position:fixed;left:50%;bottom:30px;transform:translateX(-50%) translateY(140%);
     background:var(--text);color:#fff;padding:14px 28px;border-radius:12px;font-weight:700;
@@ -93,12 +105,28 @@
     <div class="brand">OT</div>
     <h1>Overtime</h1>
     <p>Shift engineering — sign in to log overtime and view your credit hours.</p>
+
+    <!-- Sign in -->
     <form id="loginForm">
       <div class="field"><label>Username</label><input id="username" autocomplete="username" required></div>
       <div class="field"><label>Password</label><input id="password" type="password" autocomplete="current-password" required></div>
       <button class="btn" type="submit">Sign in</button>
     </form>
     <div id="loginMsg" class="msg"></div>
+    <div style="margin-top:10px;"><button type="button" class="linkbtn" id="showChangePw">Change my password</button></div>
+
+    <!-- Change password (hidden by default) -->
+    <form id="changePwForm" class="hidden" style="margin-top:8px;">
+      <hr style="border:none;border-top:1px solid var(--border);margin:14px 0;">
+      <h1 style="font-size:16px;">Change password</h1>
+      <div class="field"><label>Username</label><input id="cpUsername" autocomplete="username" required></div>
+      <div class="field"><label>Current password</label><input id="cpCurrent" type="password" autocomplete="current-password" required></div>
+      <div class="field"><label>New password (min 6 chars)</label><input id="cpNew" type="password" autocomplete="new-password" required></div>
+      <div class="field"><label>Confirm new password</label><input id="cpConfirm" type="password" autocomplete="new-password" required></div>
+      <button class="btn credit" type="submit">Update password</button>
+      <div style="margin-top:8px;"><button type="button" class="linkbtn" id="hideChangePw">Back to sign in</button></div>
+      <div id="cpMsg" class="msg"></div>
+    </form>
   </div>
 </section>
 
@@ -113,20 +141,52 @@
   </div>
 
   <div class="wrap">
-    <div class="grid2">
+
+    <!-- Credit balance across the top -->
+    <div class="card">
+      <div class="balance-row">
+        <div>
+          <h2 style="margin:0 0 6px;">My credit balance</h2>
+          <div class="balance" id="balance">–</div>
+          <p style="color:var(--muted);font-size:13px;margin:6px 0 0;">Banked credit hours available to take as time off.</p>
+        </div>
+      </div>
+      <details class="ledger" id="ledgerBox">
+        <summary>Earned &amp; taken history</summary>
+        <div id="ledger" style="font-size:13px;margin-top:10px;"></div>
+      </details>
+    </div>
+
+    <!-- Work area: log (left) + calendar (right) -->
+    <div class="work-grid">
       <div class="card">
         <h2>Log overtime</h2>
         <form id="otForm">
           <div style="margin-bottom:12px;"><label class="lbl">Time type</label><select class="f" id="otTimeType" required></select></div>
-          <div style="margin-bottom:12px;"><label class="lbl">Start (date &amp; time)</label><input class="f" type="datetime-local" id="otStart" required></div>
-          <div style="margin-bottom:12px;"><label class="lbl">Finish (date &amp; time)</label><input class="f" type="datetime-local" id="otEnd" required></div>
+
+          <div style="margin-bottom:12px;">
+            <label class="lbl">Start — date &amp; time</label>
+            <div class="dt-row">
+              <input class="f" type="date" id="otStartDate" required>
+              <select class="f time-sel" id="otStartHour" aria-label="Start hour"></select>
+              <select class="f time-sel" id="otStartMin" aria-label="Start minute"></select>
+            </div>
+          </div>
+
+          <div style="margin-bottom:12px;">
+            <label class="lbl">Finish — date &amp; time</label>
+            <div class="dt-row">
+              <input class="f" type="date" id="otEndDate" required>
+              <select class="f time-sel" id="otEndHour" aria-label="Finish hour"></select>
+              <select class="f time-sel" id="otEndMin" aria-label="Finish minute"></select>
+            </div>
+          </div>
+
           <div style="margin-bottom:12px;padding:10px 12px;background:#f8fafc;border-radius:10px;font-size:14px;">
             Calculated hours: <strong id="otCalcHours" style="color:var(--brand);">—</strong>
           </div>
           <div style="margin-bottom:12px;"><label class="lbl">Area</label><select class="f" id="otArea" required></select></div>
-          <div style="margin-bottom:12px;"><label class="lbl">Charge code <span style="font-weight:400;color:var(--muted);">(optional)</span></label><input class="f" id="otChargeCode" placeholder="e.g. cost / charge code" list="otChargeCodeList"><datalist id="otChargeCodeList"></datalist></div>
           <div style="margin-bottom:12px;"><label class="lbl">Activity</label><select class="f" id="otActivity" required></select></div>
-          <div style="margin-bottom:12px;"><label class="lbl">Activity category</label><select class="f" id="otCategory" required></select></div>
           <div style="margin-bottom:12px;"><label class="lbl">Reason / notes</label><textarea id="otReason" rows="3" required placeholder="What was the overtime for?"></textarea></div>
           <button class="btn" type="submit">Submit for approval</button>
           <div id="otMsg" class="msg"></div>
@@ -134,30 +194,34 @@
       </div>
 
       <div class="card">
-        <h2>My credit balance</h2>
-        <div class="balance" id="balance">–</div>
-        <p style="color:var(--muted);font-size:13px;margin:2px 0 12px;">Banked credit hours available to take as time off.</p>
-        <div id="ledger" style="font-size:13px;"></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+          <h2 style="margin:0;">Calendar</h2>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <button class="btn sec" id="calPrev" style="padding:6px 12px;">‹</button>
+            <strong id="calLabel" style="min-width:150px;text-align:center;"></strong>
+            <button class="btn sec" id="calNext" style="padding:6px 12px;">›</button>
+          </div>
+        </div>
+        <div id="calLegend" style="display:flex;gap:12px;flex-wrap:wrap;margin:12px 0;font-size:12px;"></div>
+        <div id="calendar"></div>
       </div>
     </div>
 
+    <!-- My overtime + printable activity -->
     <div class="card">
-      <h2>My overtime</h2>
-      <div id="mine"></div>
-    </div>
-
-    <div class="card">
-      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-        <h2 style="margin:0;">Calendar</h2>
-        <div style="display:flex;align-items:center;gap:8px;">
-          <button class="btn sec" id="calPrev" style="padding:6px 12px;">‹</button>
-          <strong id="calLabel" style="min-width:150px;text-align:center;"></strong>
-          <button class="btn sec" id="calNext" style="padding:6px 12px;">›</button>
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+        <h2 style="margin:0;">My overtime</h2>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <span style="font-size:12px;color:var(--muted);">Print activity:</span>
+          <input class="f" type="date" id="myRepFrom" style="width:auto;padding:7px 9px;">
+          <span style="color:var(--muted);">→</span>
+          <input class="f" type="date" id="myRepTo" style="width:auto;padding:7px 9px;">
+          <button class="btn sec" id="myRepPdf" style="padding:8px 14px;">⬇ PDF</button>
         </div>
       </div>
-      <div id="calLegend" style="display:flex;gap:12px;flex-wrap:wrap;margin:12px 0;font-size:12px;"></div>
-      <div id="calendar"></div>
+      <div id="mine" style="margin-top:12px;"></div>
     </div>
+
   </div>
 </section>
 
@@ -173,18 +237,45 @@ const $ = id => document.getElementById(id);
 // Dropdown option lists for the overtime form
 const OT_AREAS = ["Engineering","Primary Coating","CR Plying","** ABSENT **","Fibre Forming","Shift/Swap","On Call (Elec)","Cover","Secondary Coating","CR Coating","Sickness Cover","Mixing","HSN Plying","Project","CR Twisting","Warehouse"];
 const OT_ACTIVITIES = ["Routine Maintenance","Breakdown Maintenance","Planned work (specify in notes)","** ABSENT **","Absent (Early Relief)","Absent (Loss Hours)","Meeting","Breakdown Maintenance (2x man job)","Health and Safety Activities","Project Work (specify in notes)","Breakdown Maintenance (3x man job)","Risk Assessment/SOP","Product change/conversion","Product change/conversion (2x man job)","Product change/conversion (3x man job)"];
-const OT_CATEGORIES = ["Routine Maintenance","Breakdown Maintenance","Planned work","** ABSENT **","Meeting","Health and Safety Activities","Project Work","Risk Assessment/SOP","Product change/conversion"];
 const OT_TIMETYPES = ["Pay Hours","Credit Hours","Cover Shift","Loss Hours","eot"];
 const OT_TT_COLOURS = {
   "Pay Hours":"#457b9d", "Credit Hours":"#2a9d8f", "Cover Shift":"#6a4c93",
   "Loss Hours":"#c0392b", "eot":"#e9a23b"
 };
+// Activity category is derived from the chosen activity (no longer captured on the form)
+const ACTIVITY_TO_CATEGORY = {
+  "Routine Maintenance":"Routine Maintenance",
+  "Breakdown Maintenance":"Breakdown Maintenance",
+  "Breakdown Maintenance (2x man job)":"Breakdown Maintenance",
+  "Breakdown Maintenance (3x man job)":"Breakdown Maintenance",
+  "Planned work (specify in notes)":"Planned work",
+  "Meeting":"Meeting",
+  "Health and Safety Activities":"Health and Safety Activities",
+  "Project Work (specify in notes)":"Project Work",
+  "Risk Assessment/SOP":"Risk Assessment/SOP",
+  "Product change/conversion":"Product change/conversion",
+  "Product change/conversion (2x man job)":"Product change/conversion",
+  "Product change/conversion (3x man job)":"Product change/conversion",
+  "** ABSENT **":"** ABSENT **",
+  "Absent (Early Relief)":"** ABSENT **",
+  "Absent (Loss Hours)":"** ABSENT **"
+};
+const deriveCategory = a => ACTIVITY_TO_CATEGORY[a] || a || "";
+
 let calMonth = new Date();   // current calendar month
 let myEntries = [];          // cache for the calendar
 
 function fillSelect(id, opts) {
   const el = document.getElementById(id);
   if (el) el.innerHTML = `<option value="">— select —</option>` + opts.map(o => `<option value="${o}">${o}</option>`).join("");
+}
+function fillTimeSelects() {
+  const hours = Array.from({length:24}, (_,h) => String(h).padStart(2,"0"));
+  const mins  = Array.from({length:12}, (_,m) => String(m*5).padStart(2,"0")); // 5-min steps
+  const hOpts = hours.map(h => `<option value="${h}">${h}</option>`).join("");
+  const mOpts = mins.map(m => `<option value="${m}">${m}</option>`).join("");
+  ["otStartHour","otEndHour"].forEach(id => { const el=$(id); if(el) el.innerHTML = hOpts; });
+  ["otStartMin","otEndMin"].forEach(id => { const el=$(id); if(el) el.innerHTML = mOpts; });
 }
 
 async function apiRequest(path, options = {}) {
@@ -208,6 +299,12 @@ function statusPill(s,t){
   const cls = s==="Approved" ? "ok" : s==="Rejected" ? "bad" : "warn";
   return `<span class="pill ${cls}">${label}</span>`;
 }
+// Build an ISO-ish local datetime string from a date input + hour/minute selects
+function combineDT(dateId, hourId, minId){
+  const d = $(dateId).value, h = $(hourId).value, m = $(minId).value;
+  if (!d) return "";
+  return `${d}T${h||"00"}:${m||"00"}`;
+}
 
 // ── Login ──
 $("loginForm").addEventListener("submit", async (e) => {
@@ -226,6 +323,35 @@ $("loginForm").addEventListener("submit", async (e) => {
   } catch (err) { msg.className = "msg err"; msg.textContent = err.message; }
 });
 
+// ── Change password (login screen) ──
+$("showChangePw").addEventListener("click", () => {
+  $("loginForm").classList.add("hidden");
+  $("showChangePw").classList.add("hidden");
+  $("changePwForm").classList.remove("hidden");
+  $("cpUsername").value = $("username").value.trim();
+});
+$("hideChangePw").addEventListener("click", () => {
+  $("changePwForm").classList.add("hidden");
+  $("loginForm").classList.remove("hidden");
+  $("showChangePw").classList.remove("hidden");
+});
+$("changePwForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const msg = $("cpMsg"); msg.textContent=""; msg.className="msg";
+  const nw = $("cpNew").value, cf = $("cpConfirm").value;
+  if (nw.length < 6) { msg.className="msg err"; msg.textContent="New password must be at least 6 characters."; return; }
+  if (nw !== cf)     { msg.className="msg err"; msg.textContent="New passwords do not match."; return; }
+  try {
+    const res = await apiRequest("/api/auth/change-password", {
+      method:"POST",
+      body: JSON.stringify({ username: $("cpUsername").value.trim(), currentPassword: $("cpCurrent").value, newPassword: nw })
+    });
+    msg.className="msg ok"; msg.textContent = res.message || "Password changed.";
+    $("changePwForm").reset();
+    setTimeout(() => $("hideChangePw").click(), 1200);
+  } catch (err) { msg.className="msg err"; msg.textContent = err.message; }
+});
+
 $("logoutBtn").addEventListener("click", () => {
   token = ""; user = null;
   localStorage.removeItem("ot_token"); localStorage.removeItem("ot_user");
@@ -240,20 +366,39 @@ function showApp() {
   fillSelect("otTimeType", OT_TIMETYPES);
   fillSelect("otArea", OT_AREAS);
   fillSelect("otActivity", OT_ACTIVITIES);
-  fillSelect("otCategory", OT_CATEGORIES);
+  fillTimeSelects();
+
+  // Default dates to today; sensible default times
+  const today = new Date().toISOString().slice(0,10);
+  $("otStartDate").value = today; $("otEndDate").value = today;
+  $("otStartHour").value = "06"; $("otStartMin").value = "00";
+  $("otEndHour").value = "08"; $("otEndMin").value = "00";
+  // Default the "print activity" range to the current month
+  const first = new Date(); first.setDate(1);
+  $("myRepFrom").value = first.toISOString().slice(0,10);
+  $("myRepTo").value = today;
+
   // Live hours calc
   const calc = () => {
-    const s = $("otStart").value, e = $("otEnd").value;
+    const s = combineDT("otStartDate","otStartHour","otStartMin");
+    const e = combineDT("otEndDate","otEndHour","otEndMin");
     if (s && e) {
       const mins = (new Date(e) - new Date(s)) / 60000;
       $("otCalcHours").textContent = mins > 0 ? `${(mins/60).toFixed(2)}h` : "check times";
     } else $("otCalcHours").textContent = "—";
   };
-  $("otStart").addEventListener("input", calc);
-  $("otEnd").addEventListener("input", calc);
+  ["otStartDate","otStartHour","otStartMin","otEndDate","otEndHour","otEndMin"].forEach(id => $(id).addEventListener("change", calc));
+  // When the start date changes, keep finish date in step (editable for overnight shifts)
+  $("otStartDate").addEventListener("change", () => { if (!$("otEndDate").value || $("otEndDate").value < $("otStartDate").value) $("otEndDate").value = $("otStartDate").value; calc(); });
+  calc();
+
   // Calendar nav
   $("calPrev").addEventListener("click", () => { calMonth.setMonth(calMonth.getMonth()-1); renderCalendar(); });
   $("calNext").addEventListener("click", () => { calMonth.setMonth(calMonth.getMonth()+1); renderCalendar(); });
+
+  // My activity PDF
+  $("myRepPdf").addEventListener("click", downloadMyReport);
+
   refresh();
 }
 
@@ -262,17 +407,17 @@ $("otForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const msg = $("otMsg"); msg.textContent = ""; msg.className = "msg";
   try {
+    const activity = $("otActivity").value;
     const payload = {
-      startDateTime: $("otStart").value,
-      endDateTime: $("otEnd").value,
+      startDateTime: combineDT("otStartDate","otStartHour","otStartMin"),
+      endDateTime: combineDT("otEndDate","otEndHour","otEndMin"),
       timeType: $("otTimeType").value,
       areaName: $("otArea").value,
-      chargeCode: $("otChargeCode").value.trim(),
-      activityName: $("otActivity").value,
-      activityCategory: $("otCategory").value,
+      activityName: activity,
+      activityCategory: deriveCategory(activity),
       reason: $("otReason").value.trim()
     };
-    if (!payload.startDateTime || !payload.endDateTime || !payload.timeType || !payload.reason || !payload.areaName || !payload.activityName || !payload.activityCategory) {
+    if (!payload.startDateTime || !payload.endDateTime || !payload.timeType || !payload.reason || !payload.areaName || !payload.activityName) {
       msg.className="msg err"; msg.textContent="All fields are required."; return;
     }
     if (new Date(payload.endDateTime) <= new Date(payload.startDateTime)) {
@@ -281,11 +426,38 @@ $("otForm").addEventListener("submit", async (e) => {
     const res = await apiRequest("/api/overtime/log", { method:"POST", body: JSON.stringify(payload) });
     toast(res.message || "Submitted for approval.");
     $("otForm").reset();
-    fillSelect("otTimeType", OT_TIMETYPES); fillSelect("otArea", OT_AREAS); fillSelect("otActivity", OT_ACTIVITIES); fillSelect("otCategory", OT_CATEGORIES);
+    fillSelect("otTimeType", OT_TIMETYPES); fillSelect("otArea", OT_AREAS); fillSelect("otActivity", OT_ACTIVITIES); fillTimeSelects();
+    const today = new Date().toISOString().slice(0,10);
+    $("otStartDate").value = today; $("otEndDate").value = today;
+    $("otStartHour").value = "06"; $("otStartMin").value = "00"; $("otEndHour").value = "08"; $("otEndMin").value = "00";
     $("otCalcHours").textContent = "—";
     refresh();
   } catch (err) { msg.className="msg err"; msg.textContent = err.message; }
 });
+
+// ── My activity PDF ──
+async function downloadMyReport() {
+  const from = $("myRepFrom").value, to = $("myRepTo").value;
+  const p = new URLSearchParams();
+  if (from) p.set("from", from);
+  if (to) p.set("to", to);
+  const btn = $("myRepPdf"); const orig = btn.textContent; btn.disabled = true; btn.textContent = "…";
+  try {
+    const res = await fetch(`${API_BASE}/api/overtime/my-report/pdf?${p.toString()}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {}
+    });
+    if (!res.ok) throw new Error(`Export failed (${res.status})`);
+    const blob = await res.blob();
+    const cd = res.headers.get("Content-Disposition") || "";
+    const m = cd.match(/filename="?([^"]+)"?/i);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = m ? m[1] : "My_Overtime.pdf";
+    document.body.appendChild(a); a.click(); a.remove();
+    URL.revokeObjectURL(url);
+  } catch (err) { toast(err.message, true); }
+  finally { btn.disabled = false; btn.textContent = orig; }
+}
 
 // ── Refresh my data ──
 async function refresh() {
@@ -338,10 +510,10 @@ function renderCalendar() {
   const startDow = (first.getDay()+6)%7; // Mon=0
   const daysIn = new Date(year, month+1, 0).getDate();
   const cells = [];
-  for (let i=0;i<startDow;i++) cells.push(`<div style="min-height:70px;"></div>`);
+  for (let i=0;i<startDow;i++) cells.push(`<div style="min-height:84px;"></div>`);
   for (let day=1; day<=daysIn; day++) {
     const items = byDay[day] || [];
-    cells.push(`<div style="min-height:70px;border:1px solid var(--border);border-radius:8px;padding:4px;overflow:hidden;">
+    cells.push(`<div style="min-height:84px;border:1px solid var(--border);border-radius:8px;padding:4px;overflow:hidden;">
       <div style="font-size:11px;font-weight:800;color:var(--muted);">${day}</div>
       ${items.map(o=>`<div title="${o.timeType} · ${Number(o.hours).toFixed(2)}h · ${o.areaName||""}" style="font-size:10px;color:#fff;background:${OT_TT_COLOURS[o.timeType]||"#94a3b8"};border-radius:4px;padding:1px 4px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${Number(o.hours).toFixed(1)}h ${o.timeType||""}</div>`).join("")}
     </div>`);

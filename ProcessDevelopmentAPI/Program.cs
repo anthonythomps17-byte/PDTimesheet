@@ -4426,6 +4426,121 @@ app.MapGet("/api/overtime/report/pdf", async (DateTime? from, DateTime? to, stri
     return Results.File(pdfBytes, "application/pdf", fileName);
 });
 
+// Engineer: PDF of MY OWN overtime activity over a period (for the individual to print)
+app.MapGet("/api/overtime/my-report/pdf", async (DateTime? from, DateTime? to, ClaimsPrincipal userClaims, AppDbContext db) =>
+{
+    var uid = GetCurrentUserId(userClaims) ?? 0;
+    if (uid <= 0) return Results.BadRequest(new { success = false, message = "No user." });
+
+    var rows = await OvertimeReporting.GetRowsAsync(db, from, to, null, uid);
+    var me = await db.Users.Where(u => u.UserId == uid).Select(u => new { u.FullName, u.SalaryNumber }).FirstOrDefaultAsync();
+
+    var navy = "#1e3a5f"; var teal = "#2a9d8f"; var grey = "#64748b";
+    decimal totalHours = rows.Sum(o => o.Hours);
+    string periodLabel = (from.HasValue || to.HasValue)
+        ? $"{(from.HasValue ? from.Value.ToString("dd MMM yyyy") : "start")} – {(to.HasValue ? to.Value.ToString("dd MMM yyyy") : "today")}"
+        : "All dates";
+
+    var pdfBytes = Document.Create(container =>
+    {
+        container.Page(page =>
+        {
+            page.Size(PageSizes.A4);
+            page.Margin(32);
+            page.DefaultTextStyle(x => x.FontSize(9).FontColor("#1e293b"));
+
+            page.Header().Column(col =>
+            {
+                col.Item().Text("My Overtime Activity").FontSize(16).Bold().FontColor(navy);
+                col.Item().Text($"{me?.FullName}{(string.IsNullOrWhiteSpace(me?.SalaryNumber) ? "" : $"  ·  #{me!.SalaryNumber}")}").FontColor(grey).FontSize(10);
+                col.Item().Text($"Period: {periodLabel}").FontColor(grey).FontSize(9);
+                col.Item().PaddingTop(2).Text($"{rows.Count} entries  ·  {totalHours:0.##} hours").FontColor(teal).Bold().FontSize(9);
+            });
+
+            page.Content().PaddingTop(8).Table(table =>
+            {
+                table.ColumnsDefinition(c =>
+                {
+                    c.ConstantColumn(58);   // date
+                    c.ConstantColumn(34);   // hours
+                    c.RelativeColumn(1);    // type
+                    c.RelativeColumn(1);    // area
+                    c.RelativeColumn(1.2f); // activity
+                    c.RelativeColumn(1.8f); // notes
+                    c.ConstantColumn(50);   // status
+                });
+                void H(string t) => table.Cell().Background(navy).Padding(3).Text(t).FontColor("#ffffff").Bold().FontSize(8);
+                H("Date"); H("Hrs"); H("Type"); H("Area"); H("Activity"); H("Notes"); H("Status");
+                bool alt = false;
+                foreach (var o in rows)
+                {
+                    var bg = alt ? "#f8fafc" : "#ffffff"; alt = !alt;
+                    void C(string? t) => table.Cell().Background(bg).Padding(3).Text(t ?? "").FontSize(8);
+                    C(o.WorkDate.ToString("dd/MM/yy"));
+                    C(o.Hours.ToString("0.##"));
+                    C(o.TimeType);
+                    C(o.AreaName);
+                    C(o.ActivityName);
+                    C(o.Reason);
+                    C(o.Status);
+                }
+            });
+
+            page.Footer().AlignRight().Text(t => {
+                t.Span($"Generated {DateTime.Now:dd MMM yyyy HH:mm}   ·   Page ").FontSize(7).FontColor(grey);
+                t.CurrentPageNumber().FontSize(7).FontColor(grey);
+                t.Span(" / ").FontSize(7).FontColor(grey);
+                t.TotalPages().FontSize(7).FontColor(grey);
+            });
+        });
+    }).GeneratePdf();
+
+    return Results.File(pdfBytes, "application/pdf", $"My_Overtime_{from:yyyyMMdd}_{to:yyyyMMdd}.pdf".Replace("00010101", "all"));
+});
+
+// Manager/HR: Pay Hours accrued per person + pay-hours splits by area and activity category
+app.MapGet("/api/overtime/pay-summary", async (DateTime? from, DateTime? to, AppDbContext db) =>
+{
+    var q = db.OvertimeEntries.Where(o => o.Status == "Approved" && o.TimeType == "Pay Hours");
+    if (from.HasValue) q = q.Where(o => o.WorkDate >= from.Value.Date);
+    if (to.HasValue)   q = q.Where(o => o.WorkDate <= to.Value.Date);
+    var entries = await q.ToListAsync();
+
+    var users = await db.Users.ToListAsync();
+    var rateById = users.ToDictionary(u => u.UserId, u => u.HourlyRate ?? 0m);
+    var nameById = users.ToDictionary(u => u.UserId, u => u.FullName);
+    var salaryById = users.ToDictionary(u => u.UserId, u => u.SalaryNumber);
+
+    // Pay for a row: use the stored snapshot, else fall back to hours × current rate
+    decimal PayOf(OvertimeEntry e) => e.Pay ?? decimal.Round(e.Hours * (rateById.TryGetValue(e.UserId, out var r) ? r : 0m), 2);
+
+    var byPerson = entries.GroupBy(e => e.UserId)
+        .Select(g => new {
+            userId = g.Key,
+            name = nameById.TryGetValue(g.Key, out var n) ? n : "—",
+            salaryNo = salaryById.TryGetValue(g.Key, out var s) ? s : null,
+            hours = decimal.Round(g.Sum(e => e.Hours), 2),
+            pay = decimal.Round(g.Sum(PayOf), 2)
+        })
+        .OrderByDescending(x => x.pay).ToList();
+
+    var byArea = entries.Where(e => !string.IsNullOrWhiteSpace(e.AreaName))
+        .GroupBy(e => e.AreaName!)
+        .Select(g => new { label = g.Key, pay = decimal.Round(g.Sum(PayOf), 2) })
+        .OrderByDescending(x => x.pay).ToList();
+
+    var byCategory = entries.Where(e => !string.IsNullOrWhiteSpace(e.ActivityCategory))
+        .GroupBy(e => e.ActivityCategory!)
+        .Select(g => new { label = g.Key, pay = decimal.Round(g.Sum(PayOf), 2) })
+        .OrderByDescending(x => x.pay).ToList();
+
+    return Results.Ok(new {
+        totalPay = decimal.Round(byPerson.Sum(x => x.pay), 2),
+        totalHours = decimal.Round(byPerson.Sum(x => x.hours), 2),
+        byPerson, byArea, byCategory
+    });
+});
+
 app.Run();
 
 // Derive UK financial year (April–March) label from a date, e.g. 2026/27
@@ -4927,11 +5042,12 @@ public class OvertimeReportRow
 
 public static class OvertimeReporting
 {
-    // Shared filtered query used by both the Excel and PDF exports
+    // Shared filtered query used by the Excel / PDF exports and the per-user report
     public static async Task<List<OvertimeReportRow>> GetRowsAsync(
-        AppDbContext db, DateTime? from, DateTime? to, string? status)
+        AppDbContext db, DateTime? from, DateTime? to, string? status, int? userId = null)
     {
         var q = db.OvertimeEntries.AsQueryable();
+        if (userId.HasValue) q = q.Where(o => o.UserId == userId.Value);
         if (from.HasValue) q = q.Where(o => o.WorkDate >= from.Value.Date);
         if (to.HasValue)   q = q.Where(o => o.WorkDate <= to.Value.Date);
         if (!string.IsNullOrWhiteSpace(status)) q = q.Where(o => o.Status == status);
