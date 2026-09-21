@@ -4219,29 +4219,33 @@ app.MapGet("/api/overtime/stats", async (DateTime? from, DateTime? to, AppDbCont
     var rateById = users.ToDictionary(u => u.UserId, u => u.HourlyRate ?? 0m);
     var nameById = users.ToDictionary(u => u.UserId, u => u.FullName);
 
-    var totalHours = entries.Sum(e => e.Hours);
+    // "Worked" hours exclude Loss Hours — those are time taken back against
+    // the credit bank, not overtime worked, so they must not inflate the totals.
+    var worked = entries.Where(e => (e.TimeType ?? "").Trim() != "Loss Hours").ToList();
 
-    var topPerson = entries.GroupBy(e => e.UserId)
+    var totalHours = worked.Sum(e => e.Hours);
+
+    var topPerson = worked.GroupBy(e => e.UserId)
         .Select(g => new { UserId = g.Key, Hours = g.Sum(e => e.Hours) })
         .OrderByDescending(x => x.Hours).FirstOrDefault();
 
     // Cost = Pay Hours only × person's stored rate
-    var totalCost = entries.Where(e => e.TimeType == "Pay Hours")
+    var totalCost = worked.Where(e => e.TimeType == "Pay Hours")
         .Sum(e => e.Hours * (rateById.TryGetValue(e.UserId, out var r) ? r : 0m));
 
-    var biggestArea = entries.Where(e => !string.IsNullOrWhiteSpace(e.AreaName))
+    var biggestArea = worked.Where(e => !string.IsNullOrWhiteSpace(e.AreaName))
         .GroupBy(e => e.AreaName!)
         .Select(g => new { Area = g.Key, Hours = g.Sum(e => e.Hours) })
         .OrderByDescending(x => x.Hours).FirstOrDefault();
 
-    // Breakdown by time type
+    // Breakdown by time type — keep every type (incl. Loss Hours) for visibility
     var byType = entries.GroupBy(e => e.TimeType ?? "—")
         .Select(g => new { TimeType = g.Key, Hours = decimal.Round(g.Sum(e => e.Hours), 2) })
         .OrderByDescending(x => x.Hours).ToList();
 
     return Results.Ok(new {
         totalHours = decimal.Round(totalHours, 2),
-        entryCount = entries.Count,
+        entryCount = worked.Count,
         topPerson = topPerson == null ? null : new { name = nameById.TryGetValue(topPerson.UserId, out var n) ? n : "—", hours = decimal.Round(topPerson.Hours, 2) },
         totalCost = decimal.Round(totalCost, 2),
         biggestArea = biggestArea == null ? null : new { area = biggestArea.Area, hours = decimal.Round(biggestArea.Hours, 2) },
