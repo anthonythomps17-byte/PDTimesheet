@@ -195,16 +195,21 @@ public class AppDbContext : DbContext
             entity.ToTable("OvertimeEntries", "overtime");
             entity.HasKey(e => e.OvertimeEntryId);
             entity.Property(e => e.Hours).HasPrecision(18, 2);
+            entity.Property(e => e.HourlyRate).HasPrecision(18, 2);
+            entity.Property(e => e.Pay).HasPrecision(18, 2);
             entity.Property(e => e.Reason).HasMaxLength(1000);
             entity.Property(e => e.Status).HasMaxLength(20);
             entity.Property(e => e.ApprovalType).HasMaxLength(20);
             entity.Property(e => e.RejectionReason).HasMaxLength(1000);
             entity.Property(e => e.AreaName).HasMaxLength(100);
+            entity.Property(e => e.ChargeCode).HasMaxLength(50);
             entity.Property(e => e.TimeType).HasMaxLength(50);
             entity.Property(e => e.ActivityName).HasMaxLength(150);
             entity.Property(e => e.ActivityCategory).HasMaxLength(100);
+            entity.Property(e => e.Auth).HasMaxLength(100);
             entity.HasIndex(e => e.UserId);
             entity.HasIndex(e => e.Status);
+            entity.HasIndex(e => e.WorkDate);
         });
 
         modelBuilder.Entity<CreditLedgerEntry>(entity =>
@@ -488,15 +493,22 @@ public class OvertimeEntry
     public decimal Hours { get; set; }
     public string? TimeType { get; set; }
     public string? AreaName { get; set; }
+    public string? ChargeCode { get; set; }            // charge / cost code (from spreadsheet)
     public string? ActivityName { get; set; }
     public string? ActivityCategory { get; set; }
-    public string Reason { get; set; } = "";
+    public string Reason { get; set; } = "";           // "Notes" in the spreadsheet
+    public decimal? HourlyRate { get; set; }           // rate snapshot at time of logging
+    public decimal? Pay { get; set; }                  // Hours * HourlyRate (snapshot)
+    public string? Auth { get; set; }                  // authoriser (set to approver on approval)
     public string Status { get; set; } = "Pending";   // Pending / Approved / Rejected
     public string? ApprovalType { get; set; }          // Paid / Credit (null until approved)
     public int? ApprovedByUserId { get; set; }
     public DateTime? ApprovedAt { get; set; }
     public string? RejectionReason { get; set; }
+    public int? CreatedByUserId { get; set; }          // audit: who logged it
     public DateTime CreatedAt { get; set; }
+    public int? LastUpdatedByUserId { get; set; }      // audit: who last changed it
+    public DateTime? LastUpdatedAt { get; set; }
 }
 
 public class CreditLedgerEntry

@@ -152,6 +152,8 @@ const overtimeAdminModule = {
               <option value="Rejected">Rejected</option>
             </select>
             <button type="button" id="otFilterBtn" class="secondary-btn">Filter</button>
+            <button type="button" id="otExportXlsx" class="secondary-btn" title="Download the filtered overtime as Excel">⬇ Excel</button>
+            <button type="button" id="otExportPdf" class="secondary-btn" title="Download the filtered overtime as PDF">⬇ PDF</button>
           </div>
         </div>
         <div id="otAll" style="margin-top:10px;"></div>
@@ -166,7 +168,43 @@ const overtimeAdminModule = {
     document.getElementById("otStatBtn").addEventListener("click", () => overtimeAdminModule.loadStats());
 
     document.getElementById("otFilterBtn").addEventListener("click", () => overtimeAdminModule.loadAll());
+    document.getElementById("otExportXlsx").addEventListener("click", () => overtimeAdminModule.exportReport("excel"));
+    document.getElementById("otExportPdf").addEventListener("click", () => overtimeAdminModule.exportReport("pdf"));
     await Promise.all([overtimeAdminModule.loadStats(), overtimeAdminModule.loadPending(), overtimeAdminModule.loadBalances(), overtimeAdminModule.loadAll()]);
+  },
+
+  // Download the current filtered overtime as an Excel or PDF file.
+  // File downloads need the auth header, so we fetch a blob rather than navigating.
+  async exportReport(format) {
+    const from = document.getElementById("otFilterFrom").value;
+    const to   = document.getElementById("otFilterTo").value;
+    const status = document.getElementById("otFilterStatus").value;
+    const p = new URLSearchParams();
+    if (from) p.set("from", from);
+    if (to) p.set("to", to);
+    if (status) p.set("status", status);
+    const btn = document.getElementById(format === "excel" ? "otExportXlsx" : "otExportPdf");
+    const original = btn ? btn.textContent : "";
+    if (btn) { btn.disabled = true; btn.textContent = "…"; }
+    try {
+      const res = await fetch(`${API_BASE}/api/overtime/report/${format}?${p.toString()}`, {
+        headers: apiState && apiState.token ? { Authorization: `Bearer ${apiState.token}` } : {}
+      });
+      if (!res.ok) throw new Error(`Export failed (${res.status})`);
+      const blob = await res.blob();
+      const cd = res.headers.get("Content-Disposition") || "";
+      const m = cd.match(/filename="?([^"]+)"?/i);
+      const fname = m ? m[1] : `Overtime.${format === "excel" ? "xlsx" : "pdf"}`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = fname;
+      document.body.appendChild(a); a.click(); a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      if (typeof showToast === "function") showToast(err.message, "error"); else alert(err.message);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = original; }
+    }
   },
 
   async loadStats() {
@@ -205,9 +243,9 @@ const overtimeAdminModule = {
       el.innerHTML = list.map(o => `
         <div style="border:1px solid #e2e8f0;border-radius:12px;padding:12px;margin-bottom:10px;">
           <div style="display:flex;justify-content:space-between;font-weight:800;">
-            <span>${o.userName}</span><span>${Number(o.hours).toFixed(2)}h · ${otFmtDate(o.workDate)}</span>
+            <span>${o.userName}${o.salaryNo ? ` <span style="font-weight:400;color:#94a3b8;">#${o.salaryNo}</span>` : ""}</span><span>${Number(o.hours).toFixed(2)}h · ${otFmtDate(o.workDate)}</span>
           </div>
-          <div style="font-size:12px;color:#64748b;margin:4px 0;">${[o.timeType, o.areaName, o.activityName].filter(Boolean).join(" · ")}</div>
+          <div style="font-size:12px;color:#64748b;margin:4px 0;">${[o.timeType, o.areaName, o.chargeCode, o.activityName].filter(Boolean).join(" · ")}${o.pay != null ? ` · £${Number(o.pay).toFixed(2)}` : ""}</div>
           <p style="color:#475569;font-size:13px;margin:6px 0;">${o.reason || ""}</p>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             <button class="primary-btn" style="font-size:12px;padding:4px 16px;" data-ot-approve="${o.overtimeEntryId}">Approve</button>
@@ -269,22 +307,31 @@ const overtimeAdminModule = {
           <span>Approved paid: <b>${paidTotal.toFixed(2)}h</b></span>
           <span>Approved credit: <b>${creditTotal.toFixed(2)}h</b></span>
         </div>
-        <table style="width:100%;border-collapse:collapse;font-size:13px;">
+        <div style="overflow-x:auto;">
+        <table style="width:100%;border-collapse:collapse;font-size:13px;white-space:nowrap;">
           <thead><tr style="text-align:left;color:#64748b;">
             <th style="padding:4px 8px;">Date</th><th style="padding:4px 8px;">Who</th>
-            <th style="padding:4px 8px;">Type</th><th style="padding:4px 8px;">Hours</th><th style="padding:4px 8px;">Area</th>
+            <th style="padding:4px 8px;">Salary&nbsp;No</th>
+            <th style="padding:4px 8px;">Type</th><th style="padding:4px 8px;">Hours</th>
+            <th style="padding:4px 8px;">Pay&nbsp;£</th><th style="padding:4px 8px;">Area</th>
+            <th style="padding:4px 8px;">Charge</th>
             <th style="padding:4px 8px;">Activity</th><th style="padding:4px 8px;">Reason</th>
+            <th style="padding:4px 8px;">Auth</th>
             <th style="padding:4px 8px;">Status</th></tr></thead>
           <tbody>${list.map(o => `<tr style="border-top:1px solid #f1f5f9;">
             <td style="padding:4px 8px;">${otFmtDate(o.workDate)}</td>
             <td style="padding:4px 8px;">${o.userName}</td>
+            <td style="padding:4px 8px;">${o.salaryNo || ""}</td>
             <td style="padding:4px 8px;">${o.timeType || ""}</td>
             <td style="padding:4px 8px;">${Number(o.hours).toFixed(2)}</td>
+            <td style="padding:4px 8px;">${o.pay != null ? Number(o.pay).toFixed(2) : ""}</td>
             <td style="padding:4px 8px;">${o.areaName || ""}</td>
+            <td style="padding:4px 8px;">${o.chargeCode || ""}</td>
             <td style="padding:4px 8px;">${o.activityName || ""}</td>
-            <td style="padding:4px 8px;">${o.reason || ""}</td>
+            <td style="padding:4px 8px;white-space:normal;">${o.reason || ""}</td>
+            <td style="padding:4px 8px;">${o.auth || ""}</td>
             <td style="padding:4px 8px;">${otStatusPill(o.status, o.approvalType)}</td>
-          </tr>`).join("")}</tbody></table>`;
+          </tr>`).join("")}</tbody></table></div>`;
     } catch { el.innerHTML = `<p style="color:#c0392b;">Could not load overtime.</p>`; }
   }
 };

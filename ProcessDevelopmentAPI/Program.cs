@@ -23,7 +23,8 @@ builder.Services.AddCors(options =>
     {
         policy.AllowAnyOrigin()
             .AllowAnyHeader()
-            .AllowAnyMethod();
+            .AllowAnyMethod()
+            .WithExposedHeaders("Content-Disposition");  // let the frontend read export filenames
     });
 });
 
@@ -4041,6 +4042,10 @@ app.MapPost("/api/overtime/log", async (OvertimeLogRequest request, ClaimsPrinci
     if (hours <= 0) return Results.BadRequest(new { success = false, message = "Hours must be greater than zero." });
     if (string.IsNullOrWhiteSpace(request.Reason)) return Results.BadRequest(new { success = false, message = "A reason is required." });
 
+    // Snapshot the person's rate at time of logging so historical Pay stays correct if rates change later
+    var rate = await db.Users.Where(u => u.UserId == uid).Select(u => u.HourlyRate).FirstOrDefaultAsync();
+    var now = DateTime.UtcNow;
+
     var entry = new OvertimeEntry
     {
         UserId = uid,
@@ -4050,11 +4055,17 @@ app.MapPost("/api/overtime/log", async (OvertimeLogRequest request, ClaimsPrinci
         Hours = hours,
         TimeType = request.TimeType,
         AreaName = request.AreaName,
+        ChargeCode = string.IsNullOrWhiteSpace(request.ChargeCode) ? null : request.ChargeCode.Trim(),
         ActivityName = request.ActivityName,
         ActivityCategory = request.ActivityCategory,
         Reason = request.Reason.Trim(),
+        HourlyRate = rate,
+        Pay = rate.HasValue ? decimal.Round(hours * rate.Value, 2) : (decimal?)null,
         Status = "Pending",
-        CreatedAt = DateTime.UtcNow
+        CreatedByUserId = uid,
+        CreatedAt = now,
+        LastUpdatedByUserId = uid,
+        LastUpdatedAt = now
     };
     db.OvertimeEntries.Add(entry);
     await db.SaveChangesAsync();
@@ -4070,8 +4081,9 @@ app.MapGet("/api/overtime/mine", async (ClaimsPrincipal userClaims, AppDbContext
         .Select(o => new {
             o.OvertimeEntryId, o.WorkDate, o.Hours, o.Reason,
             o.TimeType, o.StartDateTime, o.EndDateTime,
-            o.AreaName, o.ActivityName, o.ActivityCategory,
-            o.Status, o.ApprovalType, o.RejectionReason, o.ApprovedAt
+            o.AreaName, o.ChargeCode, o.ActivityName, o.ActivityCategory,
+            o.HourlyRate, o.Pay,
+            o.Status, o.ApprovalType, o.Auth, o.RejectionReason, o.ApprovedAt
         }).ToListAsync();
     return Results.Ok(list);
 });
@@ -4093,9 +4105,11 @@ app.MapGet("/api/overtime/pending", async (AppDbContext db) =>
 {
     var list = await db.OvertimeEntries.Where(o => o.Status == "Pending")
         .Join(db.Users, o => o.UserId, u => u.UserId, (o, u) => new {
-            o.OvertimeEntryId, o.UserId, UserName = u.FullName,
+            o.OvertimeEntryId, o.UserId, UserName = u.FullName, SalaryNo = u.SalaryNumber,
             o.WorkDate, o.Hours, o.Reason,
-            o.TimeType, o.StartDateTime, o.EndDateTime, o.AreaName, o.ActivityName, o.ActivityCategory, o.CreatedAt
+            o.TimeType, o.StartDateTime, o.EndDateTime,
+            o.AreaName, o.ChargeCode, o.ActivityName, o.ActivityCategory,
+            o.HourlyRate, o.Pay, o.CreatedAt
         })
         .OrderBy(o => o.WorkDate).ToListAsync();
     return Results.Ok(list);
@@ -4110,12 +4124,12 @@ app.MapGet("/api/overtime/all", async (DateTime? from, DateTime? to, string? sta
     if (!string.IsNullOrWhiteSpace(status)) q = q.Where(o => o.Status == status);
     var list = await q
         .Join(db.Users, o => o.UserId, u => u.UserId, (o, u) => new {
-            o.OvertimeEntryId, o.UserId, UserName = u.FullName,
+            o.OvertimeEntryId, o.UserId, UserName = u.FullName, SalaryNo = u.SalaryNumber,
             o.WorkDate, o.Hours, o.Reason,
             o.TimeType, o.StartDateTime, o.EndDateTime,
-            o.TimeType, o.StartDateTime, o.EndDateTime,
-            o.AreaName, o.ActivityName, o.ActivityCategory,
-            o.Status, o.ApprovalType, o.RejectionReason, o.ApprovedAt, o.CreatedAt
+            o.AreaName, o.ChargeCode, o.ActivityName, o.ActivityCategory,
+            o.HourlyRate, o.Pay,
+            o.Status, o.ApprovalType, o.Auth, o.RejectionReason, o.ApprovedAt, o.CreatedAt
         })
         .OrderByDescending(o => o.WorkDate).ThenByDescending(o => o.OvertimeEntryId)
         .ToListAsync();
@@ -4130,13 +4144,19 @@ app.MapPost("/api/overtime/decide", async (OvertimeDecisionRequest request, Clai
     if (entry == null) return Results.NotFound(new { success = false, message = "Overtime entry not found." });
     if (entry.Status != "Pending") return Results.BadRequest(new { success = false, message = "This entry has already been decided." });
 
+    var approverName = await db.Users.Where(u => u.UserId == approverId).Select(u => u.FullName).FirstOrDefaultAsync();
+    var nowUtc = DateTime.UtcNow;
+
     var decision = (request.Decision ?? "").Trim().ToLower();
     if (decision == "reject")
     {
         entry.Status = "Rejected";
         entry.RejectionReason = request.RejectionReason?.Trim();
         entry.ApprovedByUserId = approverId;
-        entry.ApprovedAt = DateTime.UtcNow;
+        entry.ApprovedAt = nowUtc;
+        entry.Auth = approverName;
+        entry.LastUpdatedByUserId = approverId;
+        entry.LastUpdatedAt = nowUtc;
         await db.SaveChangesAsync();
         return Results.Ok(new { success = true, message = "Overtime rejected." });
     }
@@ -4148,7 +4168,10 @@ app.MapPost("/api/overtime/decide", async (OvertimeDecisionRequest request, Clai
     //   eot / anything else        → recorded only, no ledger
     entry.Status = "Approved";
     entry.ApprovedByUserId = approverId;
-    entry.ApprovedAt = DateTime.UtcNow;
+    entry.ApprovedAt = nowUtc;
+    entry.Auth = approverName;
+    entry.LastUpdatedByUserId = approverId;
+    entry.LastUpdatedAt = nowUtc;
 
     var tt = (entry.TimeType ?? "").Trim();
     if (tt == "Credit Hours" || tt == "Cover Shift")
@@ -4261,6 +4284,142 @@ app.MapPost("/api/overtime/adjust-credit", async (CreditAdjustRequest request, C
     });
     await db.SaveChangesAsync();
     return Results.Ok(new { success = true, message = "Credit adjusted." });
+});
+
+// Manager: export overtime as an Excel workbook (columns mirror the legacy spreadsheet)
+app.MapGet("/api/overtime/report/excel", async (DateTime? from, DateTime? to, string? status, AppDbContext db) =>
+{
+    var rows = await OvertimeReporting.GetRowsAsync(db, from, to, status);
+
+    using var wb = new ClosedXML.Excel.XLWorkbook();
+    var ws = wb.Worksheets.Add("Overtime");
+
+    string[] headers = {
+        "Start Date","Start DateTime","End DateTime","Hours","Hourly Rate","Pay",
+        "Time Type","Area","Charge Code","Activity","Activity Category","Notes",
+        "Auth","Full Name","Salary No","Status","YearMonth"
+    };
+    for (int c = 0; c < headers.Length; c++)
+    {
+        var cell = ws.Cell(1, c + 1);
+        cell.Value = headers[c];
+        cell.Style.Font.Bold = true;
+        cell.Style.Fill.BackgroundColor = ClosedXML.Excel.XLColor.FromHtml("#1e3a5f");
+        cell.Style.Font.FontColor = ClosedXML.Excel.XLColor.White;
+    }
+
+    int r = 2;
+    foreach (var o in rows)
+    {
+        ws.Cell(r, 1).Value = o.WorkDate;                 ws.Cell(r, 1).Style.DateFormat.Format = "dd/mm/yyyy";
+        if (o.StartDateTime.HasValue) { ws.Cell(r, 2).Value = o.StartDateTime.Value; ws.Cell(r, 2).Style.DateFormat.Format = "dd/mm/yyyy hh:mm"; }
+        if (o.EndDateTime.HasValue)   { ws.Cell(r, 3).Value = o.EndDateTime.Value;   ws.Cell(r, 3).Style.DateFormat.Format = "dd/mm/yyyy hh:mm"; }
+        ws.Cell(r, 4).Value = o.Hours;
+        if (o.HourlyRate.HasValue) ws.Cell(r, 5).Value = o.HourlyRate.Value;
+        if (o.Pay.HasValue)        ws.Cell(r, 6).Value = o.Pay.Value;
+        ws.Cell(r, 7).Value = o.TimeType ?? "";
+        ws.Cell(r, 8).Value = o.AreaName ?? "";
+        ws.Cell(r, 9).Value = o.ChargeCode ?? "";
+        ws.Cell(r, 10).Value = o.ActivityName ?? "";
+        ws.Cell(r, 11).Value = o.ActivityCategory ?? "";
+        ws.Cell(r, 12).Value = o.Reason ?? "";
+        ws.Cell(r, 13).Value = o.Auth ?? "";
+        ws.Cell(r, 14).Value = o.FullName ?? "";
+        ws.Cell(r, 15).Value = o.SalaryNo ?? "";
+        ws.Cell(r, 16).Value = o.Status ?? "";
+        ws.Cell(r, 17).Value = o.WorkDate.ToString("yyyy-MM");
+        r++;
+    }
+
+    ws.Cell(1, 5).WorksheetColumn().Style.NumberFormat.Format = "0.00";
+    ws.Cell(1, 6).WorksheetColumn().Style.NumberFormat.Format = "0.00";
+    ws.Range(1, 1, 1, headers.Length).SetAutoFilter();
+    ws.SheetView.FreezeRows(1);
+    ws.Columns().AdjustToContents();
+
+    using var ms = new MemoryStream();
+    wb.SaveAs(ms);
+    var fileName = $"Overtime_{from:yyyyMMdd}_{to:yyyyMMdd}.xlsx".Replace("00010101", "all");
+    return Results.File(ms.ToArray(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName);
+});
+
+// Manager: export overtime as a PDF report (summary + detail table)
+app.MapGet("/api/overtime/report/pdf", async (DateTime? from, DateTime? to, string? status, AppDbContext db) =>
+{
+    var rows = await OvertimeReporting.GetRowsAsync(db, from, to, status);
+
+    var navy = "#1e3a5f"; var teal = "#2a9d8f"; var grey = "#64748b";
+    decimal totalHours = rows.Sum(o => o.Hours);
+    decimal totalPay = rows.Where(o => o.Pay.HasValue).Sum(o => o.Pay!.Value);
+    string periodLabel = (from.HasValue || to.HasValue)
+        ? $"{(from.HasValue ? from.Value.ToString("dd MMM yyyy") : "start")} – {(to.HasValue ? to.Value.ToString("dd MMM yyyy") : "today")}"
+        : "All dates";
+
+    var pdfBytes = Document.Create(container =>
+    {
+        container.Page(page =>
+        {
+            page.Size(PageSizes.A4.Landscape());
+            page.Margin(28);
+            page.DefaultTextStyle(x => x.FontSize(8).FontColor("#1e293b"));
+
+            page.Header().Column(col =>
+            {
+                col.Item().Text("Overtime Report").FontSize(16).Bold().FontColor(navy);
+                col.Item().Text($"Period: {periodLabel}{(string.IsNullOrWhiteSpace(status) ? "" : $"  ·  Status: {status}")}").FontColor(grey).FontSize(9);
+                col.Item().PaddingTop(2).Text($"{rows.Count} entries  ·  {totalHours:0.##} hours  ·  £{totalPay:#,##0.00} pay").FontColor(teal).Bold().FontSize(9);
+            });
+
+            page.Content().PaddingTop(8).Table(table =>
+            {
+                table.ColumnsDefinition(c =>
+                {
+                    c.ConstantColumn(52);  // date
+                    c.RelativeColumn(1.4f); // name
+                    c.ConstantColumn(30);  // hours
+                    c.ConstantColumn(40);  // pay
+                    c.RelativeColumn(1);   // time type
+                    c.RelativeColumn(1);   // area
+                    c.RelativeColumn(1.2f);// activity
+                    c.RelativeColumn(1.6f);// notes
+                    c.RelativeColumn(0.8f);// auth
+                    c.ConstantColumn(46);  // status
+                });
+
+                void H(string t) => table.Cell().Background(navy).Padding(3).Text(t).FontColor("#ffffff").Bold().FontSize(7.5f);
+                H("Date"); H("Name"); H("Hrs"); H("Pay £"); H("Type"); H("Area"); H("Activity"); H("Notes"); H("Auth"); H("Status");
+
+                bool alt = false;
+                foreach (var o in rows)
+                {
+                    var bg = alt ? "#f8fafc" : "#ffffff"; alt = !alt;
+                    void C(string? t) => table.Cell().Background(bg).Padding(3).Text(t ?? "").FontSize(7.5f);
+                    C(o.WorkDate.ToString("dd/MM/yy"));
+                    C(o.FullName);
+                    C(o.Hours.ToString("0.##"));
+                    C(o.Pay.HasValue ? o.Pay.Value.ToString("0.00") : "");
+                    C(o.TimeType);
+                    C(o.AreaName);
+                    C(o.ActivityName);
+                    C(o.Reason);
+                    C(o.Auth);
+                    C(o.Status);
+                }
+            });
+
+            page.Footer().AlignRight().Text(t => {
+                t.Span("Generated ").FontSize(7).FontColor(grey);
+                t.Span($"{DateTime.Now:dd MMM yyyy HH:mm}").FontSize(7).FontColor(grey);
+                t.Span("   ·   Page ").FontSize(7).FontColor(grey);
+                t.CurrentPageNumber().FontSize(7).FontColor(grey);
+                t.Span(" / ").FontSize(7).FontColor(grey);
+                t.TotalPages().FontSize(7).FontColor(grey);
+            });
+        });
+    }).GeneratePdf();
+
+    var fileName = $"Overtime_{from:yyyyMMdd}_{to:yyyyMMdd}.pdf".Replace("00010101", "all");
+    return Results.File(pdfBytes, "application/pdf", fileName);
 });
 
 app.Run();
@@ -4719,6 +4878,7 @@ public class OvertimeLogRequest
     public decimal Hours { get; set; }
     public string? TimeType { get; set; }
     public string? AreaName { get; set; }
+    public string? ChargeCode { get; set; }
     public string? ActivityName { get; set; }
     public string? ActivityCategory { get; set; }
     public string Reason { get; set; } = "";
@@ -4738,6 +4898,63 @@ public class CreditAdjustRequest
     public string? EntryType { get; set; }       // Taken / Adjustment
     public decimal Hours { get; set; }
     public string? Notes { get; set; }
+}
+
+// One flat overtime row for reporting/export (mirrors the legacy spreadsheet columns)
+public class OvertimeReportRow
+{
+    public DateTime WorkDate { get; set; }
+    public DateTime? StartDateTime { get; set; }
+    public DateTime? EndDateTime { get; set; }
+    public decimal Hours { get; set; }
+    public decimal? HourlyRate { get; set; }
+    public decimal? Pay { get; set; }
+    public string? TimeType { get; set; }
+    public string? AreaName { get; set; }
+    public string? ChargeCode { get; set; }
+    public string? ActivityName { get; set; }
+    public string? ActivityCategory { get; set; }
+    public string? Reason { get; set; }
+    public string? Auth { get; set; }
+    public string FullName { get; set; } = "";
+    public string? SalaryNo { get; set; }
+    public string Status { get; set; } = "";
+}
+
+public static class OvertimeReporting
+{
+    // Shared filtered query used by both the Excel and PDF exports
+    public static async Task<List<OvertimeReportRow>> GetRowsAsync(
+        AppDbContext db, DateTime? from, DateTime? to, string? status)
+    {
+        var q = db.OvertimeEntries.AsQueryable();
+        if (from.HasValue) q = q.Where(o => o.WorkDate >= from.Value.Date);
+        if (to.HasValue)   q = q.Where(o => o.WorkDate <= to.Value.Date);
+        if (!string.IsNullOrWhiteSpace(status)) q = q.Where(o => o.Status == status);
+
+        return await q
+            .Join(db.Users, o => o.UserId, u => u.UserId, (o, u) => new OvertimeReportRow
+            {
+                WorkDate = o.WorkDate,
+                StartDateTime = o.StartDateTime,
+                EndDateTime = o.EndDateTime,
+                Hours = o.Hours,
+                HourlyRate = o.HourlyRate,
+                Pay = o.Pay,
+                TimeType = o.TimeType,
+                AreaName = o.AreaName,
+                ChargeCode = o.ChargeCode,
+                ActivityName = o.ActivityName,
+                ActivityCategory = o.ActivityCategory,
+                Reason = o.Reason,
+                Auth = o.Auth,
+                FullName = u.FullName,
+                SalaryNo = u.SalaryNumber,
+                Status = o.Status
+            })
+            .OrderByDescending(o => o.WorkDate)
+            .ToListAsync();
+    }
 }
 
 public class ProjectSaveRequest

@@ -124,6 +124,7 @@
             Calculated hours: <strong id="otCalcHours" style="color:var(--brand);">—</strong>
           </div>
           <div style="margin-bottom:12px;"><label class="lbl">Area</label><select class="f" id="otArea" required></select></div>
+          <div style="margin-bottom:12px;"><label class="lbl">Charge code <span style="font-weight:400;color:var(--muted);">(optional)</span></label><input class="f" id="otChargeCode" placeholder="e.g. cost / charge code" list="otChargeCodeList"><datalist id="otChargeCodeList"></datalist></div>
           <div style="margin-bottom:12px;"><label class="lbl">Activity</label><select class="f" id="otActivity" required></select></div>
           <div style="margin-bottom:12px;"><label class="lbl">Activity category</label><select class="f" id="otCategory" required></select></div>
           <div style="margin-bottom:12px;"><label class="lbl">Reason / notes</label><textarea id="otReason" rows="3" required placeholder="What was the overtime for?"></textarea></div>
@@ -266,6 +267,7 @@ $("otForm").addEventListener("submit", async (e) => {
       endDateTime: $("otEnd").value,
       timeType: $("otTimeType").value,
       areaName: $("otArea").value,
+      chargeCode: $("otChargeCode").value.trim(),
       activityName: $("otActivity").value,
       activityCategory: $("otCategory").value,
       reason: $("otReason").value.trim()
