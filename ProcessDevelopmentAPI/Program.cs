@@ -77,12 +77,16 @@ app.MapGet("/api/health", () =>
 
 app.MapPost("/api/auth/login", async (LoginRequest request, AppDbContext db) =>
 {
+    // Same message whether the username or the password is wrong, so we don't
+    // reveal which usernames exist.
+    var badCreds = Results.Json(new { success = false, message = "Incorrect username or password." }, statusCode: 401);
+
     var user = await db.Users
         .FirstOrDefaultAsync(u => u.Username == request.Username && u.IsActive);
 
     if (user == null)
     {
-        return Results.Unauthorized();
+        return badCreds;
     }
 
     bool passwordOk;
@@ -104,7 +108,7 @@ app.MapPost("/api/auth/login", async (LoginRequest request, AppDbContext db) =>
 
     if (!passwordOk)
     {
-        return Results.Unauthorized();
+        return badCreds;
     }
 
     var roles = await db.UserRoles
