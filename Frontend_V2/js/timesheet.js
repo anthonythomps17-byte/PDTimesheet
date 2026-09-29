@@ -10,6 +10,8 @@ const timesheetState = {
   weekStart: "",
   includeSaturday: false,
   includeSunday: false,
+  workDays: [1, 2, 3, 4, 5],   // JS day numbers the person works, from their working pattern
+  patternName: "",
   tableBound: false
 };
 
@@ -174,6 +176,11 @@ function tsHolidayForDate(dateText) {
 function tsIsWeekend(dateText) {
   const day = new Date(`${dateText}T12:00:00`).getDay();
   return day === 0 || day === 6;
+}
+
+// Is this one of the person's working days (per their working pattern)?
+function tsIsWorkDay(dateText) {
+  return timesheetState.workDays.includes(new Date(`${dateText}T12:00:00`).getDay());
 }
 
 function tsVisibleDates() {
@@ -345,17 +352,22 @@ function tsDayBlock(dateText, entries, toneIndex) {
   const day = dayNames[date.getDay()];
   const bank = tsIsBankHoliday(dateText);
   const holiday = tsHolidayForDate(dateText);
-  const weekend = tsIsWeekend(dateText);
+  const workDay = tsIsWorkDay(dateText);
+  const weekend = tsIsWeekend(dateText) && !workDay;
+  // A weekday outside the person's pattern (e.g. Friday on a Mon–Thu week).
+  // Still editable — any hours logged here count as extra hours.
+  const nonWorking = !workDay && !tsIsWeekend(dateText);
   const locked = Boolean(bank || holiday);
 
   const badges = [
     bank ? `<span class="day-badge bank">${tsPick(bank, "holidayName", "HolidayName") || "Bank Holiday"}</span>` : "",
     holiday ? `<span class="day-badge holiday">${tsPick(holiday, "usesExtraHoursWorked", "UsesExtraHoursWorked") ? "Extra Hours Leave" : "Annual Leave"}</span>` : "",
-    weekend ? `<span class="day-badge weekend">Weekend</span>` : ""
+    weekend ? `<span class="day-badge weekend">Weekend</span>` : "",
+    nonWorking ? `<span class="day-badge nonwork" title="Not a working day on ${timesheetState.patternName || "your pattern"} — hours here count as extra">Non-working day</span>` : ""
   ].join("");
 
   return `
-    <tbody class="${locked ? "locked-day" : ""} day-tone-${toneIndex}" data-day-block="${dateText}">
+    <tbody class="${locked ? "locked-day" : ""} ${nonWorking ? "non-working-day" : ""} day-tone-${toneIndex}" data-day-block="${dateText}">
       <tr class="day-header-row">
         <td colspan="6">
           <div class="day-header-strip" style="background:${DAY_COLOURS[new Date(dateText + 'T12:00:00').getDay()]};">
@@ -372,7 +384,7 @@ function tsDayBlock(dateText, entries, toneIndex) {
       <tr class="day-add-row">
         <td colspan="6">
           <button type="button" class="table-action-btn" data-action="add-entry" data-date="${dateText}">
-            ${locked ? "Add extra-hours entry" : "Add entry"}
+            ${locked || nonWorking ? "Add extra-hours entry" : "Add entry"}
           </button>
         </td>
       </tr>
@@ -478,12 +490,19 @@ async function tsLoadWeek() {
   timesheetState.weekStart = weekStart;
   const weekEnd = tsAddDays(weekStart, 6);
 
-  const [timesheet, bankHolidays, holidays, extraHours] = await Promise.all([
+  const [timesheet, bankHolidays, holidays, extraHours, pattern] = await Promise.all([
     api.timesheet(userId, weekStart),
     api.bankHolidays(weekStart, weekEnd),
     api.myHolidays(userId),
-    api.extraHours(userId)
+    api.extraHours(userId),
+    api.workingPatternForUser(userId).catch(() => null)
   ]);
+
+  if (pattern) {
+    const workDays = tsPick(pattern, "workDays", "WorkDays");
+    if (Array.isArray(workDays) && workDays.length) timesheetState.workDays = workDays.map(Number);
+    timesheetState.patternName = tsPick(pattern, "patternName", "PatternName") || "";
+  }
 
   const extraHoursRows = tsAsArray(extraHours);
   timesheetState.timesheet = timesheet;

@@ -350,3 +350,15 @@
   .timesheet-control-grid.login-only { grid-template-columns: 1fr; }
   .day-header-strip { align-items: flex-start; flex-direction: column; }
 }
+
+/* Days outside the person's working pattern — still editable (extra hours) */
+.day-badge.nonwork {
+  background: #e2e8f0;
+  color: #475569;
+}
+.non-working-day .day-header-strip {
+  background: repeating-linear-gradient(135deg, #f8fafc, #f8fafc 6px, #f1f5f9 6px, #f1f5f9 12px) !important;
+}
+.non-working-day td {
+  color: var(--muted);
+}

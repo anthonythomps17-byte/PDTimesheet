@@ -114,6 +114,7 @@ const api = {
   users:           () => apiRequest("/api/users"),
   departments:     () => apiRequest("/api/departments"),
   workingPatterns: () => apiRequest("/api/working-patterns"),
+  workingPatternForUser: (userId) => apiRequest(`/api/working-patterns/for-user/${userId}`),
 
   bankHolidays: (from, to) =>
     apiRequest(`/api/bank-holidays?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),

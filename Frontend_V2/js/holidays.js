@@ -12,7 +12,9 @@ const holidaysState = {
   selectedEnd: "",
   leaveType: "Annual",
   halfDay: false,
-  hoursPerDay: 7.5,
+  hoursPerDay: 7.5,          // replaced by the person's pattern (weekly hours ÷ working days) on load
+  workDays: [1, 2, 3, 4, 5], // JS day numbers the person works (0 = Sun … 6 = Sat); Mon–Fri until loaded
+  patternName: "",
   annualAllowanceDays: 26
 };
 
@@ -149,6 +151,22 @@ function holIsWeekend(dateText) {
   return day === 0 || day === 6;
 }
 
+function holDayOfWeek(dateText) {
+  const p = dateText.split("-").map(Number);
+  return new Date(p[0], p[1] - 1, p[2]).getDay();
+}
+
+// Is this one of the logged-in person's working days (per their working pattern)?
+function holIsMyWorkDay(dateText) {
+  return holidaysState.workDays.includes(holDayOfWeek(dateText));
+}
+
+// Does the person on a team-holiday row normally work this day? Falls back to Mon–Fri.
+function holRowWorksOn(row, dateText) {
+  const days = holPick(row, "workDays", "WorkDays");
+  return (Array.isArray(days) && days.length ? days : [1, 2, 3, 4, 5]).includes(holDayOfWeek(dateText));
+}
+
 function holBankForDate(dateText) {
   return holidaysState.bankHolidays.find(b => holDateOnly(holPick(b, "holidayDate", "HolidayDate")) === dateText);
 }
@@ -177,7 +195,7 @@ function holWorkingDays(start, end) {
 
   let days = 0;
   for (let d = start; d <= end; d = holAddDays(d, 1)) {
-    if (holIsWeekend(d) || holBankForDate(d)) continue;
+    if (!holIsMyWorkDay(d) || holBankForDate(d)) continue;
     days++;
   }
 
@@ -226,20 +244,12 @@ function holBookedWorkingDays(row, yearStart, yearEnd) {
   if (end > yearEnd) end = yearEnd;
 
   const isHalfDay = holBool(holPick(row, "isHalfDay", "IsHalfDay"));
-  const hoursPerDay = Number(holPick(row, "hoursPerDay", "HoursPerDay") || 7.5);
 
+  // Count only the person's working days (per their pattern), skipping bank holidays.
   let days = 0;
   for (let d = start; d <= end; d = holAddDays(d, 1)) {
-    if (holIsWeekend(d) || holBankForDate(d)) continue;
-
-    /*
-      Proper half-day rule:
-      - If IsHalfDay is true, count 0.5 day.
-      - Otherwise use HoursPerDay as a fallback only.
-    */
-    if (isHalfDay) days += 0.5;
-    else if (hoursPerDay > 0 && hoursPerDay < 7.5) days += hoursPerDay / 7.5;
-    else days += 1;
+    if (!holIsMyWorkDay(d) || holBankForDate(d)) continue;
+    days += isHalfDay ? 0.5 : 1;
   }
 
   return days;
@@ -265,7 +275,7 @@ function holExtraTakenHours() {
     if (status !== "booked" || !extra) return sum;
 
     const days = holBookedWorkingDays(row, year.start, year.end);
-    return sum + (days * 7.5);
+    return sum + (days * Number(holidaysState.hoursPerDay || 7.5));
   }, 0);
 }
 
@@ -335,7 +345,7 @@ function holUpdateSummary() {
   if (!start) {
     el.innerHTML = `
       <span><b>Selection:</b> Click a start date, then click an end date.</span>
-      <span>Bank holidays are greyed out and not selectable.</span>
+      <span>Bank holidays and your non-working days are greyed out and not selectable.</span>
     `;
     return;
   }
@@ -364,8 +374,11 @@ function holSelectDate(dateText) {
     return;
   }
 
-  if (holIsWeekend(dateText)) {
-    showToast("Weekends are not selectable for holiday booking.", "error");
+  if (!holIsMyWorkDay(dateText)) {
+    const dayName = new Date(`${dateText}T12:00:00`).toLocaleDateString("en-GB", { weekday: "long" });
+    showToast(holIsWeekend(dateText)
+      ? "Weekends are not selectable for holiday booking."
+      : `${dayName} isn't one of your working days${holidaysState.patternName ? ` (${holidaysState.patternName})` : ""}.`, "error");
     return;
   }
 
@@ -407,16 +420,20 @@ function holRenderCalendar() {
       const d = new Date(p[0], p[1] - 1, p[2]);
       const outside = d.getMonth() !== month;
       const bank = holBankForDate(dateText);
-      const rows = holRowsForDate(dateText);
+      // A booking spans its whole date range, but a person is only actually off on
+      // days they normally work — so drop rows for people who don't work this day
+      // (weekends for most people, Fridays for a Mon–Thu pattern, etc.).
+      const rows = bank ? [] : holRowsForDate(dateText).filter(r => holRowWorksOn(r, dateText));
       const annual = rows.filter(r => !holBool(holPick(r, "usesExtraHoursWorked", "UsesExtraHoursWorked")));
       const extra = rows.filter(r => holBool(holPick(r, "usesExtraHoursWorked", "UsesExtraHoursWorked")));
       const range = holIsInSelectedRange(dateText);
       const boundary = dateText === holidaysState.selectedStart || dateText === holidaysState.selectedEnd;
+      const myNonWorking = !holIsMyWorkDay(dateText);
+      // Weekends keep their existing styling; a weekday you don't work gets its own.
+      const dayClass = myNonWorking ? (holIsWeekend(dateText) ? "weekend" : "non-working") : "";
 
-      // Don't show person chips on weekends or bank holidays — the booking
-      // spans the full range but only working days are actually taken.
       const isNonWorkingDay = holIsWeekend(dateText) || !!bank;
-      const personChips = isNonWorkingDay ? "" : rows.slice(0, 4).map(row => {
+      const personChips = rows.slice(0, 4).map(row => {
         const name = holPick(row, "fullName", "FullName") || "Holiday";
         const extraRow = holBool(holPick(row, "usesExtraHoursWorked", "UsesExtraHoursWorked"));
         return `<span class="holiday-person-chip" style="${holPersonStyle(row)}">${extraRow ? "Extra" : "Annual"}: ${name}</span>`;
@@ -432,6 +449,7 @@ function holRenderCalendar() {
 
       const labels = [
         bank ? `<span class="holiday-day-label bank">${holPick(bank, "holidayName", "HolidayName") || "Bank Holiday"}</span>` : "",
+        dayClass === "non-working" && !outside ? `<span class="holiday-day-label nonwork">Non-working day</span>` : "",
         personChips,
         presenceChips,
         more
@@ -439,7 +457,7 @@ function holRenderCalendar() {
 
       return `
         <button type="button"
-          class="holiday-day ${outside ? "outside-month" : ""} ${holIsWeekend(dateText) ? "weekend" : ""} ${bank ? "bank" : ""} ${range ? "range" : ""} ${boundary ? "selected" : ""} ${!isNonWorkingDay && annual.length ? "has-annual" : ""} ${!isNonWorkingDay && extra.length ? "has-extra" : ""}"
+          class="holiday-day ${outside ? "outside-month" : ""} ${dayClass} ${bank ? "bank" : ""} ${range ? "range" : ""} ${boundary ? "selected" : ""} ${annual.length ? "has-annual" : ""} ${extra.length ? "has-extra" : ""}"
           data-holiday-date="${dateText}">
           <span class="holiday-day-number">${d.getDate()}</span>
           ${labels}
@@ -628,13 +646,22 @@ async function holLoadData() {
   const start = holAddDays(range[0], -14);
   const end = holAddDays(range[41], 14);
 
-  const [bankHolidays, myHolidays, teamHolidays, extraHours, presenceData] = await Promise.all([
+  const [bankHolidays, myHolidays, teamHolidays, extraHours, presenceData, pattern] = await Promise.all([
     api.bankHolidays(start, end),
     api.myHolidays(userId),
     api.teamHolidays(),
     api.extraHours(userId),
-    apiRequest(`/api/presence/team?from=${start}&to=${end}`).catch(() => [])
+    apiRequest(`/api/presence/team?from=${start}&to=${end}`).catch(() => []),
+    api.workingPatternForUser(userId).catch(() => null)
   ]);
+
+  // The person's working pattern drives which days count and the hours per day
+  if (pattern) {
+    const workDays = holPick(pattern, "workDays", "WorkDays");
+    if (Array.isArray(workDays) && workDays.length) holidaysState.workDays = workDays.map(Number);
+    holidaysState.hoursPerDay = Number(holPick(pattern, "dailyHours", "DailyHours") || 7.5);
+    holidaysState.patternName = holPick(pattern, "patternName", "PatternName") || "";
+  }
 
   holidaysState.bankHolidays = holAsArray(bankHolidays);
   holidaysState.myHolidays = holAsArray(myHolidays);
@@ -680,12 +707,8 @@ async function holBookHoliday() {
     return;
   }
 
-  /*
-    Important:
-    Send normal hoursPerDay = 7.5 and isHalfDay = true.
-    The backend should apply half-day once.
-    The frontend ledger/totals also now respects IsHalfDay.
-  */
+  // The backend works out the hours from the person's working pattern;
+  // hoursPerDay is sent for information only.
   const payload = {
     userId,
     startDate: start,

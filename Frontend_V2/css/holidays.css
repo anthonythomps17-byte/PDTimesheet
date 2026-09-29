@@ -38,3 +38,13 @@
   background: var(--person-border, var(--blue));
   flex: 0 0 auto;
 }
+
+/* Weekdays the logged-in person doesn't work (from their working pattern) */
+.holiday-day.non-working {
+  background: repeating-linear-gradient(135deg, #f8fafc, #f8fafc 6px, #f1f5f9 6px, #f1f5f9 12px);
+  cursor: not-allowed;
+}
+.holiday-day-label.nonwork {
+  background: #e2e8f0;
+  color: #64748b;
+}

@@ -379,6 +379,21 @@ app.MapGet("/api/working-patterns", async (AppDbContext db) =>
     return Results.Ok(patterns);
 });
 
+// The pattern that applies to one person (their own, else the default), with
+// working days as JS day numbers (0 = Sun … 6 = Sat) and hours per working day.
+app.MapGet("/api/working-patterns/for-user/{userId:int}", async (int userId, AppDbContext db) =>
+{
+    var pattern = await GetUserWorkingPattern(db, userId);
+    return Results.Ok(new
+    {
+        workingPatternId = pattern?.WorkingPatternId,
+        patternName = pattern?.PatternName ?? "Standard (Mon–Fri)",
+        weeklyHours = pattern?.WeeklyHours ?? 37.5m,
+        dailyHours = decimal.Round(PatternDailyHours(pattern), 3),
+        workDays = PatternWorkDays(pattern)
+    });
+});
+
 app.MapGet("/api/bank-holidays", async (DateTime? from, DateTime? to, AppDbContext db) =>
 {
     var dateFrom = (from ?? new DateTime(DateTime.Today.Year, 1, 1)).Date;
@@ -1455,6 +1470,7 @@ app.MapGet("/api/holidays/team", async (AppDbContext db) =>
                 h.UserId,
                 u.FullName,
                 u.DepartmentId,
+                u.WorkingPatternId,
                 h.StartDate,
                 h.EndDate,
                 h.HoursPerDay,
@@ -1467,7 +1483,25 @@ app.MapGet("/api/holidays/team", async (AppDbContext db) =>
         .OrderBy(h => h.StartDate)
         .ToListAsync();
 
-    return Results.Ok(holidays);
+    // Attach each person's working days so the calendar only shows them as off
+    // on days they'd normally work.
+    var activePatterns = await db.WorkingPatterns.Where(w => w.IsActive).ToListAsync();
+    var defaultPattern = activePatterns.FirstOrDefault(w => w.IsDefault);
+    var result = holidays.Select(h =>
+    {
+        var pattern = (h.WorkingPatternId.HasValue
+            ? activePatterns.FirstOrDefault(w => w.WorkingPatternId == h.WorkingPatternId.Value)
+            : null) ?? defaultPattern;
+        return new
+        {
+            h.HolidayRequestId, h.UserId, h.FullName, h.DepartmentId,
+            h.StartDate, h.EndDate, h.HoursPerDay, h.IsHalfDay, h.UsesExtraHoursWorked,
+            h.Status, h.Notes, h.CreatedAt,
+            WorkDays = PatternWorkDays(pattern)
+        };
+    });
+
+    return Results.Ok(result);
 });
 
 app.MapPost("/api/holidays/book", async (BookHolidayRequest request, AppDbContext db) =>
@@ -1495,6 +1529,21 @@ app.MapPost("/api/holidays/book", async (BookHolidayRequest request, AppDbContex
         return Results.BadRequest(new { success = false, message = "Holiday overlaps with an existing booking." });
     }
 
+    // The booking must include at least one of this person's working days
+    var bookerPattern = await GetUserWorkingPattern(db, request.UserId);
+    var bookingBankHolidays = await db.BankHolidays
+        .Where(b => b.HolidayDate >= request.StartDate.Date && b.HolidayDate <= request.EndDate.Date)
+        .Select(b => b.HolidayDate.Date)
+        .ToListAsync();
+    if (GetWorkingDatesInRange(bookerPattern, request.StartDate.Date, request.EndDate.Date, bookingBankHolidays).Count == 0)
+    {
+        return Results.BadRequest(new
+        {
+            success = false,
+            message = $"No working days in this booking. The selected dates aren't working days on the {(bookerPattern?.PatternName ?? "standard")} pattern."
+        });
+    }
+
     var capCheck = await ValidateDepartmentHolidayCap(db, request.UserId, request.StartDate.Date, request.EndDate.Date);
 
     if (!capCheck.Success)
@@ -1508,7 +1557,7 @@ app.MapPost("/api/holidays/book", async (BookHolidayRequest request, AppDbContex
             .Where(e => e.UserId == request.UserId)
             .SumAsync(e => e.Hours);
 
-        var requiredHours = await CalculateHolidayHours(db, request.UserId, request.StartDate.Date, request.EndDate.Date, request.HoursPerDay, request.IsHalfDay);
+        var requiredHours = await CalculateHolidayHours(db, request.UserId, request.StartDate.Date, request.EndDate.Date, request.IsHalfDay);
 
         if (balance < requiredHours)
         {
@@ -1525,7 +1574,7 @@ app.MapPost("/api/holidays/book", async (BookHolidayRequest request, AppDbContex
         UserId = request.UserId,
         StartDate = request.StartDate.Date,
         EndDate = request.EndDate.Date,
-        HoursPerDay = request.HoursPerDay,
+        HoursPerDay = decimal.Round(PatternDailyHours(bookerPattern), 2),   // the person's real daily rate
         IsHalfDay = request.IsHalfDay,
         UsesExtraHoursWorked = request.UsesExtraHoursWorked,
         Status = "Booked",
@@ -1550,7 +1599,7 @@ app.MapPost("/api/holidays/book", async (BookHolidayRequest request, AppDbContex
 
     if (request.UsesExtraHoursWorked)
     {
-        var requiredHours = await CalculateHolidayHours(db, request.UserId, request.StartDate.Date, request.EndDate.Date, request.HoursPerDay, request.IsHalfDay);
+        var requiredHours = await CalculateHolidayHours(db, request.UserId, request.StartDate.Date, request.EndDate.Date, request.IsHalfDay);
 
         db.ExtraHoursLedger.Add(new ExtraHoursLedger
         {
@@ -1594,7 +1643,14 @@ app.MapPost("/api/holidays/cancel", async (CancelHolidayRequest request, AppDbCo
 
     if (holiday.UsesExtraHoursWorked)
     {
-        var refundHours = await CalculateHolidayHours(db, holiday.UserId, holiday.StartDate.Date, holiday.EndDate.Date, holiday.HoursPerDay, holiday.IsHalfDay);
+        // Refund exactly what this booking was charged, so bookings made under an
+        // older calculation (or before a pattern change) refund the right amount.
+        var charged = await db.ExtraHoursLedger
+            .Where(e => e.RelatedHolidayRequestId == holiday.HolidayRequestId && e.EntryType == "HolidayUsed")
+            .SumAsync(e => (decimal?)e.Hours) ?? 0m;
+        var refundHours = charged != 0m
+            ? -charged
+            : await CalculateHolidayHours(db, holiday.UserId, holiday.StartDate.Date, holiday.EndDate.Date, holiday.IsHalfDay);
 
         db.ExtraHoursLedger.Add(new ExtraHoursLedger
         {
@@ -4703,13 +4759,14 @@ static string GetHolidayGroupName(string? departmentName)
     return departmentName ?? "Unassigned";
 }
 
-static List<DateTime> GetWorkingDatesInRange(DateTime start, DateTime end, List<DateTime> bankHolidayDates)
+// Dates in the range that are working days on the pattern, excluding bank holidays
+static List<DateTime> GetWorkingDatesInRange(WorkingPattern? pattern, DateTime start, DateTime end, List<DateTime> bankHolidayDates)
 {
     var dates = new List<DateTime>();
 
     for (var date = start.Date; date <= end.Date; date = date.AddDays(1))
     {
-        if (date.DayOfWeek == DayOfWeek.Saturday || date.DayOfWeek == DayOfWeek.Sunday)
+        if (!PatternWorksOn(pattern, date.DayOfWeek))
         {
             continue;
         }
@@ -4753,7 +4810,10 @@ static async Task<HolidayCapValidationResult> ValidateDepartmentHolidayCap(AppDb
         .Select(b => b.HolidayDate.Date)
         .ToListAsync();
 
+    // Only the booker's own working days can be over the cap
+    var bookerPattern = await GetUserWorkingPattern(db, userId);
     var selectedWorkingDates = GetWorkingDatesInRange(
+        bookerPattern,
         startDate.Date,
         endDate.Date,
         bankHolidayDatesForRange
@@ -4780,13 +4840,27 @@ static async Task<HolidayCapValidationResult> ValidateDepartmentHolidayCap(AppDb
         .Where(x => x.IsActive && x.CapIsActive)
         .ToListAsync();
 
+    // A colleague only counts as "off" on days they'd normally work
+    // (e.g. a 4-day worker's Mon–Fri booking doesn't make them off on Friday).
+    var colleagueIds = bookedHolidaysInRange.Select(h => h.UserId).Distinct().ToList();
+    var patternIdByUser = await db.Users
+        .Where(u => colleagueIds.Contains(u.UserId))
+        .ToDictionaryAsync(u => u.UserId, u => u.WorkingPatternId);
+    var activePatterns = await db.WorkingPatterns.Where(w => w.IsActive).ToListAsync();
+    var defaultPattern = activePatterns.FirstOrDefault(w => w.IsDefault);
+    WorkingPattern? PatternOf(int uid) =>
+        (patternIdByUser.TryGetValue(uid, out var pid) && pid.HasValue
+            ? activePatterns.FirstOrDefault(w => w.WorkingPatternId == pid.Value)
+            : null) ?? defaultPattern;
+
     foreach (var date in selectedWorkingDates)
     {
         var peopleOff = bookedHolidaysInRange
             .Where(h =>
                 h.GroupName == bookingGroup &&
                 h.StartDate.Date <= date &&
-                h.EndDate.Date >= date)
+                h.EndDate.Date >= date &&
+                PatternWorksOn(PatternOf(h.UserId), date.DayOfWeek))
             .Select(h => h.UserId)
             .Distinct()
             .ToList();
@@ -4807,21 +4881,26 @@ static async Task<HolidayCapValidationResult> ValidateDepartmentHolidayCap(AppDb
     return new HolidayCapValidationResult(true, "Holiday cap check passed.");
 }
 
-static async Task<decimal> CalculateHolidayHours(AppDbContext db, int userId, DateTime startDate, DateTime endDate, decimal hoursPerDay, bool isHalfDay)
+// Hours a booking costs: the person's working days in the range (per their pattern,
+// excluding bank holidays) × their daily hours. A half day is half of one working day.
+static async Task<decimal> CalculateHolidayHours(AppDbContext db, int userId, DateTime startDate, DateTime endDate, bool isHalfDay)
 {
+    var pattern = await GetUserWorkingPattern(db, userId);
+    var dailyHours = PatternDailyHours(pattern);
+
     var bankHolidayDates = await db.BankHolidays
         .Where(b => b.HolidayDate >= startDate.Date && b.HolidayDate <= endDate.Date)
         .Select(b => b.HolidayDate.Date)
         .ToListAsync();
 
-    var workingDates = GetWorkingDatesInRange(startDate.Date, endDate.Date, bankHolidayDates);
+    var workingDates = GetWorkingDatesInRange(pattern, startDate.Date, endDate.Date, bankHolidayDates);
 
     if (isHalfDay)
     {
-        return hoursPerDay / 2;
+        return workingDates.Count > 0 ? decimal.Round(dailyHours / 2, 2) : 0m;
     }
 
-    return workingDates.Count * hoursPerDay;
+    return decimal.Round(workingDates.Count * dailyHours, 2);
 }
 
 
@@ -5010,6 +5089,44 @@ static async Task<AllocatedHoursResult> CalculateAllocatedHours(AppDbContext db,
     };
 }
 
+// A user's working pattern: their own active pattern, else the default pattern,
+// else null (treated as Mon–Fri, 37.5h). Same rule as the allocated-hours calculation.
+static async Task<WorkingPattern?> GetUserWorkingPattern(AppDbContext db, int userId)
+{
+    var patternId = await db.Users.Where(u => u.UserId == userId).Select(u => u.WorkingPatternId).FirstOrDefaultAsync();
+
+    WorkingPattern? pattern = null;
+    if (patternId.HasValue)
+    {
+        pattern = await db.WorkingPatterns.FirstOrDefaultAsync(w => w.WorkingPatternId == patternId.Value && w.IsActive);
+    }
+
+    return pattern ?? await db.WorkingPatterns.FirstOrDefaultAsync(w => w.IsDefault && w.IsActive);
+}
+
+static bool PatternWorksOn(WorkingPattern? pattern, DayOfWeek day) => day switch
+{
+    DayOfWeek.Monday => pattern?.Monday ?? true,
+    DayOfWeek.Tuesday => pattern?.Tuesday ?? true,
+    DayOfWeek.Wednesday => pattern?.Wednesday ?? true,
+    DayOfWeek.Thursday => pattern?.Thursday ?? true,
+    DayOfWeek.Friday => pattern?.Friday ?? true,
+    DayOfWeek.Saturday => pattern?.Saturday ?? false,
+    DayOfWeek.Sunday => pattern?.Sunday ?? false,
+    _ => false
+};
+
+// Working days as JavaScript day numbers (0 = Sunday … 6 = Saturday) for the frontend
+static List<int> PatternWorkDays(WorkingPattern? pattern) =>
+    Enum.GetValues<DayOfWeek>().Where(d => PatternWorksOn(pattern, d)).Select(d => (int)d).OrderBy(d => d).ToList();
+
+// Hours in one working day: weekly hours ÷ number of working days (e.g. 37.5h / 4 = 9.375h)
+static decimal PatternDailyHours(WorkingPattern? pattern)
+{
+    var days = Enum.GetValues<DayOfWeek>().Count(d => PatternWorksOn(pattern, d));
+    return days == 0 ? 0m : (pattern?.WeeklyHours ?? 37.5m) / days;
+}
+
 static List<DateTime> GetWorkingDatesForWeek(WorkingPattern? pattern, DateTime weekStart)
 {
     var dates = new List<DateTime>();
@@ -5018,19 +5135,7 @@ static List<DateTime> GetWorkingDatesForWeek(WorkingPattern? pattern, DateTime w
     {
         var date = weekStart.Date.AddDays(i);
 
-        var isWorkingDay = date.DayOfWeek switch
-        {
-            DayOfWeek.Monday => pattern?.Monday ?? true,
-            DayOfWeek.Tuesday => pattern?.Tuesday ?? true,
-            DayOfWeek.Wednesday => pattern?.Wednesday ?? true,
-            DayOfWeek.Thursday => pattern?.Thursday ?? true,
-            DayOfWeek.Friday => pattern?.Friday ?? true,
-            DayOfWeek.Saturday => pattern?.Saturday ?? false,
-            DayOfWeek.Sunday => pattern?.Sunday ?? false,
-            _ => false
-        };
-
-        if (isWorkingDay)
+        if (PatternWorksOn(pattern, date.DayOfWeek))
         {
             dates.Add(date);
         }
