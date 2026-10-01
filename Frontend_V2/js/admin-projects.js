@@ -2596,6 +2596,10 @@ async function projShowDetailPanel(project) {
   await projLoadDetailTab("costs", id, order, fmtMoney, fmtDate, managerUserId);
 }
 
+// Month to re-select after a monthly update is saved and the Updates tab reloads
+// (otherwise the picker snaps back to the current month). Used once, then cleared.
+let projUpdateKeepMonth = null;
+
 async function projLoadDetailTab(tab, projectId, orderNumber, fmtMoney, fmtDate, managerUserId) {
   const content = document.getElementById("projDetailContent");
   if (!content) return;
@@ -2840,7 +2844,10 @@ async function projLoadDetailTab(tab, projectId, orderNumber, fmtMoney, fmtDate,
         }
       };
       if (monthSel) {
-        monthSel.value = curMonth;
+        // Stay on the month just saved; otherwise open on the current month
+        const keep = projUpdateKeepMonth;
+        projUpdateKeepMonth = null;
+        monthSel.value = keep && [...monthSel.options].some(o => o.value === keep) ? keep : curMonth;
         fillForMonth();
         monthSel.addEventListener("change", fillForMonth);
       }
@@ -2864,6 +2871,7 @@ async function projLoadDetailTab(tab, projectId, orderNumber, fmtMoney, fmtDate,
             })
           });
           showToast(isSubmitted ? "Update submitted." : "Draft saved.", "success");
+          projUpdateKeepMonth = monthYear;
           await projLoadDetailTab("updates", projectId, orderNumber, fmtMoney, fmtDate, managerUserId);
         } catch(e) { showToast(e.message, "error"); }
       };
