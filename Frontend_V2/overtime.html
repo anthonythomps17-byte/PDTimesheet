@@ -262,8 +262,31 @@ const ACTIVITY_TO_CATEGORY = {
 };
 const deriveCategory = a => ACTIVITY_TO_CATEGORY[a] || a || "";
 
-let calMonth = new Date();   // current calendar month
+// The 1st of the month being shown. Always day 1, so stepping a month never
+// overflows (e.g. 31 Jan + 1 month would otherwise land on 3 Mar).
+let calMonth = firstOfMonth(new Date());
 let myEntries = [];          // cache for the calendar
+let appBound = false;        // listeners are wired once, however many times showApp() runs
+
+function firstOfMonth(d) { return new Date(d.getFullYear(), d.getMonth(), 1); }
+function shiftMonth(delta) {
+  calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() + delta, 1);
+  renderCalendar();
+}
+// yyyy-mm-dd in LOCAL time — toISOString() is UTC and gives yesterday's date
+// shortly after midnight during British Summer Time.
+function localISO(d) {
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+}
+// Live hours calculation for the log form
+function calcHours() {
+  const s = combineDT("otStartDate","otStartHour","otStartMin");
+  const e = combineDT("otEndDate","otEndHour","otEndMin");
+  if (s && e) {
+    const mins = (new Date(e) - new Date(s)) / 60000;
+    $("otCalcHours").textContent = mins > 0 ? `${(mins/60).toFixed(2)}h` : "check times";
+  } else $("otCalcHours").textContent = "—";
+}
 
 function fillSelect(id, opts) {
   const el = document.getElementById(id);
@@ -369,35 +392,29 @@ function showApp() {
   fillTimeSelects();
 
   // Default dates to today; sensible default times
-  const today = new Date().toISOString().slice(0,10);
+  const now = new Date();
+  const today = localISO(now);
   $("otStartDate").value = today; $("otEndDate").value = today;
   $("otStartHour").value = "06"; $("otStartMin").value = "00";
   $("otEndHour").value = "08"; $("otEndMin").value = "00";
   // Default the "print activity" range to the current month
-  const first = new Date(); first.setDate(1);
-  $("myRepFrom").value = first.toISOString().slice(0,10);
+  $("myRepFrom").value = localISO(firstOfMonth(now));
   $("myRepTo").value = today;
+  // Open the calendar on the current month
+  calMonth = firstOfMonth(now);
 
-  // Live hours calc
-  const calc = () => {
-    const s = combineDT("otStartDate","otStartHour","otStartMin");
-    const e = combineDT("otEndDate","otEndHour","otEndMin");
-    if (s && e) {
-      const mins = (new Date(e) - new Date(s)) / 60000;
-      $("otCalcHours").textContent = mins > 0 ? `${(mins/60).toFixed(2)}h` : "check times";
-    } else $("otCalcHours").textContent = "—";
-  };
-  ["otStartDate","otStartHour","otStartMin","otEndDate","otEndHour","otEndMin"].forEach(id => $(id).addEventListener("change", calc));
-  // When the start date changes, keep finish date in step (editable for overnight shifts)
-  $("otStartDate").addEventListener("change", () => { if (!$("otEndDate").value || $("otEndDate").value < $("otStartDate").value) $("otEndDate").value = $("otStartDate").value; calc(); });
-  calc();
-
-  // Calendar nav
-  $("calPrev").addEventListener("click", () => { calMonth.setMonth(calMonth.getMonth()-1); renderCalendar(); });
-  $("calNext").addEventListener("click", () => { calMonth.setMonth(calMonth.getMonth()+1); renderCalendar(); });
-
-  // My activity PDF
-  $("myRepPdf").addEventListener("click", downloadMyReport);
+  // Wire listeners only once. showApp() runs again after every sign-in, and
+  // re-adding them stacked duplicate handlers (one click = two months).
+  if (!appBound) {
+    ["otStartDate","otStartHour","otStartMin","otEndDate","otEndHour","otEndMin"].forEach(id => $(id).addEventListener("change", calcHours));
+    // When the start date changes, keep finish date in step (editable for overnight shifts)
+    $("otStartDate").addEventListener("change", () => { if (!$("otEndDate").value || $("otEndDate").value < $("otStartDate").value) $("otEndDate").value = $("otStartDate").value; calcHours(); });
+    $("calPrev").addEventListener("click", () => shiftMonth(-1));
+    $("calNext").addEventListener("click", () => shiftMonth(1));
+    $("myRepPdf").addEventListener("click", downloadMyReport);
+    appBound = true;
+  }
+  calcHours();
 
   refresh();
 }
@@ -427,7 +444,7 @@ $("otForm").addEventListener("submit", async (e) => {
     toast(res.message || "Submitted for approval.");
     $("otForm").reset();
     fillSelect("otTimeType", OT_TIMETYPES); fillSelect("otArea", OT_AREAS); fillSelect("otActivity", OT_ACTIVITIES); fillTimeSelects();
-    const today = new Date().toISOString().slice(0,10);
+    const today = localISO(new Date());
     $("otStartDate").value = today; $("otEndDate").value = today;
     $("otStartHour").value = "06"; $("otStartMin").value = "00"; $("otEndHour").value = "08"; $("otEndMin").value = "00";
     $("otCalcHours").textContent = "—";
