@@ -9,8 +9,11 @@ const costState = {
     from: "",
     to: "",
     costType: "",
-    search: ""
-  }
+    search: "",
+    project: "",   // client-side, case-insensitive "contains" on project code/name
+    supplier: ""   // client-side, case-insensitive "contains" on supplier name
+  },
+  sort: { key: "date", dir: "desc" }   // ledger column sort
 };
 
 // After saving a cost, if the supplier name isn't already in the database,
@@ -180,12 +183,16 @@ function costDepartmentOptions(selectedId = "") {
   }).join("");
 }
 
+// Tiles reflect exactly what the ledger is showing (date range, type, project,
+// supplier and search), so the totals always match the table.
 function costRenderSummary() {
-  const summary = costState.summary || {};
-  const total = costNumber(costPick(summary, "totalSpend", "TotalSpend"));
-  const capex = costNumber(costPick(summary, "capexSpend", "CapexSpend"));
-  const opex = costNumber(costPick(summary, "opexSpend", "OpexSpend"));
-  const count = costNumber(costPick(summary, "count", "Count"));
+  const rows = costFilteredReports();
+  const amountOf = r => costNumber(costPick(r, "amount", "Amount"));
+  const typeOf = r => String(costPick(r, "costType", "CostType") || "").toUpperCase();
+  const total = rows.reduce((s, r) => s + amountOf(r), 0);
+  const capex = rows.filter(r => typeOf(r) === "CAPEX").reduce((s, r) => s + amountOf(r), 0);
+  const opex = rows.filter(r => typeOf(r) === "OPEX").reduce((s, r) => s + amountOf(r), 0);
+  const count = rows.length;
 
   const host = document.getElementById("costSummaryTiles");
   if (!host) return;
@@ -198,10 +205,91 @@ function costRenderSummary() {
   `;
 }
 
+// Ledger columns: header label + the value each column sorts by
+const COST_COLUMNS = [
+  { key: "type",     label: "Type",           value: r => costPick(r, "costType", "CostType") },
+  { key: "date",     label: "Date",           value: r => String(costPick(r, "requisitionDate", "RequisitionDate") || "").slice(0, 10) },
+  { key: "req",      label: "Req / PO",       value: r => costPick(r, "requisitionNumber", "RequisitionNumber") },
+  { key: "supplier", label: "Supplier",       value: r => costPick(r, "supplierName", "SupplierName") },
+  { key: "amount",   label: "Amount",         value: r => costNumber(costPick(r, "amount", "Amount")), numeric: true },
+  { key: "project",  label: "Project",        value: r => costPick(r, "projectName", "ProjectName") },
+  { key: "order",    label: "Internal order", value: r => costPick(r, "internalAccountNumber", "InternalAccountNumber") },
+  { key: "opex",     label: "OPEX account",   value: r => costPick(r, "opexAccountNumber", "OpexAccountNumber") },
+  { key: "centre",   label: "Cost centre",    value: r => costPick(r, "costCentreCode", "CostCentreCode") },
+  { key: "notes",    label: "Notes",          value: r => costPick(r, "notes", "Notes") }
+];
+
+function costEsc(value) {
+  return String(value ?? "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+}
+
+// Sort the filtered rows by the chosen column. Blank values always go last;
+// text compares naturally (PO 9 before PO 10); ties fall back to newest first.
+function costSortedRows(rows) {
+  const col = COST_COLUMNS.find(c => c.key === costState.sort.key) || COST_COLUMNS[1];
+  const dir = costState.sort.dir === "asc" ? 1 : -1;
+  const dateOf = r => String(costPick(r, "requisitionDate", "RequisitionDate") || "");
+  const isBlank = v => v === "" || v === null || v === undefined;
+
+  return [...rows].sort((a, b) => {
+    const va = col.value(a), vb = col.value(b);
+    if (isBlank(va) !== isBlank(vb)) return isBlank(va) ? 1 : -1;
+    let cmp = 0;
+    if (!isBlank(va)) {
+      cmp = col.numeric
+        ? va - vb
+        : String(va).localeCompare(String(vb), "en-GB", { numeric: true, sensitivity: "base" });
+    }
+    if (cmp !== 0) return cmp * dir;
+    return dateOf(b).localeCompare(dateOf(a));
+  });
+}
+
+function costRenderLedgerHead() {
+  const head = document.getElementById("costLedgerHead");
+  if (!head) return;
+  const { key, dir } = costState.sort;
+  head.innerHTML = `<tr>${COST_COLUMNS.map(c => {
+    const active = c.key === key;
+    const arrow = active ? (dir === "asc" ? "▲" : "▼") : "↕";
+    return `<th aria-sort="${active ? (dir === "asc" ? "ascending" : "descending") : "none"}">
+      <button type="button" class="cost-sort-btn ${active ? "active" : ""}" data-cost-sort="${c.key}" title="Sort by ${c.label}">
+        ${c.label}<span class="cost-sort-ind">${arrow}</span>
+      </button></th>`;
+  }).join("")}<th></th></tr>`;
+}
+
+// Re-render everything that depends on the client-side filters / sort
+function costRefreshView() {
+  costRenderSummary();
+  costRenderLedgerHead();
+  costRenderLedger();
+  costRenderInsights();
+}
+
+// Suggestions for the Project / Supplier filter boxes, from the loaded rows
+function costPopulateFilterOptions() {
+  const uniq = values => [...new Set(values.map(v => String(v || "").trim()).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b, "en-GB", { sensitivity: "base" }));
+  const projects = uniq(costState.reports.map(r => costPick(r, "projectName", "ProjectName")));
+  const suppliers = uniq(costState.reports.map(r => costPick(r, "supplierName", "SupplierName")));
+  const pl = document.getElementById("costFilterProjectList");
+  const sl = document.getElementById("costFilterSupplierList");
+  if (pl) pl.innerHTML = projects.map(p => `<option value="${costEsc(p)}"></option>`).join("");
+  if (sl) sl.innerHTML = suppliers.map(s => `<option value="${costEsc(s)}"></option>`).join("");
+}
+
 function costFilteredReports() {
   const q = String(costState.filters.search || "").toLowerCase();
+  const pq = String(costState.filters.project || "").trim().toLowerCase();
+  const sq = String(costState.filters.supplier || "").trim().toLowerCase();
 
   return costState.reports.filter(row => {
+    if (pq) {
+      const proj = `${costPick(row, "projectCode", "ProjectCode") || ""} ${costPick(row, "projectName", "ProjectName") || ""}`.toLowerCase();
+      if (!proj.includes(pq)) return false;
+    }
+    if (sq && !String(costPick(row, "supplierName", "SupplierName") || "").toLowerCase().includes(sq)) return false;
     if (!q) return true;
     return [
       costPick(row, "costType", "CostType"),
@@ -223,7 +311,14 @@ function costRenderLedger() {
   const host = document.getElementById("costLedgerRows");
   if (!host) return;
 
-  const rows = costFilteredReports();
+  const rows = costSortedRows(costFilteredReports());
+
+  // "Showing X of Y · £total" in the ledger header
+  const countEl = document.getElementById("costLedgerCount");
+  if (countEl) {
+    const shownTotal = rows.reduce((s, r) => s + costNumber(costPick(r, "amount", "Amount")), 0);
+    countEl.textContent = `Showing ${rows.length} of ${costState.reports.length} · ${costMoney(shownTotal)}`;
+  }
 
   if (!rows.length) {
     host.innerHTML = `<tr><td colspan="11" class="empty-state">No cost reports match the current filters.</td></tr>`;
@@ -292,7 +387,7 @@ function costRenderInsights() {
   const host = document.getElementById("costInsights");
   if (!host) return;
 
-  const rows = costState.reports;
+  const rows = costFilteredReports();
   const total = rows.reduce((s, r) => s + costNumber(costPick(r, "amount", "Amount")), 0);
 
   const byProject = new Map();
@@ -316,23 +411,22 @@ function costRenderInsights() {
 }
 
 async function costLoadData() {
-  const [reports, summary, projects, departments, accountCodes] = await Promise.all([
+  // Summary tiles are worked out from the loaded rows (see costRenderSummary),
+  // so the separate summary endpoint isn't needed here.
+  const [reports, projects, departments, accountCodes] = await Promise.all([
     api.costReports(costState.filters.from, costState.filters.to, costState.filters.costType),
-    api.costSummary ? api.costSummary(costState.filters.from, costState.filters.to) : Promise.resolve(null),
     api.projects(),
     api.departments(),
     api.costAccountCodes ? api.costAccountCodes() : Promise.resolve([])
   ]);
 
   costState.reports = costAsArray(reports, "reports", "data", "items");
-  costState.summary = summary;
   costState.projects = costAsArray(projects, "projects", "data", "items");
   costState.departments = costAsArray(departments, "departments", "data", "items");
   costState.accountCodes = costAsArray(accountCodes, "codes", "data", "items");
 
-  costRenderSummary();
-  costRenderLedger();
-  costRenderInsights();
+  costPopulateFilterOptions();
+  costRefreshView();
 }
 
 function costBuildLayout() {
@@ -460,14 +554,25 @@ function costBuildLayout() {
           <label>Cost type
             <select id="costFilterType">
               <option value="">All</option>
-              <option value="CAPEX">CAPEX</option>
-              <option value="OPEX">OPEX</option>
+              <option value="CAPEX" ${costState.filters.costType === "CAPEX" ? "selected" : ""}>CAPEX</option>
+              <option value="OPEX" ${costState.filters.costType === "OPEX" ? "selected" : ""}>OPEX</option>
             </select>
           </label>
-          <label class="wide">Search ledger
-            <input id="costLedgerSearch" type="search" placeholder="Search supplier, project, order, account, notes..." />
+          <label>Project
+            <input id="costFilterProject" type="search" list="costFilterProjectList" value="${costEsc(costState.filters.project)}" placeholder="All projects — type to search" autocomplete="off" />
+            <datalist id="costFilterProjectList"></datalist>
           </label>
-          <button id="costApplyFiltersBtn" class="primary-btn wide" type="button">Apply filters</button>
+          <label class="wide">Supplier
+            <input id="costFilterSupplier" type="search" list="costFilterSupplierList" value="${costEsc(costState.filters.supplier)}" placeholder="All suppliers — type to search" autocomplete="off" />
+            <datalist id="costFilterSupplierList"></datalist>
+          </label>
+          <label class="wide">Search ledger
+            <input id="costLedgerSearch" type="search" value="${costEsc(costState.filters.search)}" placeholder="Search supplier, project, order, account, notes..." />
+          </label>
+          <div class="wide cost-filter-actions">
+            <button id="costApplyFiltersBtn" class="primary-btn" type="button">Apply filters</button>
+            <button id="costClearFiltersBtn" class="secondary-btn" type="button">Clear filters</button>
+          </div>
         </div>
       </section>
     </div>
@@ -475,25 +580,14 @@ function costBuildLayout() {
     <section class="cost-ledger-card">
       <div class="cost-ledger-head">
         <h3>Cost Report Ledger</h3>
-        <button id="costRefreshBtn" class="secondary-btn" type="button">Refresh</button>
+        <div style="display:flex;align-items:center;gap:12px;">
+          <span id="costLedgerCount" class="cost-ledger-count"></span>
+          <button id="costRefreshBtn" class="secondary-btn" type="button">Refresh</button>
+        </div>
       </div>
       <div class="cost-ledger-scroll">
         <table class="ledger-table">
-          <thead>
-            <tr>
-              <th>Type</th>
-              <th>Date</th>
-              <th>Req / PO</th>
-              <th>Supplier</th>
-              <th>Amount</th>
-              <th>Project</th>
-              <th>Internal order</th>
-              <th>OPEX account</th>
-              <th>Cost centre</th>
-              <th>Notes</th>
-              <th></th>
-            </tr>
-          </thead>
+          <thead id="costLedgerHead"></thead>
           <tbody id="costLedgerRows">
             <tr><td colspan="11">Loading...</td></tr>
           </tbody>
@@ -835,9 +929,40 @@ function costBindEvents() {
     await costLoadData();
   });
 
-  document.getElementById("costLedgerSearch")?.addEventListener("input", event => {
-    costState.filters.search = event.target.value || "";
+  // Search / project / supplier filter the loaded rows instantly — no reload needed
+  [["costLedgerSearch", "search"], ["costFilterProject", "project"], ["costFilterSupplier", "supplier"]].forEach(([id, key]) => {
+    document.getElementById(id)?.addEventListener("input", event => {
+      costState.filters[key] = event.target.value || "";
+      costRefreshView();
+    });
+  });
+
+  // Click a column header to sort; click again to flip the direction.
+  // Date and amount start newest/largest first, text columns start A→Z.
+  document.getElementById("costLedgerHead")?.addEventListener("click", event => {
+    const btn = event.target.closest("[data-cost-sort]");
+    if (!btn) return;
+    const key = btn.dataset.costSort;
+    if (costState.sort.key === key) {
+      costState.sort.dir = costState.sort.dir === "asc" ? "desc" : "asc";
+    } else {
+      costState.sort = { key, dir: key === "date" || key === "amount" ? "desc" : "asc" };
+    }
+    costRenderLedgerHead();
     costRenderLedger();
+  });
+
+  document.getElementById("costClearFiltersBtn")?.addEventListener("click", async () => {
+    ["costFilterProject", "costFilterSupplier", "costLedgerSearch"].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.value = "";
+    });
+    const typeEl = document.getElementById("costFilterType");
+    const typeChanged = Boolean(typeEl && typeEl.value);
+    if (typeEl) typeEl.value = "";
+    Object.assign(costState.filters, { project: "", supplier: "", search: "", costType: "" });
+    // Cost type is applied by the API, so only reload if it was set
+    if (typeChanged) await costLoadData(); else costRefreshView();
   });
 
   document.getElementById("costRefreshBtn")?.addEventListener("click", costLoadData);

@@ -180,3 +180,34 @@
   .cost-form-grid,
   .cost-filter-grid { grid-column: 1fr; }
 }
+
+/* ── Ledger sorting & filter actions ─────────────────────────────────────── */
+.cost-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 900;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.cost-sort-btn:hover { color: var(--blue); }
+.cost-sort-ind { font-size: 10px; opacity: 0.35; }
+.cost-sort-btn.active { color: var(--blue); }
+.cost-sort-btn.active .cost-sort-ind { opacity: 1; }
+
+.cost-ledger-count {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.cost-filter-actions {
+  display: flex;
+  gap: 10px;
+}
+.cost-filter-actions .primary-btn { flex: 1; }
