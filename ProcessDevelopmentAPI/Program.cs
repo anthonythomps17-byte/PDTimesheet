@@ -3301,6 +3301,144 @@ app.MapPost("/api/projects/updates/save", async (SaveProjectUpdateRequest reques
 });
 
 // ============================================================
+// MY PRIORITIES (personal monthly priorities + status updates)
+// ============================================================
+
+// Signed-in user's priorities (all months) with their updates, newest update first.
+// The dashboard filters by month client-side so month navigation needs no round trip.
+app.MapGet("/api/priorities/mine", async (ClaimsPrincipal userClaims, AppDbContext db, int? userId) =>
+{
+    var uid = GetCurrentUserId(userClaims) ?? userId ?? 0;
+    if (uid <= 0) return Results.BadRequest(new { success = false, message = "No user." });
+
+    var priorities = await db.UserPriorities
+        .Where(p => p.UserId == uid)
+        .OrderBy(p => p.CreatedAt)
+        .ToListAsync();
+    var updates = await db.UserPriorityUpdates
+        .Join(db.UserPriorities.Where(p => p.UserId == uid),
+            u => u.UserPriorityId, p => p.UserPriorityId, (u, p) => u)
+        .OrderByDescending(u => u.CreatedAt).ThenByDescending(u => u.UserPriorityUpdateId)
+        .ToListAsync();
+
+    return Results.Ok(priorities.Select(p => new
+    {
+        p.UserPriorityId, p.MonthYear, p.Title, p.Status, p.ClosingNote, p.CreatedAt, p.ClosedAt,
+        updates = updates.Where(u => u.UserPriorityId == p.UserPriorityId)
+            .Select(u => new { u.UserPriorityUpdateId, u.RagStatus, u.UpdateText, u.CreatedAt })
+    }));
+});
+
+// Create (UserPriorityId = 0) or rename a priority
+app.MapPost("/api/priorities/save", async (SavePriorityRequest request, ClaimsPrincipal userClaims, AppDbContext db) =>
+{
+    var uid = GetCurrentUserId(userClaims) ?? request.UserId;
+    if (uid <= 0) return Results.BadRequest(new { success = false, message = "No user." });
+
+    var title = request.Title?.Trim() ?? "";
+    if (title.Length == 0)  return Results.BadRequest(new { success = false, message = "Enter a priority." });
+    if (title.Length > 200) return Results.BadRequest(new { success = false, message = "Keep the priority under 200 characters." });
+
+    if (request.UserPriorityId > 0)
+    {
+        var existing = await db.UserPriorities
+            .FirstOrDefaultAsync(p => p.UserPriorityId == request.UserPriorityId && p.UserId == uid);
+        if (existing == null) return Results.NotFound(new { success = false, message = "Priority not found." });
+        existing.Title = title;
+        await db.SaveChangesAsync();
+        return Results.Ok(new { success = true, message = "Priority updated.", existing.UserPriorityId });
+    }
+
+    if (!System.Text.RegularExpressions.Regex.IsMatch(request.MonthYear ?? "", @"^\d{4}-(0[1-9]|1[0-2])$"))
+        return Results.BadRequest(new { success = false, message = "Month must be YYYY-MM." });
+
+    var priority = new UserPriority
+    {
+        UserId    = uid,
+        MonthYear = request.MonthYear!,
+        Title     = title,
+        Status    = "Open",
+        CreatedAt = DateTime.UtcNow
+    };
+    db.UserPriorities.Add(priority);
+    await db.SaveChangesAsync();
+    return Results.Ok(new { success = true, message = "Priority added.", priority.UserPriorityId });
+});
+
+// Add a status update to an open priority
+app.MapPost("/api/priorities/updates/add", async (AddPriorityUpdateRequest request, ClaimsPrincipal userClaims, AppDbContext db) =>
+{
+    var uid = GetCurrentUserId(userClaims) ?? request.UserId;
+    var priority = await db.UserPriorities
+        .FirstOrDefaultAsync(p => p.UserPriorityId == request.UserPriorityId && p.UserId == uid);
+    if (priority == null) return Results.NotFound(new { success = false, message = "Priority not found." });
+    if (priority.Status == "Closed")
+        return Results.BadRequest(new { success = false, message = "Reopen this priority before adding an update." });
+
+    var rag = new[] { "Green", "Amber", "Red" }.FirstOrDefault(r => r.Equals(request.RagStatus?.Trim(), StringComparison.OrdinalIgnoreCase));
+    if (rag == null) return Results.BadRequest(new { success = false, message = "Status must be Green, Amber or Red." });
+
+    var text = request.UpdateText?.Trim() ?? "";
+    if (text.Length == 0)    return Results.BadRequest(new { success = false, message = "Enter an update." });
+    if (text.Length > 2000) return Results.BadRequest(new { success = false, message = "Keep the update under 2000 characters." });
+
+    db.UserPriorityUpdates.Add(new UserPriorityUpdate
+    {
+        UserPriorityId = priority.UserPriorityId,
+        RagStatus      = rag,
+        UpdateText     = text,
+        CreatedAt      = DateTime.UtcNow
+    });
+    await db.SaveChangesAsync();
+    return Results.Ok(new { success = true, message = "Update added." });
+});
+
+app.MapPost("/api/priorities/close", async (PriorityActionRequest request, ClaimsPrincipal userClaims, AppDbContext db) =>
+{
+    var uid = GetCurrentUserId(userClaims) ?? request.UserId;
+    var priority = await db.UserPriorities
+        .FirstOrDefaultAsync(p => p.UserPriorityId == request.UserPriorityId && p.UserId == uid);
+    if (priority == null) return Results.NotFound(new { success = false, message = "Priority not found." });
+
+    var note = request.Note?.Trim();
+    if (note?.Length > 2000) return Results.BadRequest(new { success = false, message = "Keep the closing note under 2000 characters." });
+
+    priority.Status      = "Closed";
+    priority.ClosedAt    = DateTime.UtcNow;
+    priority.ClosingNote = string.IsNullOrEmpty(note) ? null : note;
+    await db.SaveChangesAsync();
+    return Results.Ok(new { success = true, message = "Priority closed." });
+});
+
+app.MapPost("/api/priorities/reopen", async (PriorityActionRequest request, ClaimsPrincipal userClaims, AppDbContext db) =>
+{
+    var uid = GetCurrentUserId(userClaims) ?? request.UserId;
+    var priority = await db.UserPriorities
+        .FirstOrDefaultAsync(p => p.UserPriorityId == request.UserPriorityId && p.UserId == uid);
+    if (priority == null) return Results.NotFound(new { success = false, message = "Priority not found." });
+
+    priority.Status      = "Open";
+    priority.ClosedAt    = null;
+    priority.ClosingNote = null;
+    await db.SaveChangesAsync();
+    return Results.Ok(new { success = true, message = "Priority reopened." });
+});
+
+app.MapPost("/api/priorities/delete", async (PriorityActionRequest request, ClaimsPrincipal userClaims, AppDbContext db) =>
+{
+    var uid = GetCurrentUserId(userClaims) ?? request.UserId;
+    var priority = await db.UserPriorities
+        .FirstOrDefaultAsync(p => p.UserPriorityId == request.UserPriorityId && p.UserId == uid);
+    if (priority == null) return Results.NotFound(new { success = false, message = "Priority not found." });
+
+    db.UserPriorityUpdates.RemoveRange(
+        await db.UserPriorityUpdates.Where(u => u.UserPriorityId == priority.UserPriorityId).ToListAsync());
+    db.UserPriorities.Remove(priority);
+    await db.SaveChangesAsync();
+    return Results.Ok(new { success = true, message = "Priority deleted." });
+});
+
+// ============================================================
 // PDF PERIOD REPORT
 // ============================================================
 
@@ -5500,4 +5638,27 @@ public class SaveProjectUpdateRequest
     public string UpdateText { get; set; } = "";
     public string? PlannedText { get; set; }
     public bool    IsSubmitted { get; set; } = false;
+}
+
+public class SavePriorityRequest
+{
+    public int     UserPriorityId { get; set; }   // 0 = new
+    public int     UserId         { get; set; }
+    public string? MonthYear      { get; set; }   // 'YYYY-MM' — new priorities only
+    public string? Title          { get; set; }
+}
+
+public class AddPriorityUpdateRequest
+{
+    public int     UserPriorityId { get; set; }
+    public int     UserId         { get; set; }
+    public string? RagStatus      { get; set; }   // Green / Amber / Red
+    public string? UpdateText     { get; set; }
+}
+
+public class PriorityActionRequest
+{
+    public int     UserPriorityId { get; set; }
+    public int     UserId         { get; set; }
+    public string? Note           { get; set; }   // closing note (close only)
 }

@@ -32,6 +32,8 @@ public class AppDbContext : DbContext
     public DbSet<PresenceEntry> PresenceEntries { get; set; }
     public DbSet<StandingAllocation> StandingAllocations { get; set; }
     public DbSet<ProjectUpdate> ProjectUpdates { get; set; }
+    public DbSet<UserPriority> UserPriorities { get; set; }
+    public DbSet<UserPriorityUpdate> UserPriorityUpdates { get; set; }
     public DbSet<AuditLog> AuditLog { get; set; }
     public DbSet<AccountCode> AccountCodes { get; set; }
     public DbSet<CostCentre> CostCentres { get; set; }
@@ -305,6 +307,24 @@ public class AppDbContext : DbContext
             entity.Property(e => e.MonthYear).HasMaxLength(7).IsRequired();   // 'YYYY-MM'
             entity.Property(e => e.UpdateText).HasMaxLength(4000);
             entity.Property(e => e.PlannedText).HasMaxLength(4000);
+        });
+
+        modelBuilder.Entity<UserPriority>(entity =>
+        {
+            entity.ToTable("UserPriorities", "projects");
+            entity.HasKey(e => e.UserPriorityId);
+            entity.Property(e => e.MonthYear).HasMaxLength(7).IsRequired();   // 'YYYY-MM'
+            entity.Property(e => e.Title).HasMaxLength(200).IsRequired();
+            entity.Property(e => e.Status).HasMaxLength(20).IsRequired();
+            entity.Property(e => e.ClosingNote).HasMaxLength(2000);
+        });
+
+        modelBuilder.Entity<UserPriorityUpdate>(entity =>
+        {
+            entity.ToTable("UserPriorityUpdates", "projects");
+            entity.HasKey(e => e.UserPriorityUpdateId);
+            entity.Property(e => e.RagStatus).HasMaxLength(10).IsRequired();
+            entity.Property(e => e.UpdateText).HasMaxLength(2000).IsRequired();
         });
 
         modelBuilder.Entity<HolidayGroupUser>(entity =>
@@ -639,4 +659,25 @@ public class ProjectUpdate
     public int      CreatedByUserId { get; set; }
     public DateTime CreatedAt       { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt       { get; set; } = DateTime.UtcNow;
+}
+
+public class UserPriority
+{
+    public int       UserPriorityId { get; set; }
+    public int       UserId         { get; set; }
+    public string    MonthYear      { get; set; } = "";       // 'YYYY-MM' the priority was set for
+    public string    Title          { get; set; } = "";
+    public string    Status         { get; set; } = "Open";   // Open / Closed
+    public string?   ClosingNote    { get; set; }
+    public DateTime  CreatedAt      { get; set; } = DateTime.UtcNow;
+    public DateTime? ClosedAt       { get; set; }
+}
+
+public class UserPriorityUpdate
+{
+    public int      UserPriorityUpdateId { get; set; }
+    public int      UserPriorityId       { get; set; }
+    public string   RagStatus            { get; set; } = "Green";   // Green / Amber / Red
+    public string   UpdateText           { get; set; } = "";
+    public DateTime CreatedAt            { get; set; } = DateTime.UtcNow;
 }

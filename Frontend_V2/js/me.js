@@ -55,6 +55,280 @@ function meWorkingDays(start, end, bankHolidays = []) {
   return count;
 }
 
+// ── My Priorities ─────────────────────────────────────────────────────────────
+
+// Same labels/colours as the project risk badges below
+const ME_RAG = {
+  Green: { label: "On track",       col: "#2a9d8f" },
+  Amber: { label: "Potential risk", col: "#e67e22" },
+  Red:   { label: "At risk",        col: "#c0392b" }
+};
+
+function meEsc(v) {
+  return String(v ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+}
+function meMonthKey(d = new Date()) {
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`;
+}
+function meShiftMonth(key, delta) {
+  const [y, m] = key.split("-").map(Number);
+  return meMonthKey(new Date(y, m - 1 + delta, 1));
+}
+function meMonthLabel(key, month = "long") {
+  const [y, m] = key.split("-").map(Number);
+  return new Date(y, m - 1, 1).toLocaleDateString("en-GB", { month, year: "numeric" });
+}
+// API timestamps are UTC without a zone marker — read them as UTC
+function meUtc(v) {
+  const s = String(v || "");
+  return new Date(/Z$|[+-]\d\d:\d\d$/.test(s) ? s : s + "Z");
+}
+function meShortDate(v) {
+  return meUtc(v).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+}
+
+// A month shows the priorities set for it, plus earlier ones still open at some point during it
+function mePrioritiesForMonth(key) {
+  const [y, m] = key.split("-").map(Number);
+  const monthStart = new Date(y, m - 1, 1);
+  return (meState.priorities || []).filter(p => {
+    if (p.monthYear === key) return true;
+    if (p.monthYear > key)   return false;
+    return !p.closedAt || meUtc(p.closedAt) >= monthStart;
+  });
+}
+
+async function meFetchPriorities() {
+  try {
+    const res = await apiRequest(`/api/priorities/mine?userId=${meUserId()}`);
+    meState.priorities = Array.isArray(res) ? res : [];
+    meState.prioError  = "";
+  } catch (e) {
+    meState.priorities = [];
+    meState.prioError  = e.message;
+  }
+}
+
+function mePrioUpdateRow(u) {
+  const rag = ME_RAG[u.ragStatus] || { label: u.ragStatus, col: "#94a3b8" };
+  return `<div class="me-prio-update">
+    <span class="me-prio-dot" style="background:${rag.col};" title="${meEsc(rag.label)}"></span>
+    <div><span class="me-prio-when">${meShortDate(u.createdAt)}</span>${meEsc(u.updateText).replace(/\n/g,"<br>")}</div>
+  </div>`;
+}
+
+function mePrioForm(mode, p) {
+  const id = p?.userPriorityId || 0;
+  const actions = (label, hint = "") => `<div class="me-prio-form-actions">
+      ${hint ? `<span class="me-prio-hint">${hint}</span>` : ""}
+      <button type="button" class="secondary-btn" data-prio-act="cancel">Cancel</button>
+      <button type="button" class="primary-btn" data-prio-act="save-${mode}" data-id="${id}">${label}</button>
+    </div>`;
+
+  if (mode === "add") return `<div class="me-prio-form">
+      <input type="text" id="mePrioTitle" maxlength="200" data-prio-focus
+        placeholder="What do you want to get done in ${meMonthLabel(meState.prioMonth)}?" />
+      ${actions("Add", "Enter to add, then keep going")}
+    </div>`;
+
+  if (mode === "edit") return `<div class="me-prio-form">
+      <input type="text" id="mePrioTitle" maxlength="200" data-prio-focus value="${meEsc(p.title)}" />
+      ${actions("Save")}
+    </div>`;
+
+  if (mode === "close") return `<div class="me-prio-form">
+      <textarea id="mePrioText" rows="2" maxlength="2000" data-prio-focus
+        placeholder="Outcome (optional) — what was achieved, or why it's being closed"></textarea>
+      ${actions("Close priority", "Ctrl+Enter to save")}
+    </div>`;
+
+  // update — default the status to the last one given
+  const current = p.updates?.[0]?.ragStatus || "Green";
+  return `<div class="me-prio-form">
+      <div class="me-prio-rag">
+        ${Object.entries(ME_RAG).map(([k, r]) => `<button type="button" class="me-prio-rag-btn${k === current ? " on" : ""}"
+          style="--c:${r.col};" data-prio-act="rag" data-rag="${k}"><span class="me-prio-dot" style="background:${r.col};"></span>${r.label}</button>`).join("")}
+      </div>
+      <textarea id="mePrioText" rows="3" maxlength="2000" data-prio-focus
+        placeholder="Where are you up to? Progress, blockers, next steps…"></textarea>
+      ${actions("Save update", "Ctrl+Enter to save")}
+    </div>`;
+}
+
+function mePrioCard(p) {
+  const id       = p.userPriorityId;
+  const isClosed = p.status === "Closed";
+  const updates  = p.updates || [];
+  const rag      = updates.length ? ME_RAG[updates[0].ragStatus] : null;
+  const form     = meState.prioForm?.id === id ? meState.prioForm.mode : "";
+  const expanded = meState.prioExpanded.has(id);
+  const pill     = (text, col) =>
+    `<span class="me-prio-pill" style="color:${col};background:${col}14;border-color:${col}33;">${text}</span>`;
+
+  const tags = [
+    p.monthYear !== meState.prioMonth ? `<span class="me-prio-tag">From ${meMonthLabel(p.monthYear, "short")}</span>` : "",
+    isClosed ? pill(`✓ Closed ${meShortDate(p.closedAt)}`, "#16a34a")
+      : rag  ? pill(rag.label, rag.col)
+             : pill("No update yet", "#94a3b8")
+  ].join("");
+
+  const actions = isClosed
+    ? `<button type="button" class="me-prio-act" data-prio-act="reopen" data-id="${id}">Reopen</button>`
+    : `<button type="button" class="me-prio-act" data-prio-act="update" data-id="${id}">Update</button>
+       <button type="button" class="me-prio-act" data-prio-act="close" data-id="${id}">Close</button>
+       <button type="button" class="me-prio-act" data-prio-act="edit" data-id="${id}" title="Rename">✎</button>`;
+
+  const earlier = updates.length - 1;
+  return `<div class="me-prio-card${isClosed ? " closed" : ""}" style="--c:${isClosed ? "#cbd5e1" : rag?.col || "#cbd5e1"};">
+    <div class="me-prio-row">
+      <div class="me-prio-main">
+        ${form === "edit" ? mePrioForm("edit", p) : `<div class="me-prio-name">${meEsc(p.title)}</div>`}
+        <div class="me-prio-tags">${tags}</div>
+      </div>
+      <div class="me-prio-actions">
+        ${actions}
+        <button type="button" class="me-prio-act danger" data-prio-act="delete" data-id="${id}" title="Delete">✕</button>
+      </div>
+    </div>
+    ${isClosed && p.closingNote ? `<div class="me-prio-update"><span class="me-prio-dot" style="background:#16a34a;"></span>
+      <div><span class="me-prio-when">Outcome</span>${meEsc(p.closingNote).replace(/\n/g,"<br>")}</div></div>` : ""}
+    ${(expanded ? updates : updates.slice(0, 1)).map(mePrioUpdateRow).join("")}
+    ${earlier > 0 ? `<button type="button" class="me-prio-link" data-prio-act="history" data-id="${id}">
+      ${expanded ? "Hide earlier updates" : `Show ${earlier} earlier update${earlier === 1 ? "" : "s"}`}</button>` : ""}
+    ${form === "update" || form === "close" ? mePrioForm(form, p) : ""}
+  </div>`;
+}
+
+function meRenderPriorities() {
+  const box = document.getElementById("mePriorities");
+  if (!box) return;
+
+  const key    = meState.prioMonth;
+  const list   = mePrioritiesForMonth(key);
+  const open   = list.filter(p => p.status !== "Closed");
+  const closed = list.filter(p => p.status === "Closed");
+  const adding = meState.prioForm?.mode === "add";
+  const label  = meMonthLabel(key);
+
+  const empty = adding || open.length ? "" : `<div class="me-prio-empty">${closed.length
+    ? `Everything for ${label} is closed 🎉`
+    : `No priorities for ${label} yet. Add the things you want to focus on.`}</div>`;
+
+  box.innerHTML = `
+    <div class="me-prio-head">
+      <div>
+        <div class="me-prio-title">🎯 My Priorities</div>
+        <div class="me-prio-sub">${open.length} open · ${closed.length} closed</div>
+      </div>
+      <div class="me-prio-month">
+        ${key === meMonthKey() ? "" : `<button type="button" class="me-prio-link" data-prio-act="this-month">This month</button>`}
+        <button type="button" class="me-prio-nav" data-prio-act="month" data-delta="-1" title="Previous month">‹</button>
+        <span>${label}</span>
+        <button type="button" class="me-prio-nav" data-prio-act="month" data-delta="1" title="Next month">›</button>
+      </div>
+      <button type="button" class="primary-btn" data-prio-act="add">+ Add priority</button>
+    </div>
+    ${meState.prioError ? `<div class="me-prio-error">Couldn't load priorities: ${meEsc(meState.prioError)}</div>` : ""}
+    ${adding ? mePrioForm("add") : ""}
+    ${open.map(mePrioCard).join("")}
+    ${empty}
+    ${closed.length ? `<div class="me-prio-closed-head">Closed (${closed.length})</div>${closed.map(mePrioCard).join("")}` : ""}`;
+
+  const focus = box.querySelector("[data-prio-focus]");
+  if (focus) { focus.focus(); focus.setSelectionRange(focus.value.length, focus.value.length); }
+}
+
+async function mePrioSave(btn, path, body, okMsg, keepForm = false) {
+  btn.disabled = true;
+  try {
+    await apiRequest(path, { method: "POST", body: JSON.stringify({ userId: meUserId(), ...body }) });
+    showToast(okMsg, "success");
+    if (!keepForm) meState.prioForm = null;
+    await meFetchPriorities();
+    meRenderPriorities();
+  } catch (e) {
+    btn.disabled = false;
+    showToast(e.message, "error");
+  }
+}
+
+function mePrioAction(act, el) {
+  const id    = Number(el.dataset.id || 0);
+  const p     = (meState.priorities || []).find(x => x.userPriorityId === id);
+  const title = document.getElementById("mePrioTitle")?.value.trim() || "";
+  const text  = document.getElementById("mePrioText")?.value.trim()  || "";
+
+  switch (act) {
+    case "month":
+    case "this-month":
+      meState.prioMonth = act === "month" ? meShiftMonth(meState.prioMonth, Number(el.dataset.delta)) : meMonthKey();
+      meState.prioForm  = null;
+      return meRenderPriorities();
+
+    case "add": case "update": case "close": case "edit": {
+      // Clicking the same button again closes its form
+      const same = meState.prioForm?.mode === act && meState.prioForm?.id === id;
+      meState.prioForm = same ? null : { mode: act, id };
+      return meRenderPriorities();
+    }
+    case "cancel":
+      meState.prioForm = null;
+      return meRenderPriorities();
+
+    case "history":
+      if (!meState.prioExpanded.delete(id)) meState.prioExpanded.add(id);
+      return meRenderPriorities();
+
+    case "rag":
+      el.parentElement.querySelectorAll(".me-prio-rag-btn").forEach(b => b.classList.toggle("on", b === el));
+      return;
+
+    case "save-add":
+      if (!title) return showToast("Enter a priority first.", "error");
+      return mePrioSave(el, "/api/priorities/save", { userPriorityId: 0, monthYear: meState.prioMonth, title }, "Priority added.", true);
+
+    case "save-edit":
+      if (!title) return showToast("Enter a priority first.", "error");
+      return mePrioSave(el, "/api/priorities/save", { userPriorityId: id, title }, "Priority renamed.");
+
+    case "save-update": {
+      if (!text) return showToast("Enter an update first.", "error");
+      const ragStatus = el.closest(".me-prio-form").querySelector(".me-prio-rag-btn.on")?.dataset.rag || "Green";
+      return mePrioSave(el, "/api/priorities/updates/add", { userPriorityId: id, ragStatus, updateText: text }, "Update added.");
+    }
+    case "save-close":
+      return mePrioSave(el, "/api/priorities/close", { userPriorityId: id, note: text || null }, "Priority closed.");
+
+    case "reopen":
+      return mePrioSave(el, "/api/priorities/reopen", { userPriorityId: id }, "Priority reopened.");
+
+    case "delete":
+      if (!confirm(`Delete "${p?.title || "this priority"}" and all its updates? This can't be undone.`)) return;
+      return mePrioSave(el, "/api/priorities/delete", { userPriorityId: id }, "Priority deleted.");
+  }
+}
+
+function meBindPriorities(box) {
+  box.addEventListener("click", e => {
+    const btn = e.target.closest("[data-prio-act]");
+    if (btn && !btn.disabled) mePrioAction(btn.dataset.prioAct, btn);
+  });
+  box.addEventListener("keydown", e => {
+    if (e.key === "Escape" && meState.prioForm) {
+      meState.prioForm = null;
+      meRenderPriorities();
+      return;
+    }
+    // Enter in a one-line box, or Ctrl+Enter in a text area, presses the form's main button
+    const isInput = e.target.tagName === "INPUT";
+    const isArea  = e.target.tagName === "TEXTAREA";
+    if (e.key === "Enter" && (isInput || (isArea && (e.ctrlKey || e.metaKey)))) {
+      const btn = e.target.closest(".me-prio-form")?.querySelector(".primary-btn");
+      if (btn) { e.preventDefault(); btn.click(); }
+    }
+  });
+}
+
 // ── Render ────────────────────────────────────────────────────────────────────
 
 async function meLoad() {
@@ -69,6 +343,10 @@ async function meLoad() {
   const wkStart  = meWeekStart();
   const fyStart  = meFYStart();
 
+  meState.prioMonth    ||= meMonthKey();
+  meState.prioExpanded ||= new Set();
+  meState.prioForm       = null;
+
   try {
     const safe = (p, fallback) => apiRequest(p).catch(() => fallback);
 
@@ -78,7 +356,8 @@ async function meLoad() {
       safe(`/api/holidays/team`, []),
       safe(`/api/extra-hours/user/${uid}`, {}),
       safe(`/api/projects/financial-dashboard`, []),
-      safe(`/api/presence/user/${uid}?from=${today}&to=2099-12-31`, [])
+      safe(`/api/presence/user/${uid}?from=${today}&to=2099-12-31`, []),
+      meFetchPriorities()   // fills meState.priorities
     ]);
     const bankRes = [];
 
@@ -207,6 +486,9 @@ async function meLoad() {
           </div>
         </div>
       </div>
+
+      <!-- My Priorities (full width, rendered by meRenderPriorities) -->
+      <div id="mePriorities" class="me-prio"></div>
 
       <!-- Two-column main layout -->
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px;">
@@ -405,6 +687,9 @@ async function meLoad() {
     </div>`;
 
     // ── Event bindings ────────────────────────────────────────────────────────
+    meRenderPriorities();
+    meBindPriorities(document.getElementById("mePriorities"));
+
     document.getElementById("meLogStatusBtn")?.addEventListener("click", () => {
       navigateTo("holidays");
       setTimeout(() => window.holShowPresenceModal?.(), 350);

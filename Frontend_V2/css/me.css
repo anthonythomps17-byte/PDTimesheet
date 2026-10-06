@@ -1,0 +1,228 @@
+/* ============================================================
+   MY DASHBOARD — MY PRIORITIES
+   ============================================================ */
+
+.me-prio {
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 18px;
+  padding: 18px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+  margin-bottom: 16px;
+}
+
+.me-prio-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.me-prio-head .primary-btn {
+  min-height: 32px;
+  padding: 5px 14px;
+  font-size: 12px;
+}
+
+.me-prio-title { font-size: 14px; font-weight: 900; color: #0f172a; }
+.me-prio-sub   { font-size: 11px; color: #94a3b8; margin-top: 1px; }
+
+.me-prio-month {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  font-size: 13px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.me-prio-month span { min-width: 120px; text-align: center; }
+
+.me-prio-nav {
+  width: 28px;
+  height: 28px;
+  border: 1px solid #e2e8f0;
+  border-radius: 999px;
+  background: #f8fafc;
+  color: #475569;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.me-prio-nav:hover { background: #eef2f7; }
+
+.me-prio-link {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: #1d6fa4;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.me-prio-link:hover { text-decoration: underline; }
+
+.me-prio-card .me-prio-link { margin: 6px 0 0 16px; }
+
+/* ── Priority card ─────────────────────────────────────────── */
+
+.me-prio-card {
+  border: 1px solid #e2e8f0;
+  border-left: 4px solid var(--c, #cbd5e1);
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  background: #fafbfc;
+}
+
+.me-prio-card.closed { background: #fff; }
+.me-prio-card.closed .me-prio-name { color: #64748b; }
+
+.me-prio-row  { display: flex; align-items: flex-start; gap: 10px; }
+.me-prio-main { flex: 1; min-width: 0; }
+
+.me-prio-name {
+  font-size: 13px;
+  font-weight: 900;
+  color: #0f172a;
+  overflow-wrap: anywhere;
+}
+
+.me-prio-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+
+.me-prio-pill,
+.me-prio-tag {
+  font-size: 10px;
+  font-weight: 900;
+  border-radius: 999px;
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+
+.me-prio-pill { border: 1px solid; }
+.me-prio-tag  { color: #64748b; background: #f1f5f9; }
+
+.me-prio-actions { display: flex; gap: 4px; flex-shrink: 0; }
+
+.me-prio-act {
+  border: 1px solid #e2e8f0;
+  border-radius: 999px;
+  background: #fff;
+  color: #334155;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 3px 10px;
+  min-height: 26px;
+}
+
+.me-prio-act:hover        { background: #eef2f7; }
+.me-prio-act.danger       { color: #94a3b8; }
+.me-prio-act.danger:hover { background: #fee2e2; color: #dc2626; border-color: #fca5a5; }
+
+/* ── Update history ────────────────────────────────────────── */
+
+.me-prio-update {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #334155;
+  overflow-wrap: anywhere;
+}
+
+.me-prio-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.me-prio-when {
+  font-weight: 800;
+  color: #94a3b8;
+  margin-right: 6px;
+  white-space: nowrap;
+}
+
+/* ── Inline forms ──────────────────────────────────────────── */
+
+.me-prio-form {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 10px;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+}
+
+.me-prio > .me-prio-form { margin: 0 0 10px; background: #f8fafc; }
+.me-prio-main > .me-prio-form { margin-top: 0; }
+
+.me-prio-form input,
+.me-prio-form textarea { border-radius: 10px; font-size: 13px; }
+
+.me-prio-form-actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
+
+.me-prio-form-actions button {
+  min-height: 32px;
+  padding: 5px 14px;
+  font-size: 12px;
+}
+
+.me-prio-hint { margin-right: auto; font-size: 11px; color: #94a3b8; }
+
+.me-prio-rag { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.me-prio-rag-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid #e2e8f0;
+  border-radius: 999px;
+  background: #fff;
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 4px 12px;
+}
+
+.me-prio-rag-btn.on {
+  color: var(--c);
+  border-color: var(--c);
+  box-shadow: inset 0 0 0 1px var(--c);
+}
+
+/* ── Empty / closed / error ────────────────────────────────── */
+
+.me-prio-closed-head {
+  margin: 14px 0 8px;
+  font-size: 11px;
+  font-weight: 900;
+  color: #94a3b8;
+  text-transform: uppercase;
+  letter-spacing: .05em;
+}
+
+.me-prio-empty { text-align: center; padding: 20px; color: #94a3b8; font-size: 12px; }
+
+.me-prio-error {
+  margin-bottom: 10px;
+  padding: 10px 14px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 12px;
+  color: #b91c1c;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+@media (max-width: 640px) {
+  .me-prio-row   { flex-direction: column; }
+  .me-prio-month { margin-left: 0; }
+}
