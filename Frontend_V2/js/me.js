@@ -266,8 +266,8 @@ function mePrioAction(act, el) {
       return meRenderPriorities();
 
     case "add": case "update": case "close": case "edit": {
-      // Clicking the same button again closes its form
-      const same = meState.prioForm?.mode === act && meState.prioForm?.id === id;
+      // Clicking the same button again closes its form (except Add, which always opens it)
+      const same = act !== "add" && meState.prioForm?.mode === act && meState.prioForm?.id === id;
       meState.prioForm = same ? null : { mode: act, id };
       return meRenderPriorities();
     }
