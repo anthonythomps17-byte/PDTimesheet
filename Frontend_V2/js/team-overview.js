@@ -75,6 +75,11 @@ function toLoggedOutside(p, start, tlEnd) {
 
 const toItemId = (projectId, personId) => `${projectId}|${personId}`;
 
+// Each project gets its own row (vis subgroup) in a lane, shared with its amber overrun blocks so
+// they never land on another project's row. Rows are ordered by start date as loaded, so they
+// don't reshuffle after a move.
+const toRow = p => ({ subgroup: p.id, rowOrder: -p.row });   // vis lays rows out bottom-up
+
 function toProjectTooltip(p, personId) {
   let total = 0;
   toState.hours.forEach((h, k) => {
@@ -97,7 +102,7 @@ function toProjectItems(p) {
   const editable = p.canEdit && toState.editOn;
   return p.team.filter(per => toState.people.has(per)).map(per => ({
     id: toItemId(p.id, per), group: per, type: "range",
-    start: p.start, end: p.tlEnd,
+    start: p.start, end: p.tlEnd, ...toRow(p),
     kind: "proj", projectId: p.id, personId: per,
     className: `proj to-pj-${p.ci}`,
     editable: editable ? { updateTime: true, updateGroup: false, remove: false } : false,
@@ -114,7 +119,7 @@ function toOverrunItems() {
     if (!p || !p.team.includes(per) || !toState.people.has(per) || !toWeekOutside(week, p.start, p.tlEnd)) return;
     const before = toAddDays(week, 7) <= p.start;
     out.push({
-      id: `ov|${k}`, group: per, type: "range", start: week, end: toAddDays(week, 7),
+      id: `ov|${k}`, group: per, type: "range", start: week, end: toAddDays(week, 7), ...toRow(p),
       kind: "over", editable: false, selectable: false, className: "overrun", content: "",
       title: `<div class="to-tt"><b>${toNum(h)}h on ${toEsc(p.name)}, w/c ${toFmt(week)}</b>
         <div class="to-tt-m">${toEsc(p.code)} · ${toFmtRange(p.start, p.end)}</div>
@@ -399,9 +404,9 @@ function toBuild(data) {
   toState.editOn   = toState.canEdit;
   toState.undo     = [];
   toState.people   = new Map(data.people.map(p => [p.id, p]));
-  toState.projects = new Map(data.projects.map(p => {
+  toState.projects = new Map(data.projects.map((p, i) => {   // API returns them in start-date order
     const start = toD(p.start), end = toD(p.end);
-    return [p.id, { ...p, start, end, tlEnd: toTimelineEnd(end), ci: p.id % TO_PALETTE }];
+    return [p.id, { ...p, start, end, tlEnd: toTimelineEnd(end), ci: p.id % TO_PALETTE, row: i }];
   }));
   toState.hours = new Map();
   data.actuals.forEach(a => {
@@ -419,7 +424,7 @@ function toBuild(data) {
     : "";
 
   const groups = new vis.DataSet(data.people.map((p, i) => ({
-    id: p.id, order: i,
+    id: p.id, order: i, subgroupOrder: "rowOrder",
     content: `<div class="to-who"><b>${toEsc(p.name)}</b><span>${toNum(p.weeklyHours)}h · ${p.daysPerWeek} days</span></div>`
   })));
 
@@ -447,7 +452,8 @@ function toBuild(data) {
     start: winStart, end: winEnd,
     min: toD(data.from), max: toAddDays(toD(data.to), 1),
     zoomMin: 28 * TO_DAY, zoomMax: 210 * TO_DAY,
-    stack: true, margin: { item: { horizontal: 0, vertical: 6 }, axis: 6 },
+    // Each project is its own row (subgroup), so rows stack rather than items
+    stack: false, stackSubgroups: true, margin: { item: { horizontal: 0, vertical: 6 }, axis: 6 },
     orientation: { axis: "top" },
     timeAxis: { scale: "week", step: 1 },
     format: { minorLabels: { week: "D MMM" }, majorLabels: { week: "MMMM YYYY" } },
