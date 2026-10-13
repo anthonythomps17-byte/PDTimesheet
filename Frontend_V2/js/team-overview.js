@@ -315,11 +315,25 @@ async function toEnsureVis() {
   } catch { return false; }
 }
 
+// The app keeps showing you as signed in after the 8-hour token expires; the API then treats
+// requests as anonymous, so this page goes read-only without saying why.
+function toTokenExpired() {
+  try {
+    const part = String(window.apiState?.token || "").split(".")[1];
+    if (!part) return false;
+    const payload = JSON.parse(atob(part.replace(/-/g, "+").replace(/_/g, "/")));
+    return typeof payload.exp === "number" && payload.exp * 1000 <= Date.now();
+  } catch { return false; }
+}
+
 function toHint() {
   const el = toEl("toHint");
   if (!el) return;
+  el.classList.toggle("to-hint-warn", !toState.canEdit && toState.expired);
   el.innerHTML = toState.canEdit && toState.editOn
     ? "<b>Editing:</b> click a bar to highlight that project in every lane, drag it to move the dates, or drag either end to change the start or finish. Moves snap to whole weeks. Hover a bar for hours logged."
+    : !toState.canEdit && toState.expired
+    ? "<b>Your sign-in has expired, so dates are read-only.</b> Sign out and sign back in to move project dates."
     : "<b>Read-only view:</b> click a bar to highlight that project in every lane; hover it for hours logged. Drag to scroll, Ctrl + scroll to zoom.";
 }
 
@@ -455,6 +469,7 @@ function toRenderShell(host) {
 function toBuild(data) {
   toState.thisWeek = toMonday(toD(data.today));
   toState.canEdit  = !!data.canEdit;
+  toState.expired  = toTokenExpired();
   toState.editOn   = toState.canEdit;
   toState.undo     = [];
   toState.people   = new Map(data.people.map(p => [p.id, p]));

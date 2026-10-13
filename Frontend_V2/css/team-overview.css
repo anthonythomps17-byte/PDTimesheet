@@ -135,6 +135,7 @@
 
 .to-hint { font-size: 12px; color: var(--muted); margin: 0; }
 .to-hint b { color: var(--text); }
+.to-hint.to-hint-warn, .to-hint.to-hint-warn b { color: var(--to-warn); }
 
 /* ── vis-timeline theming ─────────────────────────────────── */
 
