@@ -74,6 +74,8 @@ function toLoggedOutside(p, start, tlEnd) {
 
 // ── Timeline items ────────────────────────────────────────────────────────────
 
+const toOnHold = p => p.status === "On Hold";
+
 const toItemId = (projectId, personId) => `${projectId}|${personId}`;
 
 // Each project gets its own row (vis subgroup) in a lane, shared with its amber overrun blocks so
@@ -95,6 +97,7 @@ function toProjectTooltip(p, personId) {
   const who = toState.people.get(personId)?.name || "";
   return `<div class="to-tt"><b>${toEsc(p.name)}</b>
     <div class="to-tt-m">${toEsc(p.code)} · ${toFmtRange(p.start, p.end)}</div>
+    ${toOnHold(p) ? `<div class="to-tt-hold">On hold</div>` : ""}
     <div class="to-tt-who">${toEsc(who)}: ${toNum(total)}h logged</div>
     ${rows.length ? `<table>${rows.slice(-6).join("")}</table>` : `<div class="to-tt-m">Not started yet</div>`}</div>`;
 }
@@ -105,7 +108,7 @@ function toProjectItems(p) {
     id: toItemId(p.id, per), group: per, type: "range",
     start: p.start, end: p.tlEnd, ...toRow(p),
     kind: "proj", projectId: p.id, personId: per,
-    className: `proj to-pj-${p.ci}`,
+    className: `proj to-pj-${p.ci}${toOnHold(p) ? " on-hold" : ""}`,
     editable: editable ? { updateTime: true, updateGroup: false, remove: false } : false,
     title: toProjectTooltip(p, per)
   }));
@@ -141,7 +144,7 @@ function toTemplate(item) {
   if (item.kind !== "proj") return item.content ? toEsc(item.content) : "";
   const p = toState.projects.get(item.projectId);
   if (!p) return "";
-  return `<div class="to-bar"><span class="to-nm">${toEsc(p.name)}</span><span class="to-code">${toEsc(p.code)}</span></div><div class="to-strips"></div>`;
+  return `<div class="to-bar"><span class="to-nm">${toEsc(p.name)}</span><span class="to-code">${toEsc(p.code)}</span>${toOnHold(p) ? `<span class="to-hold">On hold</span>` : ""}</div><div class="to-strips"></div>`;
 }
 
 // One strip per week with logged hours (darker = more), placed in pixels against the visible
@@ -431,6 +434,7 @@ function toRenderShell(host) {
       <div class="to-legend">
         <span><i class="to-lg-strip"></i>Hours logged that week (darker = more)</span>
         <span><i class="to-lg-over"></i>Time logged outside project dates</span>
+        <span><i class="to-lg-hold"></i>Project on hold</span>
         <span><i class="to-lg-hol"></i>Holiday</span>
         <span><i class="to-lg-today"></i>Today</span>
       </div>

@@ -175,6 +175,26 @@
 }
 #teamOverviewPage .vis-item.proj.vis-editable.vis-selected { cursor: grab; }
 
+/* On hold: faded, dashed, with a grey badge (amber is reserved for overruns) */
+#teamOverviewPage .vis-item.vis-range.proj.on-hold {
+  border-style: dashed;
+  background: repeating-linear-gradient(135deg, var(--pc-bg) 0 10px, color-mix(in srgb, var(--pc-bg) 45%, #fff) 10px 16px);
+}
+#teamOverviewPage .vis-item.proj.on-hold .to-bar { opacity: .75; }
+.to-hold {
+  flex: none;
+  font-size: 10px;
+  font-weight: 800;
+  color: #475569;
+  background: #fff;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  padding: 0 7px;
+  line-height: 16px;
+}
+.to-tt-hold { margin-top: 4px; font-weight: 800; color: #475569; }
+.to-lg-hold { width: 16px; height: 12px; border-radius: 3px; border: 1px dashed #64748b; background: repeating-linear-gradient(135deg, #e2e8f0 0 3px, #fff 3px 5px); }
+
 .to-pj-0 { --pc: var(--to-c0); --pc-bg: var(--to-c0-bg); --pc-ink: var(--to-c0-ink); }
 .to-pj-1 { --pc: var(--to-c1); --pc-bg: var(--to-c1-bg); --pc-ink: var(--to-c1-ink); }
 .to-pj-2 { --pc: var(--to-c2); --pc-bg: var(--to-c2-bg); --pc-ink: var(--to-c2-ink); }
