@@ -583,6 +583,7 @@ function toSetEditing(on) {
 
 function toSetShowPhases(on) {
   toState.showPhases = on;
+  toReportWho();
   toCancelPending();
   toState.timeline?.setSelection([]);
   toRefreshAll();
@@ -647,12 +648,69 @@ function toTogglePerson(key) {
   }
   toSaveShown();
   toApplyPeopleFilter();
+  toReportWho();
 }
 
 function toApplyPeopleFilter() {
   toRenderPeopleChips();
   if (!toState.groups) return;
   toState.groups.update([...toState.people.keys()].map(id => ({ id, visible: !toState.shown || toState.shown.has(id) })));
+}
+
+// ── PDF report ────────────────────────────────────────────────────────────────
+// The swimlane as a PDF for a date range, for the people currently chosen in the filter.
+
+function toReportWho() {
+  const el = toEl("toRepWho");
+  if (!el) return;
+  const names = toState.shown ? [...toState.shown].map(id => toState.people.get(id)?.name).filter(Boolean) : null;
+  el.textContent = `${names ? names.join(", ") : "Everyone"} · ${toState.showPhases ? "phases shown" : "whole projects"}`;
+}
+
+function toToggleReport() {
+  const panel = toEl("toReport"), btn = toEl("toReportBtn");
+  const open = panel.hidden;
+  panel.hidden = !open;
+  btn.setAttribute("aria-expanded", String(open));
+  btn.classList.toggle("on", open);
+  if (!open) return;
+  // Start from the weeks on screen: Monday of the first week to the Friday of the last
+  const w = toState.timeline?.getWindow();
+  if (w) {
+    toEl("toRepFrom").value = toKey(toMonday(w.start));
+    toEl("toRepTo").value   = toKey(toAddDays(toMonday(toAddDays(w.end, -1)), 4));
+  }
+  toReportWho();
+}
+
+async function toGenerateReport() {
+  const from = toEl("toRepFrom").value, to = toEl("toRepTo").value;
+  if (!from || !to) { showToast("Choose a from and a to date.", "error"); return; }
+  if (to < from)    { showToast("The to date must be on or after the from date.", "error"); return; }
+  const btn = toEl("toRepGo");
+  btn.disabled = true; btn.textContent = "Generating…";
+  try {
+    const params = new URLSearchParams({ from, to, phases: String(toState.showPhases) });
+    if (toState.shown) params.set("people", [...toState.shown].join(","));
+    const res = await fetch(`${window.API_BASE}/api/team-overview/report/pdf?${params}`, {
+      headers: { Authorization: `Bearer ${window.apiState?.token || ""}` }
+    });
+    if (!res.ok) {
+      let msg = `Report failed (${res.status})`;
+      try { msg = (await res.json()).message || msg; } catch { /* not JSON */ }
+      throw new Error(msg);
+    }
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement("a");
+    a.href = url; a.download = `Team-Overview-${from}-${to}.pdf`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast("Report generated.", "success");
+  } catch (err) {
+    showToast(err.message, "error");
+  } finally {
+    btn.disabled = false; btn.textContent = "Generate PDF";
+  }
 }
 
 function toRenderShell(host) {
@@ -672,6 +730,7 @@ function toRenderShell(host) {
           <label class="to-sw"><input type="checkbox" id="toActuals" checked> Show actual time</label>
           <label class="to-sw" id="toPhasesWrap" hidden><input type="checkbox" id="toPhases" checked> Show phases</label>
           <label class="to-sw" id="toEditWrap" hidden><input type="checkbox" id="toEdit" checked> Edit dates</label>
+          <button type="button" class="to-nav to-nav-today" id="toReportBtn" aria-expanded="false" aria-controls="toReport">PDF report</button>
         </div>
       </div>
       <div class="to-legend">
@@ -683,6 +742,12 @@ function toRenderShell(host) {
         <span><i class="to-lg-today"></i>Today</span>
       </div>
       <div class="to-people" id="toPeople" role="group" aria-label="Show people"></div>
+      <div class="to-report" id="toReport" hidden>
+        <label>From<input type="date" id="toRepFrom"></label>
+        <label>To<input type="date" id="toRepTo"></label>
+        <div class="to-report-who" id="toRepWho"></div>
+        <button type="button" class="primary-btn" id="toRepGo">Generate PDF</button>
+      </div>
       <div class="to-board" id="toBoard"><div id="toTimeline"><div class="to-loading">Loading team overview…</div></div></div>
       <p class="to-hint" id="toHint"></p>
       <p class="to-hint" id="toNote" hidden></p>
@@ -714,6 +779,8 @@ function toRenderShell(host) {
   toEl("toNext").onclick     = () => toShiftWindow(4);
   toEl("toToday").onclick    = () => toShiftWindow(0);
   toEl("toPeople").onclick   = e => { const b = e.target.closest("[data-person]"); if (b) toTogglePerson(b.dataset.person); };
+  toEl("toReportBtn").onclick = toToggleReport;
+  toEl("toRepGo").onclick    = toGenerateReport;
 }
 
 function toBuild(data) {

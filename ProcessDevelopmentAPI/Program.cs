@@ -4849,8 +4849,8 @@ app.MapGet("/api/overtime/pay-summary/excel", async (DateTime? from, DateTime? t
 // ============================================================
 
 // Everything the Team overview page needs in one call: lanes (people), bars (projects on their
-// own Start/TargetEnd dates), hours logged per person × project × week, and booked holidays.
-// Dates are "yyyy-MM-dd"; a project's "end" is its TargetEndDate, inclusive (same as the DB).
+// own Start/TargetEnd dates, plus their phases), hours logged per person × project × week, and
+// booked holidays. Dates are "yyyy-MM-dd"; ends are inclusive (same as the DB).
 app.MapGet("/api/team-overview", async (DateTime? from, DateTime? to, ClaimsPrincipal userClaims, AppDbContext db) =>
 {
     var today    = DateTime.Today;
@@ -4859,120 +4859,27 @@ app.MapGet("/api/team-overview", async (DateTime? from, DateTime? to, ClaimsPrin
     var dateTo   = (to   ?? monday.AddDays(7 * 52)).Date;    // …to a year ahead (page opens on -6/+12 weeks)
     if (dateTo < dateFrom)
         return Results.BadRequest(new { success = false, message = "'to' must be on or after 'from'." });
+    return Results.Ok(await BuildTeamOverview(db, userClaims, dateFrom, dateTo));
+});
 
-    var uid    = GetCurrentUserId(userClaims);
-    var isLead = IsLeadOrAdmin(userClaims);
+// The swimlane as a PDF (A4 landscape) for a date range and a set of people: one lane per person,
+// one row per project (or per phase), weekly hour strips, amber blocks, holidays and today.
+// people = comma-separated user ids (empty = everyone); phases=false draws whole-project bars.
+app.MapGet("/api/team-overview/report/pdf", async (DateTime? from, DateTime? to, string? people, bool? phases, ClaimsPrincipal userClaims, AppDbContext db) =>
+{
+    if (from == null || to == null)
+        return Results.BadRequest(new { success = false, message = "Choose a from and a to date." });
+    var dateFrom = from.Value.Date;
+    var dateTo   = to.Value.Date;
+    if (dateTo < dateFrom)
+        return Results.BadRequest(new { success = false, message = "The to date must be on or after the from date." });
+    if ((dateTo - dateFrom).TotalDays > 731)
+        return Results.BadRequest(new { success = false, message = "Choose a range of two years or less." });
 
-    var users       = await db.Users.Where(u => u.IsActive).ToListAsync();
-    var activeIds   = users.Select(u => u.UserId).ToHashSet();
-    var allocations = await db.ProjectAllocations.ToListAsync();
-    var teamOf = allocations
-        .Where(a => activeIds.Contains(a.UserId))
-        .GroupBy(a => a.ProjectId)
-        .ToDictionary(g => g.Key, g => g.Select(a => a.UserId).Distinct().OrderBy(id => id).ToList());
-
-    // Active projects (open or complete, not deactivated) that have someone allocated. Complete
-    // ones still show who worked on what, but read-only.
-    var listed = (await db.Projects.Where(p => p.IsActive).ToListAsync())
-        .Where(p => p.Status != "Inactive" && teamOf.ContainsKey(p.ProjectId))
-        .ToList();
-    var projects = listed
-        .Where(p => p.StartDate.HasValue && p.TargetEndDate.HasValue
-                 && p.StartDate.Value.Date <= dateTo && p.TargetEndDate.Value.Date >= dateFrom)
-        .OrderBy(p => p.StartDate).ThenBy(p => p.ProjectId)
-        .ToList();
-    var withoutDates = listed.Count(p => IsProjectOpen(p) && (!p.StartDate.HasValue || !p.TargetEndDate.HasValue));
-
-    // Phases of the shown projects, with their (active) members
-    var shownIds    = projects.Select(p => p.ProjectId).ToList();
-    var phases      = await db.ProjectPhases.Where(ph => shownIds.Contains(ph.ProjectId))
-        .OrderBy(ph => ph.SortOrder).ThenBy(ph => ph.StartDate).ThenBy(ph => ph.ProjectPhaseId).ToListAsync();
-    var phaseIdList = phases.Select(ph => ph.ProjectPhaseId).ToList();
-    var phaseMembers = (await db.ProjectPhaseMembers.Where(m => phaseIdList.Contains(m.ProjectPhaseId)).ToListAsync())
-        .Where(m => activeIds.Contains(m.UserId)).ToList();
-
-    // Lanes: the Process Development holiday group, plus anyone allocated to (or on a phase of) a shown project
-    var laneIds = (await PdTeamUserIds(db))
-        .Concat(projects.SelectMany(p => teamOf[p.ProjectId]))
-        .Concat(phaseMembers.Select(m => m.UserId))
-        .Where(activeIds.Contains)
-        .ToHashSet();
-
-    var patterns       = await db.WorkingPatterns.Where(w => w.IsActive).ToListAsync();
-    var defaultPattern = patterns.FirstOrDefault(w => w.IsDefault);
-    var people = users.Where(u => laneIds.Contains(u.UserId)).OrderBy(u => u.FullName).Select(u =>
-    {
-        var pattern = patterns.FirstOrDefault(w => w.WorkingPatternId == u.WorkingPatternId) ?? defaultPattern;
-        return new
-        {
-            id          = u.UserId,
-            name        = u.FullName,
-            weeklyHours = pattern?.WeeklyHours ?? 37.5m,
-            daysPerWeek = PatternWorkDays(pattern).Count
-        };
-    }).ToList();
-
-    // Hours per person × project × timesheet week, grouped in SQL. Not bounded by the window:
-    // tooltips show lifetime totals and overruns can sit anywhere outside the project's dates.
-    var projectIds = projects.Select(p => p.ProjectId).ToList();
-    var laneIdList = laneIds.ToList();
-    var nonProjectTypes = new[] { "Admin", "Training", "DepartmentSupport" };
-    var weekly = await db.TimesheetEntries
-        .Where(e => e.ProjectId != null && projectIds.Contains(e.ProjectId.Value) && !nonProjectTypes.Contains(e.WorkType))
-        .Join(db.TimesheetWeeks.Where(w => laneIdList.Contains(w.UserId)),
-            e => e.TimesheetWeekId, w => w.TimesheetWeekId,
-            (e, w) => new { w.UserId, ProjectId = e.ProjectId!.Value, w.WeekStartDate, e.Hours })
-        .GroupBy(x => new { x.UserId, x.ProjectId, x.WeekStartDate })
-        .Select(g => new { g.Key.UserId, g.Key.ProjectId, g.Key.WeekStartDate, Hours = g.Sum(x => x.Hours) })
-        .ToListAsync();
-    var actuals = weekly
-        .GroupBy(x => new { x.UserId, x.ProjectId, Week = x.WeekStartDate.Date.AddDays(-(((int)x.WeekStartDate.DayOfWeek + 6) % 7)) })
-        .Select(g => new { personId = g.Key.UserId, projectId = g.Key.ProjectId, weekStart = Ymd(g.Key.Week), hours = decimal.Round(g.Sum(x => x.Hours), 2) })
-        .Where(a => a.hours != 0)
-        .OrderBy(a => a.weekStart)
-        .ToList();
-
-    var holidays = (await db.HolidayRequests
-            .Where(h => h.Status == "Booked" && laneIdList.Contains(h.UserId) && h.EndDate >= dateFrom && h.StartDate <= dateTo)
-            .OrderBy(h => h.StartDate)
-            .ToListAsync())
-        .Select(h => new { personId = h.UserId, start = Ymd(h.StartDate), end = Ymd(h.EndDate), isHalfDay = h.IsHalfDay })
-        .ToList();
-
-    var projectRows = projects.Select(p => new
-    {
-        id      = p.ProjectId,
-        code    = p.ProjectNumber ?? p.ProjectCode ?? $"#{p.ProjectId}",
-        name    = p.ProjectName,
-        start   = Ymd(p.StartDate!.Value),
-        end     = Ymd(p.TargetEndDate!.Value),
-        stage   = p.LifecycleStage,
-        status  = p.Status,
-        team    = teamOf[p.ProjectId],
-        canEdit = IsProjectOpen(p) && (isLead || (uid.HasValue && p.ProjectManagerUserId == uid)),
-        phases  = phases.Where(ph => ph.ProjectId == p.ProjectId).Select(ph => new
-        {
-            id        = ph.ProjectPhaseId,
-            name      = ph.PhaseName,
-            start     = Ymd(ph.StartDate),
-            end       = Ymd(ph.EndDate),
-            sortOrder = ph.SortOrder,
-            members   = phaseMembers.Where(m => m.ProjectPhaseId == ph.ProjectPhaseId).Select(m => m.UserId).OrderBy(id => id).ToList()
-        }).ToList()
-    }).ToList();
-
-    return Results.Ok(new
-    {
-        today   = Ymd(today),
-        from    = Ymd(dateFrom),
-        to      = Ymd(dateTo),
-        canEdit = isLead || projectRows.Any(p => p.canEdit),
-        people,
-        projects = projectRows,
-        actuals,
-        holidays,
-        projectsWithoutDates = withoutDates
-    });
+    var data = await BuildTeamOverview(db, userClaims, dateFrom, dateTo);
+    var pick = ParseUserIds(people);
+    var pdf  = TeamOverviewPdf.Render(data, pick.Count > 0 ? pick : null, phases ?? true, dateFrom, dateTo);
+    return Results.File(pdf, "application/pdf", $"Team_Overview_{dateFrom:yyyyMMdd}_{dateTo:yyyyMMdd}.pdf");
 });
 
 // Move a project's start/end dates (drag on the Team overview). Managers/admins can move any
@@ -5312,6 +5219,105 @@ static bool CanEditProject(ClaimsPrincipal userClaims, Project project)
 }
 
 static bool IsProjectOpen(Project p) => p.IsActive && p.Status != "Complete" && p.Status != "Inactive";
+
+// Team overview data for [dateFrom, dateTo]: lanes, projects overlapping the range (with phases),
+// weekly hours and holidays. Shared by the page (JSON) and the PDF report.
+static async Task<TeamOverviewData> BuildTeamOverview(AppDbContext db, ClaimsPrincipal userClaims, DateTime dateFrom, DateTime dateTo)
+{
+    var uid    = GetCurrentUserId(userClaims);
+    var isLead = IsLeadOrAdmin(userClaims);
+
+    var users       = await db.Users.Where(u => u.IsActive).ToListAsync();
+    var activeIds   = users.Select(u => u.UserId).ToHashSet();
+    var allocations = await db.ProjectAllocations.ToListAsync();
+    var teamOf = allocations
+        .Where(a => activeIds.Contains(a.UserId))
+        .GroupBy(a => a.ProjectId)
+        .ToDictionary(g => g.Key, g => g.Select(a => a.UserId).Distinct().OrderBy(id => id).ToList());
+
+    // Active projects (open or complete, not deactivated) that have someone allocated. Complete
+    // ones still show who worked on what, but read-only.
+    var listed = (await db.Projects.Where(p => p.IsActive).ToListAsync())
+        .Where(p => p.Status != "Inactive" && teamOf.ContainsKey(p.ProjectId))
+        .ToList();
+    var projects = listed
+        .Where(p => p.StartDate.HasValue && p.TargetEndDate.HasValue
+                 && p.StartDate.Value.Date <= dateTo && p.TargetEndDate.Value.Date >= dateFrom)
+        .OrderBy(p => p.StartDate).ThenBy(p => p.ProjectId)
+        .ToList();
+    var withoutDates = listed.Count(p => IsProjectOpen(p) && (!p.StartDate.HasValue || !p.TargetEndDate.HasValue));
+
+    // Phases of the shown projects, with their (active) members
+    var shownIds    = projects.Select(p => p.ProjectId).ToList();
+    var phases      = await db.ProjectPhases.Where(ph => shownIds.Contains(ph.ProjectId))
+        .OrderBy(ph => ph.SortOrder).ThenBy(ph => ph.StartDate).ThenBy(ph => ph.ProjectPhaseId).ToListAsync();
+    var phaseIdList = phases.Select(ph => ph.ProjectPhaseId).ToList();
+    var phaseMembers = (await db.ProjectPhaseMembers.Where(m => phaseIdList.Contains(m.ProjectPhaseId)).ToListAsync())
+        .Where(m => activeIds.Contains(m.UserId)).ToList();
+
+    // Lanes: the Process Development holiday group, plus anyone allocated to (or on a phase of) a shown project
+    var laneIds = (await PdTeamUserIds(db))
+        .Concat(projects.SelectMany(p => teamOf[p.ProjectId]))
+        .Concat(phaseMembers.Select(m => m.UserId))
+        .Where(activeIds.Contains)
+        .ToHashSet();
+
+    var patterns       = await db.WorkingPatterns.Where(w => w.IsActive).ToListAsync();
+    var defaultPattern = patterns.FirstOrDefault(w => w.IsDefault);
+    var people = users.Where(u => laneIds.Contains(u.UserId)).OrderBy(u => u.FullName).Select(u =>
+    {
+        var pattern = patterns.FirstOrDefault(w => w.WorkingPatternId == u.WorkingPatternId) ?? defaultPattern;
+        return new TeamOverviewPerson(u.UserId, u.FullName, pattern?.WeeklyHours ?? 37.5m, PatternWorkDays(pattern).Count);
+    }).ToList();
+
+    // Hours per person × project × timesheet week, grouped in SQL. Not bounded by the window:
+    // tooltips show lifetime totals and overruns can sit anywhere outside the project's dates.
+    var projectIds = projects.Select(p => p.ProjectId).ToList();
+    var laneIdList = laneIds.ToList();
+    var nonProjectTypes = new[] { "Admin", "Training", "DepartmentSupport" };
+    var weekly = await db.TimesheetEntries
+        .Where(e => e.ProjectId != null && projectIds.Contains(e.ProjectId.Value) && !nonProjectTypes.Contains(e.WorkType))
+        .Join(db.TimesheetWeeks.Where(w => laneIdList.Contains(w.UserId)),
+            e => e.TimesheetWeekId, w => w.TimesheetWeekId,
+            (e, w) => new { w.UserId, ProjectId = e.ProjectId!.Value, w.WeekStartDate, e.Hours })
+        .GroupBy(x => new { x.UserId, x.ProjectId, x.WeekStartDate })
+        .Select(g => new { g.Key.UserId, g.Key.ProjectId, g.Key.WeekStartDate, Hours = g.Sum(x => x.Hours) })
+        .ToListAsync();
+    var actuals = weekly
+        .GroupBy(x => new { x.UserId, x.ProjectId, Week = x.WeekStartDate.Date.AddDays(-(((int)x.WeekStartDate.DayOfWeek + 6) % 7)) })
+        .Select(g => new TeamOverviewActual(g.Key.UserId, g.Key.ProjectId, Ymd(g.Key.Week), decimal.Round(g.Sum(x => x.Hours), 2)))
+        .Where(a => a.Hours != 0)
+        .OrderBy(a => a.WeekStart)
+        .ToList();
+
+    var holidays = (await db.HolidayRequests
+            .Where(h => h.Status == "Booked" && laneIdList.Contains(h.UserId) && h.EndDate >= dateFrom && h.StartDate <= dateTo)
+            .OrderBy(h => h.StartDate)
+            .ToListAsync())
+        .Select(h => new TeamOverviewHoliday(h.UserId, Ymd(h.StartDate), Ymd(h.EndDate), h.IsHalfDay))
+        .ToList();
+
+    var projectRows = projects.Select(p => new TeamOverviewProject(
+        p.ProjectId,
+        p.ProjectNumber ?? p.ProjectCode ?? $"#{p.ProjectId}",
+        p.ProjectName,
+        Ymd(p.StartDate!.Value),
+        Ymd(p.TargetEndDate!.Value),
+        p.LifecycleStage,
+        p.Status,
+        teamOf[p.ProjectId],
+        IsProjectOpen(p) && (isLead || (uid.HasValue && p.ProjectManagerUserId == uid)),
+        phases.Where(ph => ph.ProjectId == p.ProjectId).Select(ph => new TeamOverviewPhase(
+            ph.ProjectPhaseId, ph.PhaseName, Ymd(ph.StartDate), Ymd(ph.EndDate), ph.SortOrder,
+            phaseMembers.Where(m => m.ProjectPhaseId == ph.ProjectPhaseId).Select(m => m.UserId).OrderBy(id => id).ToList()
+        )).ToList()
+    )).ToList();
+
+    return new TeamOverviewData(
+        Ymd(DateTime.Today), Ymd(dateFrom), Ymd(dateTo),
+        isLead || projectRows.Any(p => p.CanEdit),
+        people, projectRows, actuals, holidays, withoutDates);
+}
 
 // Members of the "Process Development" holiday group (the Team Overview lanes / phase pickers)
 static async Task<List<int>> PdTeamUserIds(AppDbContext db)
