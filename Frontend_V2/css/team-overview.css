@@ -114,6 +114,21 @@
 .to-lg-hol   { width: 16px; height: 12px; border-radius: 3px; border: 1px solid var(--to-line-strong); background: repeating-linear-gradient(135deg, var(--to-hol) 0 4px, transparent 4px 7px); }
 .to-lg-today { width: 2px; height: 14px; background: var(--to-today); }
 
+.to-people { display: flex; flex-wrap: wrap; gap: 6px; }
+.to-chip {
+  border: 1px solid var(--to-line);
+  border-radius: 999px;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 800;
+  padding: 5px 12px;
+  line-height: 1.2;
+}
+.to-chip:hover { background: #eef2f7; }
+.to-chip.on { background: var(--blue); border-color: var(--blue); color: #fff; }
+.to-chip:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+
 .to-board { border: 1px solid var(--to-line); border-radius: 12px; overflow: hidden; min-width: 0; }
 #toTimeline { min-height: 200px; }
 .to-loading { padding: 40px 16px; text-align: center; color: var(--muted); font-size: 13px; }

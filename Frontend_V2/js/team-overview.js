@@ -11,7 +11,8 @@ const TO_DAY      = 86400000;
 const TO_EDITABLE = { updateTime: true, updateGroup: false, add: false, remove: false, overrideItems: false };
 
 const toState = {
-  timeline: null, items: null,
+  timeline: null, items: null, groups: null,
+  shown: null,           // person filter: null = everyone, else Set of person ids
   projects: new Map(),   // id -> { id, code, name, start, end (DB, inclusive), tlEnd (exclusive), team, canEdit, ci }
   people:   new Map(),   // id -> { id, name, weeklyHours, daysPerWeek }
   hours:    new Map(),   // "person|project|yyyy-mm-dd" -> hours that week
@@ -344,6 +345,57 @@ function toShiftWindow(weeks) {
   tl.setWindow(toAddDays(w.start, weeks * 7), toAddDays(w.end, weeks * 7));
 }
 
+// ── Person filter ─────────────────────────────────────────────────────────────
+// null = everyone; otherwise the set of person ids whose lanes are shown. Remembered per browser.
+
+const TO_PEOPLE_KEY = "pd_teamOverviewPeople";
+
+function toLoadShown() {
+  try {
+    const ids = JSON.parse(localStorage.getItem(TO_PEOPLE_KEY) || "null");
+    const known = Array.isArray(ids) ? ids.filter(id => toState.people.has(id)) : [];
+    return known.length ? new Set(known) : null;
+  } catch { return null; }
+}
+
+function toSaveShown() {
+  try {
+    if (toState.shown) localStorage.setItem(TO_PEOPLE_KEY, JSON.stringify([...toState.shown]));
+    else localStorage.removeItem(TO_PEOPLE_KEY);
+  } catch { /* private window / storage blocked: filter just isn't remembered */ }
+}
+
+function toRenderPeopleChips() {
+  const host = toEl("toPeople");
+  if (!host) return;
+  const chip = (id, label, on) =>
+    `<button type="button" class="to-chip${on ? " on" : ""}" data-person="${id}" aria-pressed="${on}">${toEsc(label)}</button>`;
+  host.innerHTML = chip("all", "Everyone", !toState.shown) +
+    [...toState.people.values()].map(p => chip(p.id, p.name, !!toState.shown?.has(p.id))).join("");
+}
+
+// Everyone → one person; then each click adds/removes a person; clearing the last one, or
+// picking every one, goes back to Everyone.
+function toTogglePerson(key) {
+  if (key === "all") toState.shown = null;
+  else {
+    const id = Number(key);
+    const shown = new Set(toState.shown || []);
+    if (!toState.shown) shown.add(id);
+    else if (shown.has(id)) shown.delete(id);
+    else shown.add(id);
+    toState.shown = shown.size && shown.size < toState.people.size ? shown : null;
+  }
+  toSaveShown();
+  toApplyPeopleFilter();
+}
+
+function toApplyPeopleFilter() {
+  toRenderPeopleChips();
+  if (!toState.groups) return;
+  toState.groups.update([...toState.people.keys()].map(id => ({ id, visible: !toState.shown || toState.shown.has(id) })));
+}
+
 function toRenderShell(host) {
   host.innerHTML = `
     <div class="to-card">
@@ -368,6 +420,7 @@ function toRenderShell(host) {
         <span><i class="to-lg-hol"></i>Holiday</span>
         <span><i class="to-lg-today"></i>Today</span>
       </div>
+      <div class="to-people" id="toPeople" role="group" aria-label="Show people"></div>
       <div class="to-board" id="toBoard"><div id="toTimeline"><div class="to-loading">Loading team overview…</div></div></div>
       <p class="to-hint" id="toHint"></p>
       <p class="to-hint" id="toNote" hidden></p>
@@ -396,6 +449,7 @@ function toRenderShell(host) {
   toEl("toPrev").onclick     = () => toShiftWindow(-4);
   toEl("toNext").onclick     = () => toShiftWindow(4);
   toEl("toToday").onclick    = () => toShiftWindow(0);
+  toEl("toPeople").onclick   = e => { const b = e.target.closest("[data-person]"); if (b) toTogglePerson(b.dataset.person); };
 }
 
 function toBuild(data) {
@@ -423,10 +477,14 @@ function toBuild(data) {
     ? `${data.projectsWithoutDates} open project${data.projectsWithoutDates === 1 ? "" : "s"} without a start or end date ${data.projectsWithoutDates === 1 ? "isn't" : "aren't"} shown. Add dates on the Projects page.`
     : "";
 
+  toState.shown = toLoadShown();
   const groups = new vis.DataSet(data.people.map((p, i) => ({
     id: p.id, order: i, subgroupOrder: "rowOrder",
+    visible: !toState.shown || toState.shown.has(p.id),
     content: `<div class="to-who"><b>${toEsc(p.name)}</b><span>${toNum(p.weeklyHours)}h · ${p.daysPerWeek} days</span></div>`
   })));
+  toState.groups = groups;
+  toRenderPeopleChips();
 
   const items = new vis.DataSet();
   toState.items = items;
@@ -477,7 +535,9 @@ function toBuild(data) {
     const it = sel.length ? items.get(sel[0]) : null;
     if (!it || it.kind !== "proj") return;
     const p = toState.projects.get(it.projectId);
-    tl.setSelection(p.team.filter(per => toState.people.has(per)).map(per => toItemId(p.id, per)));
+    // Visible lanes only; hidden lanes still get the new dates on save (toApplyDates)
+    tl.setSelection(p.team.filter(per => toState.people.has(per) && (!toState.shown || toState.shown.has(per)))
+      .map(per => toItemId(p.id, per)));
   });
 }
 
