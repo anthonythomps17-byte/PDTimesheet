@@ -5,6 +5,7 @@ const pageModules = {
   costs:      costsModule,
   projects:   projectsModule,
   me:         meModule,
+  teamOverview: teamOverviewModule,
   overtimeAdmin: overtimeAdminModule,
   admin:      adminModule
 };

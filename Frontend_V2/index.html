@@ -17,6 +17,8 @@
   <link rel="stylesheet" href="css/admin-projects-consolidated.css" />
   <link rel="stylesheet" href="css/overtime-admin.css" />
   <link rel="stylesheet" href="css/me.css" />
+  <link rel="stylesheet" href="vendor/vis-timeline-7.7.3/vis-timeline-graph2d.min.css" />
+  <link rel="stylesheet" href="css/team-overview.css?v=20261013" />
 </head>
 
 <body>
@@ -80,6 +82,7 @@
       <nav class="side-nav" aria-label="Main navigation">
         <button class="nav-btn active" data-page="dashboard">Dashboard</button>
         <button class="nav-btn" data-page="me">My Dashboard</button>
+        <button class="nav-btn" data-page="teamOverview">Team Overview</button>
         <button class="nav-btn" data-page="timesheets">Timesheets</button>
         <button class="nav-btn" data-page="holidays">Holiday Planner</button>
         <button class="nav-btn" data-page="costs">Cost Reporting</button>
@@ -114,6 +117,10 @@
           <p>V2 shell loaded. Dashboard module will be wired next.</p>
         </div>
         <div id="dashboardContent" class="placeholder-panel"></div>
+      </section>
+
+      <section id="teamOverviewPage" class="page">
+        <div id="teamOverviewContent"></div>
       </section>
 
       <section id="timesheetsPage" class="page">
@@ -176,6 +183,7 @@
   <script src="js/admin-projects.js"></script>
   <script src="js/overtime.js"></script>
   <script src="js/me.js"></script>
+  <script src="js/team-overview.js?v=20261013"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

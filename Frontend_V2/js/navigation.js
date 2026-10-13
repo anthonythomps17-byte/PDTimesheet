@@ -19,9 +19,9 @@ const pageMeta = {
     title: "Projects",
     subtitle: "Project setup, budget control and financial dashboard."
   },
-  me: {
-    title: "My Dashboard",
-    subtitle: "Your projects, hours, leave and availability at a glance."
+  teamOverview: {
+    title: "Team Overview",
+    subtitle: "Who's on which project, week by week, with logged time against the plan."
   },
   me: {
     title: "My Dashboard",
