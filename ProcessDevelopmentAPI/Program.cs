@@ -31,6 +31,8 @@ builder.Services.AddCors(options =>
 var jwtKey = builder.Configuration["Jwt:Key"]!;
 var jwtIssuer = builder.Configuration["Jwt:Issuer"]!;
 var jwtAudience = builder.Configuration["Jwt:Audience"]!;
+// How long a sign-in lasts before the user has to sign in again (appsettings "Jwt:ExpiryDays")
+var jwtExpiryDays = builder.Configuration.GetValue("Jwt:ExpiryDays", 30.0);
 
 builder.Services.AddAuthentication(options =>
 {
@@ -138,7 +140,7 @@ app.MapPost("/api/auth/login", async (LoginRequest request, AppDbContext db) =>
         issuer: jwtIssuer,
         audience: jwtAudience,
         claims: claims,
-        expires: DateTime.UtcNow.AddHours(8),
+        expires: DateTime.UtcNow.AddDays(jwtExpiryDays),
         signingCredentials: credentials);
 
     var tokenString = new JwtSecurityTokenHandler().WriteToken(token);
