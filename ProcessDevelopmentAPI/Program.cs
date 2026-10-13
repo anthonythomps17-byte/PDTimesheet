@@ -797,15 +797,19 @@ app.MapPost("/api/projects/update", async (ProjectUpdateRequest request, AppDbCo
     project.BudgetHours = updAlloc.Any() ? updAlloc.Sum(a => a.AllocatedHours) : request.BudgetHours;
     project.BudgetCost = request.BudgetCost;
     project.InternalOrderNumber = request.InternalOrderNumber;
-    project.StartDate = request.StartDate;
-    project.TargetEndDate = request.TargetEndDate;
     project.Status = request.Status ?? "Active";
     project.ProjectFolderUrl = request.ProjectFolderUrl;
     project.LifecycleStage = request.LifecycleStage;
     project.ProjectType = request.ProjectType;
-    project.StartFY = DeriveFY(request.StartDate);
-    project.EndFY = DeriveFY(request.TargetEndDate ?? request.StartDate);
     project.IsActive = request.IsActive;
+    // A project with phases takes its dates from them; otherwise they're edited directly
+    if (!await DeriveProjectDatesFromPhases(db, project))
+    {
+        project.StartDate = request.StartDate;
+        project.TargetEndDate = request.TargetEndDate;
+        project.StartFY = DeriveFY(request.StartDate);
+        project.EndFY = DeriveFY(request.TargetEndDate ?? request.StartDate);
+    }
 
     // Replace allocations: remove existing, add the submitted set
     if (request.Allocations != null)
@@ -822,6 +826,12 @@ app.MapPost("/api/projects/update", async (ProjectUpdateRequest request, AppDbCo
                 CreatedAt = DateTime.UtcNow
             });
         }
+
+        // Someone taken off the project team comes off all of its phases too
+        var keepIds = updAlloc.Where(a => a.UserId > 0).Select(a => a.UserId).ToList();
+        var phaseIds = await db.ProjectPhases.Where(ph => ph.ProjectId == project.ProjectId).Select(ph => ph.ProjectPhaseId).ToListAsync();
+        db.ProjectPhaseMembers.RemoveRange(await db.ProjectPhaseMembers
+            .Where(m => phaseIds.Contains(m.ProjectPhaseId) && !keepIds.Contains(m.UserId)).ToListAsync());
     }
 
     await db.SaveChangesAsync();
@@ -3620,6 +3630,18 @@ app.MapGet("/api/reports/pdf", async (AppDbContext db, DateTime? from, DateTime?
         ? updatesRaw
         : updatesRaw.Where(u => scopeManagedProjectIds.Contains(u.ProjectId)).ToList();
 
+    // Current phase(s) of each reported project: the phases covering today
+    var updateProjectIds = updates.Select(u => u.ProjectId).Distinct().ToList();
+    var reportPhases = await db.ProjectPhases.Where(ph => updateProjectIds.Contains(ph.ProjectId))
+        .OrderBy(ph => ph.SortOrder).ThenBy(ph => ph.StartDate).ToListAsync();
+    string? CurrentPhase(int pid)
+    {
+        var mine = reportPhases.Where(ph => ph.ProjectId == pid).ToList();
+        if (mine.Count == 0) return null;
+        var now = mine.Where(ph => ph.StartDate.Date <= DateTime.Today && ph.EndDate.Date >= DateTime.Today).Select(ph => ph.PhaseName).ToList();
+        return now.Count > 0 ? string.Join(", ", now) : "Between phases";
+    }
+
     // ── Aggregations ──────────────────────────────────────────────────────────
     decimal projectHrs  = entries.Where(e => e.WorkType == "Project").Sum(e => e.Hours);
     decimal supportHrs  = entries.Where(e => e.WorkType == "DepartmentSupport").Sum(e => e.Hours);
@@ -4126,6 +4148,12 @@ app.MapGet("/api/reports/pdf", async (AppDbContext db, DateTime? from, DateTime?
                             if (mgr != null)
                                 col.Item().PaddingLeft(8).Text($"Lead engineer: {mgr.FullName}").FontSize(9).FontColor(navy).Bold();
                         }
+                        var currentPhase = CurrentPhase(grp.Key);
+                        if (currentPhase != null)
+                            col.Item().PaddingLeft(8).Text(t => {
+                                t.Span("Current phase: ").Bold().FontColor(navy).FontSize(9);
+                                t.Span(currentPhase).FontSize(9);
+                            });
                         if (pMeta != null && (!string.IsNullOrWhiteSpace(pMeta.LifecycleStage) || !string.IsNullOrWhiteSpace(pMeta.ProjectType)))
                         {
                             var bits = new List<string>();
@@ -4854,14 +4882,18 @@ app.MapGet("/api/team-overview", async (DateTime? from, DateTime? to, ClaimsPrin
         .ToList();
     var withoutDates = open.Count(p => !p.StartDate.HasValue || !p.TargetEndDate.HasValue);
 
-    // Lanes: the Process Development holiday group, plus anyone allocated to a shown project
-    var pdGroupIds = await db.DepartmentHolidayCaps
-        .Where(c => c.IsActive && c.HolidayGroupName == "Process Development")
-        .Select(c => c.DepartmentHolidayCapId).ToListAsync();
-    var laneIds = (await db.HolidayGroupUsers
-            .Where(g => g.IsActive && pdGroupIds.Contains(g.DepartmentHolidayCapId))
-            .Select(g => g.UserId).ToListAsync())
+    // Phases of the shown projects, with their (active) members
+    var shownIds    = projects.Select(p => p.ProjectId).ToList();
+    var phases      = await db.ProjectPhases.Where(ph => shownIds.Contains(ph.ProjectId))
+        .OrderBy(ph => ph.SortOrder).ThenBy(ph => ph.StartDate).ThenBy(ph => ph.ProjectPhaseId).ToListAsync();
+    var phaseIdList = phases.Select(ph => ph.ProjectPhaseId).ToList();
+    var phaseMembers = (await db.ProjectPhaseMembers.Where(m => phaseIdList.Contains(m.ProjectPhaseId)).ToListAsync())
+        .Where(m => activeIds.Contains(m.UserId)).ToList();
+
+    // Lanes: the Process Development holiday group, plus anyone allocated to (or on a phase of) a shown project
+    var laneIds = (await PdTeamUserIds(db))
         .Concat(projects.SelectMany(p => teamOf[p.ProjectId]))
+        .Concat(phaseMembers.Select(m => m.UserId))
         .Where(activeIds.Contains)
         .ToHashSet();
 
@@ -4916,7 +4948,16 @@ app.MapGet("/api/team-overview", async (DateTime? from, DateTime? to, ClaimsPrin
         stage   = p.LifecycleStage,
         status  = p.Status,
         team    = teamOf[p.ProjectId],
-        canEdit = isLead || (uid.HasValue && p.ProjectManagerUserId == uid)
+        canEdit = isLead || (uid.HasValue && p.ProjectManagerUserId == uid),
+        phases  = phases.Where(ph => ph.ProjectId == p.ProjectId).Select(ph => new
+        {
+            id        = ph.ProjectPhaseId,
+            name      = ph.PhaseName,
+            start     = Ymd(ph.StartDate),
+            end       = Ymd(ph.EndDate),
+            sortOrder = ph.SortOrder,
+            members   = phaseMembers.Where(m => m.ProjectPhaseId == ph.ProjectPhaseId).Select(m => m.UserId).OrderBy(id => id).ToList()
+        }).ToList()
     }).ToList();
 
     return Results.Ok(new
@@ -4954,6 +4995,9 @@ app.MapPost("/api/projects/update-dates", async (UpdateProjectDatesRequest reque
 
     if (!IsLeadOrAdmin(userClaims) && project.ProjectManagerUserId != uid)
         return Results.Json(new { success = false, message = "Only managers, admins or this project's manager can change its dates." }, statusCode: 403);
+
+    if (await db.ProjectPhases.AnyAsync(ph => ph.ProjectId == project.ProjectId))
+        return Results.BadRequest(new { success = false, message = "This project's dates are set by its phases. Move the phases instead." });
 
     var oldStart = project.StartDate;
     var oldEnd   = project.TargetEndDate;
@@ -5011,6 +5055,211 @@ app.MapPost("/api/projects/update-dates", async (UpdateProjectDatesRequest reque
     });
 });
 
+// ============================================================
+// PROJECT PHASES (stages with their own dates and people)
+// ============================================================
+// While a project has phases its Start/TargetEnd dates are derived from them (earliest start,
+// latest end). Phase membership says WHEN someone is on the project; ProjectAllocations still
+// say HOW MUCH. Writes are for managers/admins or the project's own manager.
+
+app.MapGet("/api/projects/{projectId:int}/phases", async (int projectId, ClaimsPrincipal userClaims, AppDbContext db) =>
+{
+    var project = await db.Projects.FirstOrDefaultAsync(p => p.ProjectId == projectId);
+    if (project == null) return Results.NotFound(new { success = false, message = "Project not found." });
+    return Results.Ok(await PhaseView(db, project, userClaims));
+});
+
+// Add (ProjectPhaseId = 0) or edit a phase: name, dates, notes and its members
+app.MapPost("/api/projects/phases/save", async (SavePhaseRequest request, ClaimsPrincipal userClaims, HttpContext http, AppDbContext db) =>
+{
+    var (project, error) = await PhaseWriteGuard(db, userClaims, request.ProjectId);
+    if (error != null) return error;
+
+    var name = request.PhaseName?.Trim() ?? "";
+    if (name.Length == 0)   return Results.BadRequest(new { success = false, message = "Give the phase a name." });
+    if (name.Length > 100)  return Results.BadRequest(new { success = false, message = "Keep the phase name under 100 characters." });
+    if (request.StartDate == null || request.EndDate == null)
+        return Results.BadRequest(new { success = false, message = "Start and end dates are both required." });
+    var start = request.StartDate.Value.Date;
+    var end   = request.EndDate.Value.Date;
+    if (end < start) return Results.BadRequest(new { success = false, message = "The end date must be on or after the start date." });
+    var notes = string.IsNullOrWhiteSpace(request.Notes) ? null : request.Notes.Trim();
+    if (notes?.Length > 500) return Results.BadRequest(new { success = false, message = "Keep notes under 500 characters." });
+
+    var memberIds = (request.MemberIds ?? new List<int>()).Distinct().ToList();
+    var activeMemberIds = await db.Users.Where(u => u.IsActive && memberIds.Contains(u.UserId)).Select(u => u.UserId).ToListAsync();
+    if (activeMemberIds.Count != memberIds.Count)
+        return Results.BadRequest(new { success = false, message = "One of the chosen people isn't an active user." });
+
+    var uid = GetCurrentUserId(userClaims);
+    ProjectPhase? phase;
+    object? oldValues = null;
+    await using var tx = await db.Database.BeginTransactionAsync();
+    if (request.ProjectPhaseId > 0)
+    {
+        phase = await db.ProjectPhases.FirstOrDefaultAsync(ph => ph.ProjectPhaseId == request.ProjectPhaseId && ph.ProjectId == project!.ProjectId);
+        if (phase == null) return Results.NotFound(new { success = false, message = "Phase not found." });
+        var oldMembers = await db.ProjectPhaseMembers.Where(m => m.ProjectPhaseId == phase.ProjectPhaseId).Select(m => m.UserId).ToListAsync();
+        oldValues = new { phase.PhaseName, StartDate = Ymd(phase.StartDate), EndDate = Ymd(phase.EndDate), phase.Notes, Members = oldMembers };
+        phase.PhaseName = name; phase.StartDate = start; phase.EndDate = end; phase.Notes = notes;
+        phase.UpdatedByUserId = uid; phase.UpdatedAt = DateTime.UtcNow;
+    }
+    else
+    {
+        var maxOrder = await db.ProjectPhases.Where(ph => ph.ProjectId == project!.ProjectId).MaxAsync(ph => (int?)ph.SortOrder) ?? -1;
+        phase = new ProjectPhase
+        {
+            ProjectId = project!.ProjectId, PhaseName = name, StartDate = start, EndDate = end, Notes = notes,
+            SortOrder = maxOrder + 1, CreatedByUserId = uid, CreatedAt = DateTime.UtcNow
+        };
+        db.ProjectPhases.Add(phase);
+    }
+    await db.SaveChangesAsync();
+
+    // Replace the member list
+    db.ProjectPhaseMembers.RemoveRange(await db.ProjectPhaseMembers.Where(m => m.ProjectPhaseId == phase.ProjectPhaseId).ToListAsync());
+    foreach (var id in memberIds) db.ProjectPhaseMembers.Add(new ProjectPhaseMember { ProjectPhaseId = phase.ProjectPhaseId, UserId = id });
+
+    // Phase members should be on the project: add anyone missing with 0 planned hours
+    var allocated = await db.ProjectAllocations.Where(a => a.ProjectId == project.ProjectId).Select(a => a.UserId).ToListAsync();
+    var addedToTeam = memberIds.Where(id => !allocated.Contains(id)).ToList();
+    foreach (var id in addedToTeam)
+        db.ProjectAllocations.Add(new ProjectAllocation { ProjectId = project.ProjectId, UserId = id, AllocatedHours = 0, CreatedAt = DateTime.UtcNow });
+
+    await db.SaveChangesAsync();
+    await DeriveProjectDatesFromPhases(db, project);
+    await db.SaveChangesAsync();
+    await tx.CommitAsync();
+
+    await TryAudit(db, app.Logger, userClaims, http, request.ProjectPhaseId > 0 ? "UpdatePhase" : "AddPhase", "ProjectPhase",
+        phase.ProjectPhaseId.ToString(), oldValues,
+        new { ProjectId = project.ProjectId, phase.PhaseName, StartDate = Ymd(start), EndDate = Ymd(end), phase.Notes, Members = memberIds, AddedToTeam = addedToTeam });
+
+    var addedNames = await db.Users.Where(u => addedToTeam.Contains(u.UserId)).Select(u => u.FullName).ToListAsync();
+    return Results.Ok(new
+    {
+        success = true,
+        message = request.ProjectPhaseId > 0 ? "Phase updated." : "Phase added.",
+        phaseId = phase.ProjectPhaseId,
+        addedToTeam = addedNames,
+        view = await PhaseView(db, project, userClaims)
+    });
+});
+
+// Change one phase's dates (Team Overview drag). Also returns the hours its members have logged
+// on the project in weeks none of their phases now cover, for the confirm prompt.
+app.MapPost("/api/projects/phases/update-dates", async (UpdatePhaseDatesRequest request, ClaimsPrincipal userClaims, HttpContext http, AppDbContext db) =>
+{
+    var phase = await db.ProjectPhases.FirstOrDefaultAsync(ph => ph.ProjectPhaseId == request.ProjectPhaseId);
+    if (phase == null) return Results.NotFound(new { success = false, message = "Phase not found." });
+    var (project, error) = await PhaseWriteGuard(db, userClaims, phase.ProjectId);
+    if (error != null) return error;
+
+    if (request.StartDate == null || request.EndDate == null)
+        return Results.BadRequest(new { success = false, message = "Start and end dates are both required." });
+    var start = request.StartDate.Value.Date;
+    var end   = request.EndDate.Value.Date;
+    if (end < start) return Results.BadRequest(new { success = false, message = "The end date must be on or after the start date." });
+
+    var oldValues = new { StartDate = Ymd(phase.StartDate), EndDate = Ymd(phase.EndDate) };
+    await using var tx = await db.Database.BeginTransactionAsync();
+    phase.StartDate = start; phase.EndDate = end;
+    phase.UpdatedByUserId = GetCurrentUserId(userClaims); phase.UpdatedAt = DateTime.UtcNow;
+    await db.SaveChangesAsync();
+    await DeriveProjectDatesFromPhases(db, project!);
+    await db.SaveChangesAsync();
+    await tx.CommitAsync();
+
+    await TryAudit(db, app.Logger, userClaims, http, "UpdatePhaseDates", "ProjectPhase", phase.ProjectPhaseId.ToString(),
+        oldValues, new { StartDate = Ymd(start), EndDate = Ymd(end) });
+
+    var memberIds = await db.ProjectPhaseMembers.Where(m => m.ProjectPhaseId == phase.ProjectPhaseId).Select(m => m.UserId).ToListAsync();
+    return Results.Ok(new
+    {
+        success = true,
+        message = "Phase dates updated.",
+        view = await PhaseView(db, project!, userClaims),
+        loggedOutsideHours = await HoursOffPhase(db, project!.ProjectId, memberIds)
+    });
+});
+
+// Move every phase of a project by the same number of days (whole-project shift on the swimlane)
+app.MapPost("/api/projects/phases/shift", async (ShiftPhasesRequest request, ClaimsPrincipal userClaims, HttpContext http, AppDbContext db) =>
+{
+    var (project, error) = await PhaseWriteGuard(db, userClaims, request.ProjectId);
+    if (error != null) return error;
+    if (request.Days == 0 || Math.Abs(request.Days) > 3650)
+        return Results.BadRequest(new { success = false, message = "Shift by between 1 day and 10 years." });
+
+    var phases = await db.ProjectPhases.Where(ph => ph.ProjectId == project!.ProjectId).ToListAsync();
+    if (phases.Count == 0) return Results.BadRequest(new { success = false, message = "This project has no phases to move." });
+
+    var uid = GetCurrentUserId(userClaims);
+    await using var tx = await db.Database.BeginTransactionAsync();
+    foreach (var ph in phases)
+    {
+        ph.StartDate = ph.StartDate.AddDays(request.Days);
+        ph.EndDate   = ph.EndDate.AddDays(request.Days);
+        ph.UpdatedByUserId = uid; ph.UpdatedAt = DateTime.UtcNow;
+    }
+    await db.SaveChangesAsync();
+    await DeriveProjectDatesFromPhases(db, project!);
+    await db.SaveChangesAsync();
+    await tx.CommitAsync();
+
+    await TryAudit(db, app.Logger, userClaims, http, "ShiftPhases", "Project", project!.ProjectId.ToString(),
+        null, new { Days = request.Days, Phases = phases.Count });
+
+    var memberIds = await db.ProjectPhaseMembers
+        .Where(m => db.ProjectPhases.Any(ph => ph.ProjectPhaseId == m.ProjectPhaseId && ph.ProjectId == project.ProjectId))
+        .Select(m => m.UserId).Distinct().ToListAsync();
+    return Results.Ok(new
+    {
+        success = true,
+        message = "Project phases moved.",
+        view = await PhaseView(db, project, userClaims),
+        loggedOutsideHours = await HoursOffPhase(db, project.ProjectId, memberIds)
+    });
+});
+
+// Delete a phase (its members go with it). Project dates re-derive from the phases left; if
+// none are left they stay as they were and become editable again.
+app.MapPost("/api/projects/phases/delete", async (PhaseIdRequest request, ClaimsPrincipal userClaims, HttpContext http, AppDbContext db) =>
+{
+    var phase = await db.ProjectPhases.FirstOrDefaultAsync(ph => ph.ProjectPhaseId == request.ProjectPhaseId);
+    if (phase == null) return Results.NotFound(new { success = false, message = "Phase not found." });
+    var (project, error) = await PhaseWriteGuard(db, userClaims, phase.ProjectId);
+    if (error != null) return error;
+
+    var members = await db.ProjectPhaseMembers.Where(m => m.ProjectPhaseId == phase.ProjectPhaseId).ToListAsync();
+    var oldValues = new { phase.ProjectId, phase.PhaseName, StartDate = Ymd(phase.StartDate), EndDate = Ymd(phase.EndDate), Members = members.Select(m => m.UserId) };
+    await using var tx = await db.Database.BeginTransactionAsync();
+    db.ProjectPhaseMembers.RemoveRange(members);
+    db.ProjectPhases.Remove(phase);
+    await db.SaveChangesAsync();
+    await DeriveProjectDatesFromPhases(db, project!);
+    await db.SaveChangesAsync();
+    await tx.CommitAsync();
+
+    await TryAudit(db, app.Logger, userClaims, http, "DeletePhase", "ProjectPhase", request.ProjectPhaseId.ToString(), oldValues, null);
+    return Results.Ok(new { success = true, message = "Phase deleted.", view = await PhaseView(db, project!, userClaims) });
+});
+
+// Set the display order of a project's phases (the full list, first to last)
+app.MapPost("/api/projects/phases/reorder", async (ReorderPhasesRequest request, ClaimsPrincipal userClaims, AppDbContext db) =>
+{
+    var (project, error) = await PhaseWriteGuard(db, userClaims, request.ProjectId);
+    if (error != null) return error;
+
+    var phases = await db.ProjectPhases.Where(ph => ph.ProjectId == project!.ProjectId).ToListAsync();
+    var order  = request.PhaseIds ?? new List<int>();
+    if (order.Count != phases.Count || !phases.All(ph => order.Contains(ph.ProjectPhaseId)))
+        return Results.BadRequest(new { success = false, message = "Send every phase of the project, in the new order." });
+    foreach (var ph in phases) ph.SortOrder = order.IndexOf(ph.ProjectPhaseId);
+    await db.SaveChangesAsync();
+    return Results.Ok(new { success = true, message = "Phase order saved.", view = await PhaseView(db, project!, userClaims) });
+});
+
 app.Run();
 
 // Derive UK financial year (April–March) label from a date, e.g. 2026/27
@@ -5053,6 +5302,155 @@ static bool IsLeadOrAdmin(ClaimsPrincipal userClaims) =>
         .Where(c => c.Type == ClaimTypes.Role || c.Type == "role" || c.Type == "roles")
         .Any(c => string.Equals(c.Value, "Admin", StringComparison.OrdinalIgnoreCase)
                || string.Equals(c.Value, "Manager", StringComparison.OrdinalIgnoreCase));
+
+// Managers/admins can change any project's dates and phases; a project's own manager can change theirs
+static bool CanEditProject(ClaimsPrincipal userClaims, Project project)
+{
+    var uid = GetCurrentUserId(userClaims);
+    return IsLeadOrAdmin(userClaims) || (uid.HasValue && project.ProjectManagerUserId == uid);
+}
+
+static bool IsProjectOpen(Project p) => p.IsActive && p.Status != "Complete" && p.Status != "Inactive";
+
+// Members of the "Process Development" holiday group (the Team Overview lanes / phase pickers)
+static async Task<List<int>> PdTeamUserIds(AppDbContext db)
+{
+    var pdGroupIds = await db.DepartmentHolidayCaps
+        .Where(c => c.IsActive && c.HolidayGroupName == "Process Development")
+        .Select(c => c.DepartmentHolidayCapId).ToListAsync();
+    return await db.HolidayGroupUsers
+        .Where(g => g.IsActive && pdGroupIds.Contains(g.DepartmentHolidayCapId))
+        .Select(g => g.UserId).Distinct().ToListAsync();
+}
+
+// Signed in, project exists and is open, and the user may edit it. Returns the project or the error to send.
+static async Task<(Project? project, IResult? error)> PhaseWriteGuard(AppDbContext db, ClaimsPrincipal userClaims, int projectId)
+{
+    if (GetCurrentUserId(userClaims) == null)
+        return (null, Results.Json(new { success = false, message = "Sign in to change project phases." }, statusCode: 401));
+    var project = await db.Projects.FirstOrDefaultAsync(p => p.ProjectId == projectId);
+    if (project == null)
+        return (null, Results.NotFound(new { success = false, message = "Project not found." }));
+    if (!CanEditProject(userClaims, project))
+        return (null, Results.Json(new { success = false, message = "Only managers, admins or this project's manager can change its phases." }, statusCode: 403));
+    if (!IsProjectOpen(project))
+        return (null, Results.BadRequest(new { success = false, message = "This project is closed, so its phases can't be changed." }));
+    return (project, null);
+}
+
+// While a project has phases, its dates are the earliest phase start and the latest phase end
+// (then StartFY/EndFY). With no phases the dates are left as they are. Call after saving phase changes.
+static async Task<bool> DeriveProjectDatesFromPhases(AppDbContext db, Project project)
+{
+    var phases = await db.ProjectPhases.Where(ph => ph.ProjectId == project.ProjectId)
+        .Select(ph => new { ph.StartDate, ph.EndDate }).ToListAsync();
+    if (phases.Count == 0) return false;
+    project.StartDate     = phases.Min(ph => ph.StartDate).Date;
+    project.TargetEndDate = phases.Max(ph => ph.EndDate).Date;
+    project.StartFY       = DeriveFY(project.StartDate);
+    project.EndFY         = DeriveFY(project.TargetEndDate);
+    return true;
+}
+
+// Hours the given people logged on the project in timesheet weeks that none of their own phases
+// of that project touch (the amber "not on a phase this week" blocks). 0 for a project with no phases.
+static async Task<decimal> HoursOffPhase(AppDbContext db, int projectId, List<int> userIds)
+{
+    var phases = await db.ProjectPhases.Where(ph => ph.ProjectId == projectId).ToListAsync();
+    if (phases.Count == 0 || userIds.Count == 0) return 0m;
+    var phaseIds = phases.Select(ph => ph.ProjectPhaseId).ToList();
+    var members  = await db.ProjectPhaseMembers.Where(m => phaseIds.Contains(m.ProjectPhaseId)).ToListAsync();
+    var nonProjectTypes = new[] { "Admin", "Training", "DepartmentSupport" };
+    var weekly = await db.TimesheetEntries
+        .Where(e => e.ProjectId == projectId && !nonProjectTypes.Contains(e.WorkType))
+        .Join(db.TimesheetWeeks.Where(w => userIds.Contains(w.UserId)),
+            e => e.TimesheetWeekId, w => w.TimesheetWeekId, (e, w) => new { w.UserId, w.WeekStartDate, e.Hours })
+        .GroupBy(x => new { x.UserId, x.WeekStartDate })
+        .Select(g => new { g.Key.UserId, g.Key.WeekStartDate, Hours = g.Sum(x => x.Hours) })
+        .ToListAsync();
+    decimal total = 0;
+    foreach (var w in weekly)
+    {
+        var monday = w.WeekStartDate.Date.AddDays(-(((int)w.WeekStartDate.DayOfWeek + 6) % 7));
+        var covered = phases.Any(ph => ph.StartDate.Date <= monday.AddDays(6) && ph.EndDate.Date >= monday
+            && members.Any(m => m.ProjectPhaseId == ph.ProjectPhaseId && m.UserId == w.UserId));
+        if (!covered) total += w.Hours;
+    }
+    return decimal.Round(total, 2);
+}
+
+// A project with its phases (in SortOrder, with members) and the people who can be put on them:
+// the project's team first, then the PD team. Every phase write returns this.
+static async Task<object> PhaseView(AppDbContext db, Project project, ClaimsPrincipal userClaims)
+{
+    var phases = await db.ProjectPhases.Where(ph => ph.ProjectId == project.ProjectId)
+        .OrderBy(ph => ph.SortOrder).ThenBy(ph => ph.StartDate).ThenBy(ph => ph.ProjectPhaseId).ToListAsync();
+    var phaseIds  = phases.Select(ph => ph.ProjectPhaseId).ToList();
+    var members   = await db.ProjectPhaseMembers.Where(m => phaseIds.Contains(m.ProjectPhaseId)).ToListAsync();
+    var allocated = await db.ProjectAllocations.Where(a => a.ProjectId == project.ProjectId).Select(a => a.UserId).Distinct().ToListAsync();
+    var pdTeam    = await PdTeamUserIds(db);
+    var wanted    = allocated.Concat(pdTeam).Concat(members.Select(m => m.UserId)).Distinct().ToList();
+    var users     = await db.Users.Where(u => wanted.Contains(u.UserId)).ToListAsync();
+    string NameOf(int id) => users.FirstOrDefault(u => u.UserId == id)?.FullName ?? $"User {id}";
+
+    return new
+    {
+        project = new
+        {
+            id     = project.ProjectId,
+            code   = project.ProjectNumber ?? project.ProjectCode ?? $"#{project.ProjectId}",
+            name   = project.ProjectName,
+            status = project.Status,
+            start  = project.StartDate.HasValue ? Ymd(project.StartDate.Value) : null,
+            end    = project.TargetEndDate.HasValue ? Ymd(project.TargetEndDate.Value) : null,
+            startFY = project.StartFY,
+            endFY   = project.EndFY,
+            datesSetByPhases = phases.Count > 0
+        },
+        canEdit = CanEditProject(userClaims, project) && IsProjectOpen(project),
+        phases = phases.Select(ph => new
+        {
+            id        = ph.ProjectPhaseId,
+            name      = ph.PhaseName,
+            start     = Ymd(ph.StartDate),
+            end       = Ymd(ph.EndDate),
+            sortOrder = ph.SortOrder,
+            notes     = ph.Notes,
+            members   = members.Where(m => m.ProjectPhaseId == ph.ProjectPhaseId)
+                .Select(m => new { id = m.UserId, name = NameOf(m.UserId) }).OrderBy(m => m.name).ToList()
+        }).ToList(),
+        people = users.Where(u => u.IsActive)
+            .Select(u => new { id = u.UserId, name = u.FullName, allocated = allocated.Contains(u.UserId) })
+            .OrderByDescending(p => p.allocated).ThenBy(p => p.name).ToList()
+    };
+}
+
+// Best effort: a failed audit write must never undo the change it describes
+static async Task TryAudit(AppDbContext db, ILogger logger, ClaimsPrincipal userClaims, HttpContext http,
+    string action, string entityType, string entityId, object? oldValues, object? newValues)
+{
+    try
+    {
+        db.AuditLog.Add(new AuditLog
+        {
+            UserId     = GetCurrentUserId(userClaims),
+            UserName   = userClaims.FindFirstValue("fullName") ?? userClaims.Identity?.Name,
+            Action     = action,
+            EntityType = entityType,
+            EntityId   = entityId,
+            OldValues  = oldValues == null ? null : System.Text.Json.JsonSerializer.Serialize(oldValues),
+            NewValues  = newValues == null ? null : System.Text.Json.JsonSerializer.Serialize(newValues),
+            IpAddress  = http.Connection.RemoteIpAddress?.ToString(),
+            CreatedAt  = DateTime.UtcNow
+        });
+        await db.SaveChangesAsync();
+    }
+    catch (Exception ex)
+    {
+        db.ChangeTracker.Clear();
+        logger.LogWarning(ex, "Audit log write failed: {Action} {EntityType} {EntityId}", action, entityType, entityId);
+    }
+}
 
 static int? GetCurrentUserId(ClaimsPrincipal userClaims)
 {
@@ -5873,4 +6271,36 @@ public class UpdateProjectDatesRequest
     public int       ProjectId     { get; set; }
     public DateTime? StartDate     { get; set; }
     public DateTime? TargetEndDate { get; set; }   // inclusive, same as Projects.TargetEndDate
+}
+
+public class SavePhaseRequest
+{
+    public int        ProjectId      { get; set; }
+    public int        ProjectPhaseId { get; set; }   // 0 = new
+    public string?    PhaseName      { get; set; }
+    public DateTime?  StartDate      { get; set; }
+    public DateTime?  EndDate        { get; set; }   // inclusive
+    public string?    Notes          { get; set; }
+    public List<int>? MemberIds      { get; set; }
+}
+
+public class UpdatePhaseDatesRequest
+{
+    public int       ProjectPhaseId { get; set; }
+    public DateTime? StartDate      { get; set; }
+    public DateTime? EndDate        { get; set; }   // inclusive
+}
+
+public class ShiftPhasesRequest
+{
+    public int ProjectId { get; set; }
+    public int Days      { get; set; }   // + later, - earlier
+}
+
+public class PhaseIdRequest { public int ProjectPhaseId { get; set; } }
+
+public class ReorderPhasesRequest
+{
+    public int        ProjectId { get; set; }
+    public List<int>? PhaseIds  { get; set; }   // every phase of the project, first to last
 }

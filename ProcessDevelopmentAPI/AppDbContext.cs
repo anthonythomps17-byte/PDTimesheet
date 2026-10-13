@@ -15,6 +15,8 @@ public class AppDbContext : DbContext
 
     public DbSet<Project> Projects { get; set; }
     public DbSet<ProjectAllocation> ProjectAllocations { get; set; }
+    public DbSet<ProjectPhase> ProjectPhases { get; set; }
+    public DbSet<ProjectPhaseMember> ProjectPhaseMembers { get; set; }
     public DbSet<TimesheetWeek> TimesheetWeeks { get; set; }
     public DbSet<TimesheetEntry> TimesheetEntries { get; set; }
     public DbSet<ExtraHoursLedger> ExtraHoursLedger { get; set; }
@@ -125,6 +127,24 @@ public class AppDbContext : DbContext
             entity.HasKey(e => e.ProjectAllocationId);
             entity.Property(e => e.AllocatedHours).HasPrecision(18, 2);
             entity.HasIndex(e => e.ProjectId);
+        });
+
+        // PROJECT PHASES (stages with their own dates and people; EndDate inclusive)
+        modelBuilder.Entity<ProjectPhase>(entity =>
+        {
+            entity.ToTable("ProjectPhases", "projects");
+            entity.HasKey(e => e.ProjectPhaseId);
+            entity.Property(e => e.PhaseName).HasMaxLength(100).IsRequired();
+            entity.Property(e => e.Notes).HasMaxLength(500);
+            entity.Property(e => e.StartDate).HasColumnType("date");
+            entity.Property(e => e.EndDate).HasColumnType("date");
+            entity.HasIndex(e => e.ProjectId);
+        });
+
+        modelBuilder.Entity<ProjectPhaseMember>(entity =>
+        {
+            entity.ToTable("ProjectPhaseMembers", "projects");
+            entity.HasKey(e => new { e.ProjectPhaseId, e.UserId });
         });
 
         // TIMESHEETS
@@ -421,6 +441,27 @@ public class ProjectAllocation
     public int UserId { get; set; }
     public decimal AllocatedHours { get; set; }
     public DateTime CreatedAt { get; set; }
+}
+
+public class ProjectPhase
+{
+    public int       ProjectPhaseId  { get; set; }
+    public int       ProjectId       { get; set; }
+    public string    PhaseName       { get; set; } = "";
+    public DateTime  StartDate       { get; set; }
+    public DateTime  EndDate         { get; set; }   // inclusive, like Projects.TargetEndDate
+    public int       SortOrder       { get; set; }
+    public string?   Notes           { get; set; }
+    public int?      CreatedByUserId { get; set; }
+    public DateTime  CreatedAt       { get; set; } = DateTime.UtcNow;
+    public int?      UpdatedByUserId { get; set; }
+    public DateTime? UpdatedAt       { get; set; }
+}
+
+public class ProjectPhaseMember
+{
+    public int ProjectPhaseId { get; set; }
+    public int UserId         { get; set; }
 }
 
 public class TimesheetWeek
