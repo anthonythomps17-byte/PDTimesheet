@@ -4814,6 +4814,201 @@ app.MapGet("/api/overtime/pay-summary/excel", async (DateTime? from, DateTime? t
     return Results.File(ms.ToArray(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName);
 });
 
+// ============================================================
+// TEAM OVERVIEW (swimlane: who is on which project, week by week)
+// ============================================================
+
+// Everything the Team overview page needs in one call: lanes (people), bars (projects on their
+// own Start/TargetEnd dates), hours logged per person × project × week, and booked holidays.
+// Dates are "yyyy-MM-dd"; a project's "end" is its TargetEndDate, inclusive (same as the DB).
+app.MapGet("/api/team-overview", async (DateTime? from, DateTime? to, ClaimsPrincipal userClaims, AppDbContext db) =>
+{
+    var today    = DateTime.Today;
+    var monday   = today.AddDays(-(((int)today.DayOfWeek + 6) % 7));
+    var dateFrom = (from ?? monday.AddDays(-7 * 26)).Date;   // default: 6 months back…
+    var dateTo   = (to   ?? monday.AddDays(7 * 52)).Date;    // …to a year ahead (page opens on -6/+12 weeks)
+    if (dateTo < dateFrom)
+        return Results.BadRequest(new { success = false, message = "'to' must be on or after 'from'." });
+
+    var uid    = GetCurrentUserId(userClaims);
+    var isLead = IsLeadOrAdmin(userClaims);
+
+    var users       = await db.Users.Where(u => u.IsActive).ToListAsync();
+    var activeIds   = users.Select(u => u.UserId).ToHashSet();
+    var allocations = await db.ProjectAllocations.ToListAsync();
+    var teamOf = allocations
+        .Where(a => activeIds.Contains(a.UserId))
+        .GroupBy(a => a.ProjectId)
+        .ToDictionary(g => g.Key, g => g.Select(a => a.UserId).Distinct().OrderBy(id => id).ToList());
+
+    // Open projects only (not deactivated / complete) that have someone allocated
+    var open = (await db.Projects.Where(p => p.IsActive).ToListAsync())
+        .Where(p => p.Status != "Complete" && p.Status != "Inactive" && teamOf.ContainsKey(p.ProjectId))
+        .ToList();
+    var projects = open
+        .Where(p => p.StartDate.HasValue && p.TargetEndDate.HasValue
+                 && p.StartDate.Value.Date <= dateTo && p.TargetEndDate.Value.Date >= dateFrom)
+        .OrderBy(p => p.StartDate).ThenBy(p => p.ProjectId)
+        .ToList();
+    var withoutDates = open.Count(p => !p.StartDate.HasValue || !p.TargetEndDate.HasValue);
+
+    // Lanes: the Process Development holiday group, plus anyone allocated to a shown project
+    var pdGroupIds = await db.DepartmentHolidayCaps
+        .Where(c => c.IsActive && c.HolidayGroupName == "Process Development")
+        .Select(c => c.DepartmentHolidayCapId).ToListAsync();
+    var laneIds = (await db.HolidayGroupUsers
+            .Where(g => g.IsActive && pdGroupIds.Contains(g.DepartmentHolidayCapId))
+            .Select(g => g.UserId).ToListAsync())
+        .Concat(projects.SelectMany(p => teamOf[p.ProjectId]))
+        .Where(activeIds.Contains)
+        .ToHashSet();
+
+    var patterns       = await db.WorkingPatterns.Where(w => w.IsActive).ToListAsync();
+    var defaultPattern = patterns.FirstOrDefault(w => w.IsDefault);
+    var people = users.Where(u => laneIds.Contains(u.UserId)).OrderBy(u => u.FullName).Select(u =>
+    {
+        var pattern = patterns.FirstOrDefault(w => w.WorkingPatternId == u.WorkingPatternId) ?? defaultPattern;
+        return new
+        {
+            id          = u.UserId,
+            name        = u.FullName,
+            weeklyHours = pattern?.WeeklyHours ?? 37.5m,
+            daysPerWeek = PatternWorkDays(pattern).Count
+        };
+    }).ToList();
+
+    // Hours per person × project × timesheet week, grouped in SQL. Not bounded by the window:
+    // tooltips show lifetime totals and overruns can sit anywhere outside the project's dates.
+    var projectIds = projects.Select(p => p.ProjectId).ToList();
+    var laneIdList = laneIds.ToList();
+    var nonProjectTypes = new[] { "Admin", "Training", "DepartmentSupport" };
+    var weekly = await db.TimesheetEntries
+        .Where(e => e.ProjectId != null && projectIds.Contains(e.ProjectId.Value) && !nonProjectTypes.Contains(e.WorkType))
+        .Join(db.TimesheetWeeks.Where(w => laneIdList.Contains(w.UserId)),
+            e => e.TimesheetWeekId, w => w.TimesheetWeekId,
+            (e, w) => new { w.UserId, ProjectId = e.ProjectId!.Value, w.WeekStartDate, e.Hours })
+        .GroupBy(x => new { x.UserId, x.ProjectId, x.WeekStartDate })
+        .Select(g => new { g.Key.UserId, g.Key.ProjectId, g.Key.WeekStartDate, Hours = g.Sum(x => x.Hours) })
+        .ToListAsync();
+    var actuals = weekly
+        .GroupBy(x => new { x.UserId, x.ProjectId, Week = x.WeekStartDate.Date.AddDays(-(((int)x.WeekStartDate.DayOfWeek + 6) % 7)) })
+        .Select(g => new { personId = g.Key.UserId, projectId = g.Key.ProjectId, weekStart = Ymd(g.Key.Week), hours = decimal.Round(g.Sum(x => x.Hours), 2) })
+        .Where(a => a.hours != 0)
+        .OrderBy(a => a.weekStart)
+        .ToList();
+
+    var holidays = (await db.HolidayRequests
+            .Where(h => h.Status == "Booked" && laneIdList.Contains(h.UserId) && h.EndDate >= dateFrom && h.StartDate <= dateTo)
+            .OrderBy(h => h.StartDate)
+            .ToListAsync())
+        .Select(h => new { personId = h.UserId, start = Ymd(h.StartDate), end = Ymd(h.EndDate), isHalfDay = h.IsHalfDay })
+        .ToList();
+
+    var projectRows = projects.Select(p => new
+    {
+        id      = p.ProjectId,
+        code    = p.ProjectNumber ?? p.ProjectCode ?? $"#{p.ProjectId}",
+        name    = p.ProjectName,
+        start   = Ymd(p.StartDate!.Value),
+        end     = Ymd(p.TargetEndDate!.Value),
+        stage   = p.LifecycleStage,
+        status  = p.Status,
+        team    = teamOf[p.ProjectId],
+        canEdit = isLead || (uid.HasValue && p.ProjectManagerUserId == uid)
+    }).ToList();
+
+    return Results.Ok(new
+    {
+        today   = Ymd(today),
+        from    = Ymd(dateFrom),
+        to      = Ymd(dateTo),
+        canEdit = isLead || projectRows.Any(p => p.canEdit),
+        people,
+        projects = projectRows,
+        actuals,
+        holidays,
+        projectsWithoutDates = withoutDates
+    });
+});
+
+// Move a project's start/end dates (drag on the Team overview). Managers/admins can move any
+// project; a project's own manager can move theirs. Undo is just a second call with the old dates.
+app.MapPost("/api/projects/update-dates", async (UpdateProjectDatesRequest request, ClaimsPrincipal userClaims, HttpContext http, AppDbContext db) =>
+{
+    var uid = GetCurrentUserId(userClaims);
+    if (uid == null)
+        return Results.Json(new { success = false, message = "Sign in to change project dates." }, statusCode: 401);
+
+    if (request.StartDate == null || request.TargetEndDate == null)
+        return Results.BadRequest(new { success = false, message = "Start and end dates are both required." });
+    var start = request.StartDate.Value.Date;
+    var end   = request.TargetEndDate.Value.Date;
+    if (end < start)
+        return Results.BadRequest(new { success = false, message = "The end date must be on or after the start date." });
+
+    var project = await db.Projects.FirstOrDefaultAsync(p => p.ProjectId == request.ProjectId);
+    if (project == null)
+        return Results.NotFound(new { success = false, message = "Project not found." });
+
+    if (!IsLeadOrAdmin(userClaims) && project.ProjectManagerUserId != uid)
+        return Results.Json(new { success = false, message = "Only managers, admins or this project's manager can change its dates." }, statusCode: 403);
+
+    var oldStart = project.StartDate;
+    var oldEnd   = project.TargetEndDate;
+    project.StartDate     = start;
+    project.TargetEndDate = end;
+    project.StartFY       = DeriveFY(start);
+    project.EndFY         = DeriveFY(end);
+    await db.SaveChangesAsync();
+
+    // Best effort: a failed audit write must not undo the date change
+    try
+    {
+        db.AuditLog.Add(new AuditLog
+        {
+            UserId     = uid,
+            UserName   = userClaims.FindFirstValue("fullName") ?? userClaims.Identity?.Name,
+            Action     = "UpdateDates",
+            EntityType = "Project",
+            EntityId   = project.ProjectId.ToString(),
+            OldValues  = System.Text.Json.JsonSerializer.Serialize(new { StartDate = oldStart.HasValue ? Ymd(oldStart.Value) : null, TargetEndDate = oldEnd.HasValue ? Ymd(oldEnd.Value) : null }),
+            NewValues  = System.Text.Json.JsonSerializer.Serialize(new { StartDate = Ymd(start), TargetEndDate = Ymd(end) }),
+            IpAddress  = http.Connection.RemoteIpAddress?.ToString(),
+            CreatedAt  = DateTime.UtcNow
+        });
+        await db.SaveChangesAsync();
+    }
+    catch (Exception ex)
+    {
+        db.ChangeTracker.Clear();
+        app.Logger.LogWarning(ex, "Audit log write failed for project {ProjectId} date change", project.ProjectId);
+    }
+
+    // Hours already booked (by anyone) that now fall outside the project's dates
+    var nonProjectTypes = new[] { "Admin", "Training", "DepartmentSupport" };
+    var loggedOutside = await db.TimesheetEntries
+        .Where(e => e.ProjectId == project.ProjectId && !nonProjectTypes.Contains(e.WorkType)
+                 && (e.EntryDate < start || e.EntryDate >= end.AddDays(1)))
+        .SumAsync(e => (decimal?)e.Hours) ?? 0m;
+
+    return Results.Ok(new
+    {
+        success = true,
+        message = "Project dates updated.",
+        project = new
+        {
+            id    = project.ProjectId,
+            code  = project.ProjectNumber ?? project.ProjectCode ?? $"#{project.ProjectId}",
+            name  = project.ProjectName,
+            start = Ymd(start),
+            end   = Ymd(end),
+            project.StartFY,
+            project.EndFY
+        },
+        loggedOutsideHours = decimal.Round(loggedOutside, 2)
+    });
+});
+
 app.Run();
 
 // Derive UK financial year (April–March) label from a date, e.g. 2026/27
@@ -4847,6 +5042,15 @@ static bool FyInSpan(string targetFy, string? startFy, string? endFy)
 // ============================================================
 // HELPER FUNCTIONS
 // ============================================================
+
+static string Ymd(DateTime d) => d.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+
+// Manager or Admin role on the signed-in user's token
+static bool IsLeadOrAdmin(ClaimsPrincipal userClaims) =>
+    userClaims.Claims
+        .Where(c => c.Type == ClaimTypes.Role || c.Type == "role" || c.Type == "roles")
+        .Any(c => string.Equals(c.Value, "Admin", StringComparison.OrdinalIgnoreCase)
+               || string.Equals(c.Value, "Manager", StringComparison.OrdinalIgnoreCase));
 
 static int? GetCurrentUserId(ClaimsPrincipal userClaims)
 {
@@ -5661,4 +5865,10 @@ public class PriorityActionRequest
     public int     UserPriorityId { get; set; }
     public int     UserId         { get; set; }
     public string? Note           { get; set; }   // closing note (close only)
+}
+public class UpdateProjectDatesRequest
+{
+    public int       ProjectId     { get; set; }
+    public DateTime? StartDate     { get; set; }
+    public DateTime? TargetEndDate { get; set; }   // inclusive, same as Projects.TargetEndDate
 }
