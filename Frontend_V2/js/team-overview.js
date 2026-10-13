@@ -1,19 +1,24 @@
 // ============================================================
 // TEAM OVERVIEW — who's on what, week by week (vis-timeline swimlane)
-// One lane per person; bars are projects on their own Start/TargetEnd dates with
-// logged hours drawn as weekly strips. Managers/admins (and a project's own
-// manager) can drag bars to move dates: confirm sheet → save → undo.
+// One lane per person. A project without phases is one bar per team member on the project's
+// dates; a project with phases is one bar per phase × member on the phase's dates. Logged
+// hours are drawn as weekly strips. Managers/admins (and a project's own manager) can drag
+// bars to move dates: confirm sheet → save → undo.
 // ============================================================
 
 const TO_VIS_SRC  = "vendor/vis-timeline-7.7.3/vis-timeline-graph2d.min.js";
 const TO_PALETTE  = 8;                       // .to-pj-0 … .to-pj-7 in team-overview.css
 const TO_DAY      = 86400000;
 const TO_EDITABLE = { updateTime: true, updateGroup: false, add: false, remove: false, overrideItems: false };
+const TO_ITEM_EDIT = { updateTime: true, updateGroup: false, remove: false };
 
 const toState = {
   timeline: null, items: null, groups: null,
   shown: null,           // person filter: null = everyone, else Set of person ids
-  projects: new Map(),   // id -> { id, code, name, start, end (DB, inclusive), tlEnd (exclusive), team, canEdit, ci }
+  showPhases: true,      // false = whole-project bars even for projects with phases
+  // id -> { id, code, name, start, end (DB, inclusive), tlEnd (exclusive), team, canEdit, ci, row,
+  //         phases: [{ id, name, start, end, tlEnd, sortOrder, members: [personId] }] }
+  projects: new Map(),
   people:   new Map(),   // id -> { id, name, weeklyHours, daysPerWeek }
   hours:    new Map(),   // "person|project|yyyy-mm-dd" -> hours that week
   thisWeek: null, canEdit: false, editOn: true,
@@ -28,6 +33,7 @@ function toAddDays(d, n) { const x = new Date(d); x.setDate(x.getDate() + n); re
 function toMonday(d)     { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; }
 // Nearest local midnight (drag offsets are in ms, so a move across a clock change lands an hour off)
 function toRoundDay(d)   { const x = new Date(d); return new Date(x.getFullYear(), x.getMonth(), x.getDate() + (x.getHours() >= 12 ? 1 : 0)); }
+function toDays(a, b)    { return Math.round((a - b) / TO_DAY); }
 
 // DB end dates are inclusive; the timeline's are exclusive. A Friday end maps to the following
 // Monday so week-aligned projects sit on the week grid, and a Monday maps back to that Friday.
@@ -50,17 +56,77 @@ function toSnap(d) {
   return x;
 }
 
+// New dates for a bar after a drag. Untouched end: kept exactly. Whole-bar move: the end shifts by
+// the same days as the start, so the length is unchanged. Resized end: it snapped to a Monday, so
+// it ends the Friday before. Returns null if nothing changed or the range is invalid.
+function toMovedDates(item, start0, end0, tlEnd0) {
+  const tlStart = toRoundDay(item.start), tlEnd = toRoundDay(item.end);
+  if (tlEnd <= tlStart) return null;
+  const shift = toDays(tlStart, start0);
+  const end = tlEnd.getTime() === tlEnd0.getTime() ? end0
+            : toDays(tlEnd, tlEnd0) === shift ? toAddDays(end0, shift)
+            : toDbEnd(tlEnd);
+  if (end < tlStart || (tlStart.getTime() === start0.getTime() && end.getTime() === end0.getTime())) return null;
+  return { start: tlStart, end };
+}
+
 function toEsc(v) {
   return String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 function toNum(h) { return Number(h).toFixed(2).replace(/\.?0+$/, ""); }
+function toFirstNames(ids) { return ids.map(id => toState.people.get(id)?.name.split(" ")[0]).filter(Boolean); }
+
+// ── Phases ────────────────────────────────────────────────────────────────────
+
+const toPhased  = p => toState.showPhases && p.phases.length > 0;
+const toOnHold  = p => p.status === "On Hold";
+
+function toParsePhase(ph) {
+  const start = toD(ph.start), end = toD(ph.end);
+  return { id: ph.id, name: ph.name, start, end, tlEnd: toTimelineEnd(end), sortOrder: ph.sortOrder ?? 0,
+    members: (ph.members || []).map(m => Number(typeof m === "object" ? m.id : m)) };
+}
+
+// Everyone on the project: its team (allocations) plus anyone on one of its phases
+function toOnProject(p) { return new Set([...p.team, ...p.phases.flatMap(ph => ph.members)]); }
+
+const toWeekTouches = (w, start, tlEnd) => start < toAddDays(w, 7) && tlEnd > w;
+
+// The phase whose bar carries this week's strip: the person's first phase (by SortOrder) covering
+// the week, so hours aren't drawn twice when their phases overlap.
+function toStripPhase(p, per, w) {
+  return p.phases.find(ph => ph.members.includes(per) && toWeekTouches(w, ph.start, ph.tlEnd))?.id ?? null;
+}
+
+// Hours a project's people logged in weeks none of their phases touch (amber). `phases` lets the
+// confirm sheet try out new dates before they're saved.
+function toOffPhaseHours(p, phases = p.phases) {
+  const on = toOnProject(p);
+  let total = 0;
+  toState.hours.forEach((h, k) => {
+    const [per, proj, wk] = k.split("|");
+    if (Number(proj) !== p.id || !on.has(Number(per))) return;
+    const w = toD(wk);
+    if (!phases.some(ph => ph.members.includes(Number(per)) && toWeekTouches(w, ph.start, ph.tlEnd))) total += h;
+  });
+  return total;
+}
 
 // ── Hours ─────────────────────────────────────────────────────────────────────
 
 function toHours(personId, projectId, week) { return toState.hours.get(`${personId}|${projectId}|${toKey(week)}`) || 0; }
 
+function toTotalHours(personId, projectId) {
+  let total = 0;
+  toState.hours.forEach((h, k) => {
+    const [per, proj] = k.split("|");
+    if (Number(per) === personId && Number(proj) === projectId) total += h;
+  });
+  return total;
+}
+
 // A timesheet week is outside the project only if none of its days fall within the dates
-function toWeekOutside(week, start, tlEnd) { return toAddDays(week, 7) <= start || week >= tlEnd; }
+function toWeekOutside(week, start, tlEnd) { return !toWeekTouches(week, start, tlEnd); }
 
 // Team members' hours that would fall outside [start, tlEnd)
 function toLoggedOutside(p, start, tlEnd) {
@@ -74,77 +140,138 @@ function toLoggedOutside(p, start, tlEnd) {
 
 // ── Timeline items ────────────────────────────────────────────────────────────
 
-const toOnHold = p => p.status === "On Hold";
+const toItemId  = (projectId, personId) => `${projectId}|${personId}`;
+const toPhaseId = (phaseId, personId) => `ph|${phaseId}|${personId}`;
 
-const toItemId = (projectId, personId) => `${projectId}|${personId}`;
+// Rows (vis subgroups) in a lane: one per project, and for a phased project as many as the
+// person's overlapping phases need. Amber blocks share the project's (first) row so they never
+// land on another project's row. Ordered by project start date as loaded; vis lays rows out
+// bottom-up, hence the minus.
+const toRow = (p, k) => (k == null ? { subgroup: `p${p.id}`, rowOrder: -(p.row * 100) }
+                                   : { subgroup: `p${p.id}.${k}`, rowOrder: -(p.row * 100 + k) });
 
-// Each project gets its own row (vis subgroup) in a lane, shared with its amber overrun blocks so
-// they never land on another project's row. Rows are ordered by start date as loaded, so they
-// don't reshuffle after a move.
-const toRow = p => ({ subgroup: p.id, rowOrder: -p.row });   // vis lays rows out bottom-up
+// Pack a person's phases of one project into as few rows as possible (overlaps stack)
+function toPhaseRows(p, per) {
+  const rows = new Map(), ends = [];
+  p.phases.filter(ph => ph.members.includes(per))
+    .sort((a, b) => a.start - b.start || a.sortOrder - b.sortOrder)
+    .forEach(ph => {
+      let k = ends.findIndex(e => e <= ph.start);
+      if (k < 0) { k = ends.length; ends.push(ph.tlEnd); } else ends[k] = ph.tlEnd;
+      rows.set(ph.id, k);
+    });
+  return rows;
+}
 
-function toProjectTooltip(p, personId) {
-  let total = 0;
-  toState.hours.forEach((h, k) => {
-    const [per, proj] = k.split("|");
-    if (Number(per) === personId && Number(proj) === p.id) total += h;
-  });
+function toWeekRows(per, projectId, from, tlEnd) {
   const rows = [];
-  for (let w = toMonday(p.start); w < p.tlEnd && w <= toState.thisWeek; w = toAddDays(w, 7)) {
-    const h = toHours(personId, p.id, w);
+  for (let w = toMonday(from); w < tlEnd && w <= toState.thisWeek; w = toAddDays(w, 7)) {
+    const h = toHours(per, projectId, w);
     rows.push(`<tr><td>w/c ${toFmt(w)}</td><td>${h ? toNum(h) + "h" : "—"}</td></tr>`);
   }
-  const who = toState.people.get(personId)?.name || "";
+  return rows.length ? `<table>${rows.slice(-6).join("")}</table>` : `<div class="to-tt-m">Not started yet</div>`;
+}
+
+function toProjectTooltip(p, per) {
+  const who = toState.people.get(per)?.name || "";
   return `<div class="to-tt"><b>${toEsc(p.name)}</b>
     <div class="to-tt-m">${toEsc(p.code)} · ${toFmtRange(p.start, p.end)}</div>
     ${toOnHold(p) ? `<div class="to-tt-hold">On hold</div>` : ""}
-    <div class="to-tt-who">${toEsc(who)}: ${toNum(total)}h logged</div>
-    ${rows.length ? `<table>${rows.slice(-6).join("")}</table>` : `<div class="to-tt-m">Not started yet</div>`}</div>`;
+    ${p.phases.length && !toState.showPhases ? `<div class="to-tt-m">${p.phases.length} phase${p.phases.length === 1 ? "" : "s"} · dates set by phases</div>` : ""}
+    <div class="to-tt-who">${toEsc(who)}: ${toNum(toTotalHours(per, p.id))}h logged</div>
+    ${toWeekRows(per, p.id, p.start, p.tlEnd)}</div>`;
 }
 
+function toPhaseTooltip(p, ph, per) {
+  const who = toState.people.get(per)?.name || "";
+  const span = Math.max(1, p.tlEnd - p.start);
+  const left = Math.max(0, (ph.start - p.start) / span * 100), width = Math.max(2, (ph.tlEnd - ph.start) / span * 100);
+  return `<div class="to-tt"><b>${toEsc(ph.name)}</b> · ${toEsc(p.name)}
+    <div class="to-tt-m">${toEsc(p.code)} · ${toFmtRange(ph.start, ph.end)}</div>
+    <div class="to-tt-span" title="Where this phase sits in the project"><i style="left:${left.toFixed(1)}%;width:${Math.min(width, 100 - left).toFixed(1)}%"></i></div>
+    <div class="to-tt-m">Project ${toFmtRange(p.start, p.end)}</div>
+    ${toOnHold(p) ? `<div class="to-tt-hold">On hold</div>` : ""}
+    <div class="to-tt-who">${toEsc(who)}: ${toNum(toTotalHours(per, p.id))}h logged on the project</div>
+    ${toWeekRows(per, p.id, ph.start, ph.tlEnd)}</div>`;
+}
+
+// All bars and amber blocks for one project
 function toProjectItems(p) {
   const editable = p.canEdit && toState.editOn;
-  return p.team.filter(per => toState.people.has(per)).map(per => ({
-    id: toItemId(p.id, per), group: per, type: "range",
-    start: p.start, end: p.tlEnd, ...toRow(p),
-    kind: "proj", projectId: p.id, personId: per,
-    className: `proj to-pj-${p.ci}${toOnHold(p) ? " on-hold" : ""}`,
-    editable: editable ? { updateTime: true, updateGroup: false, remove: false } : false,
-    title: toProjectTooltip(p, per)
-  }));
+  const cls = `proj to-pj-${p.ci}${toOnHold(p) ? " on-hold" : ""}`;
+  const out = [];
+  if (toPhased(p)) {
+    toOnProject(p).forEach(per => {
+      if (!toState.people.has(per)) return;
+      const rows = toPhaseRows(p, per);
+      p.phases.forEach(ph => {
+        if (!rows.has(ph.id)) return;
+        out.push({
+          id: toPhaseId(ph.id, per), group: per, type: "range", start: ph.start, end: ph.tlEnd, ...toRow(p, rows.get(ph.id)),
+          kind: "phase", projectId: p.id, phaseId: ph.id, personId: per, className: `${cls} phase`,
+          editable: editable ? TO_ITEM_EDIT : false, title: toPhaseTooltip(p, ph, per)
+        });
+      });
+    });
+  } else {
+    p.team.filter(per => toState.people.has(per)).forEach(per => out.push({
+      id: toItemId(p.id, per), group: per, type: "range", start: p.start, end: p.tlEnd, ...toRow(p),
+      kind: "proj", projectId: p.id, personId: per, className: cls,
+      // While phases set the dates, the whole-project bar can't be dragged
+      editable: editable && !p.phases.length ? TO_ITEM_EDIT : false, title: toProjectTooltip(p, per)
+    }));
+  }
+  return out.concat(toOverrunItems(p));
 }
 
-function toOverrunItems() {
+// Amber blocks: hours logged in weeks outside the project's dates, or (with phases) in weeks the
+// person isn't on any phase
+function toOverrunItems(p) {
   const out = [];
+  const phased = toPhased(p);
+  const on = phased ? toOnProject(p) : new Set(p.team);
   toState.hours.forEach((h, k) => {
     const [per, proj, wk] = k.split("|").map((v, i) => (i < 2 ? Number(v) : v));
-    const p = toState.projects.get(proj);
+    if (proj !== p.id || !on.has(per) || !toState.people.has(per)) return;
     const week = toD(wk);
-    if (!p || !p.team.includes(per) || !toState.people.has(per) || !toWeekOutside(week, p.start, p.tlEnd)) return;
-    const before = toAddDays(week, 7) <= p.start;
+    let why;
+    if (phased) {
+      if (p.phases.some(ph => ph.members.includes(per) && toWeekTouches(week, ph.start, ph.tlEnd))) return;
+      why = "not on a phase this week";
+    } else {
+      if (!toWeekOutside(week, p.start, p.tlEnd)) return;
+      why = `logged ${toAddDays(week, 7) <= p.start ? "before the start" : "after the end"} date`;
+    }
+    const row = phased && p.phases.some(ph => ph.members.includes(per)) ? toRow(p, 0) : toRow(p);
     out.push({
-      id: `ov|${k}`, group: per, type: "range", start: week, end: toAddDays(week, 7), ...toRow(p),
-      kind: "over", editable: false, selectable: false, className: "overrun", content: "",
+      id: `ov|${k}`, group: per, type: "range", start: week, end: toAddDays(week, 7), ...row,
+      kind: "over", projectId: p.id, editable: false, selectable: false, className: "overrun", content: "",
       title: `<div class="to-tt"><b>${toNum(h)}h on ${toEsc(p.name)}, w/c ${toFmt(week)}</b>
         <div class="to-tt-m">${toEsc(p.code)} · ${toFmtRange(p.start, p.end)}</div>
-        <div class="to-tt-who">Logged ${before ? "before the start" : "after the end"} date</div></div>`
+        <div class="to-tt-who">${why[0].toUpperCase() + why.slice(1)}</div></div>`
     });
   });
   return out;
 }
 
-function toRebuildOverruns() {
+// Swap in a project's bars and amber blocks (dates, phases, rows or editability changed)
+function toRefreshProject(p) {
   const items = toState.items;
-  items.remove(items.getIds({ filter: i => i.kind === "over" }));
-  items.add(toOverrunItems());
+  items.remove(items.getIds({ filter: i => i.projectId === p.id && i.kind !== "hol" }));
+  items.add(toProjectItems(p));
 }
 
-// Bar body: name + code, and an empty strip track that toDrawStrips fills in
+// Bar body: name(s) + code, and an empty strip track that toDrawStrips fills in
 function toTemplate(item) {
-  if (item.kind !== "proj") return item.content ? toEsc(item.content) : "";
+  if (item.kind !== "proj" && item.kind !== "phase") return item.content ? toEsc(item.content) : "";
   const p = toState.projects.get(item.projectId);
   if (!p) return "";
-  return `<div class="to-bar"><span class="to-nm">${toEsc(p.name)}</span><span class="to-code">${toEsc(p.code)}</span>${toOnHold(p) ? `<span class="to-hold">On hold</span>` : ""}</div><div class="to-strips"></div>`;
+  const hold = toOnHold(p) ? `<span class="to-hold">On hold</span>` : "";
+  if (item.kind === "phase") {
+    const ph = p.phases.find(x => x.id === item.phaseId);
+    return `<div class="to-bar"><span class="to-ph">${toEsc(ph?.name)}</span><span class="to-nm to-of">· ${toEsc(p.name)}</span><span class="to-code">${toEsc(p.code)}</span>${hold}</div><div class="to-strips"></div>`;
+  }
+  return `<div class="to-bar"><span class="to-nm">${toEsc(p.name)}</span><span class="to-code">${toEsc(p.code)}</span>${hold}</div><div class="to-strips"></div>`;
 }
 
 // One strip per week with logged hours (darker = more), placed in pixels against the visible
@@ -163,12 +290,14 @@ function toDrawStrips() {
   })).filter(t => t.host && t.item).map(t => ({ ...t, r: t.host.getBoundingClientRect() }));
 
   tracks.forEach(({ host, item, r }) => {
+    const p = toState.projects.get(item.projectId);
     const t0 = new Date(win.start.valueOf() + (r.left - cr.left) * msPerPx);
     const t1 = new Date(t0.valueOf() + r.width * msPerPx);
     let html = "";
     for (let w = toMonday(t0); w < t1 && w <= toState.thisWeek; w = toAddDays(w, 7)) {
       const h = toHours(item.personId, item.projectId, w);
       if (!h) continue;
+      if (item.kind === "phase" && p && toStripPhase(p, item.personId, w) !== item.phaseId) continue;
       const a = Math.max(0, (w - t0) / msPerPx), b = Math.min(r.width, (toAddDays(w, 7) - t0) / msPerPx);
       if (b - a < 1) continue;
       html += `<i style="left:${(a + 1).toFixed(1)}px;width:${Math.max(1, b - a - 2).toFixed(1)}px;opacity:${Math.min(1, 0.18 + h / 30).toFixed(2)}"></i>`;
@@ -178,47 +307,117 @@ function toDrawStrips() {
 }
 
 // ── Move → confirm → save → undo ──────────────────────────────────────────────
+// A change is one of: { type: "project", start, end } (no phases), { type: "phase", phase, start,
+// end } or { type: "shift", days } (every phase of the project).
 
 function toEl(id) { return document.getElementById(id); }
 
-// vis calls this once per moved item; a linked drag moves every lane of the project at once,
-// so calls arriving in the same tick for the same project join one pending change.
+// vis calls this once per moved item. A linked drag moves several bars at once, so calls in the
+// same tick are collected and turned into one change once they've all arrived.
 function toOnMove(item, cb) {
-  const p = toState.projects.get(item.projectId);
   const pend = toState.pending;
   if (pend) {
-    if (pend.collecting && p && pend.p.id === p.id) pend.cbs.push([item, cb]);
+    if (pend.collecting && pend.projectId === item.projectId) pend.cbs.push([item, cb]);
     else cb(null);
     return;
   }
+  const p = toState.projects.get(item.projectId);
   if (!p || toState.saving || !p.canEdit || !toState.editOn) { cb(null); return; }
+  toState.pending = { projectId: p.id, p, cbs: [[item, cb]], collecting: true };
+  setTimeout(toFinishMove, 0);
+}
 
-  const tlStart = toRoundDay(item.start), tlEnd = toRoundDay(item.end);
-  if (tlEnd <= tlStart) { cb(null); return; }
-  // Untouched end: keep it exactly. Whole-bar move: shift the end by the same days as the start,
-  // so the duration is unchanged. Resized end: it snapped to a Monday, so it ends the Friday before.
-  const days  = (a, b) => Math.round((a - b) / TO_DAY);
-  const shift = days(tlStart, p.start);
-  const start = tlStart;
-  const end   = tlEnd.getTime() === p.tlEnd.getTime() ? p.end
-              : days(tlEnd, p.tlEnd) === shift ? toAddDays(p.end, shift)
-              : toDbEnd(tlEnd);
-  if (end < start || (start.getTime() === p.start.getTime() && end.getTime() === p.end.getTime())) { cb(null); return; }
+function toFinishMove() {
+  const pend = toState.pending;
+  if (!pend) return;
+  pend.collecting = false;
+  const { p, cbs } = pend;
+  const reject = () => { toState.pending = null; cbs.forEach(([, cb]) => cb(null)); };
+  const first = cbs[0][0];
 
-  toState.pending = { p, start, end, tlEnd: toTimelineEnd(end), cbs: [[item, cb]], collecting: true };
-  setTimeout(() => { if (toState.pending) toState.pending.collecting = false; }, 0);
+  if (first.kind === "proj") {
+    if (p.phases.length) return reject();
+    const d = toMovedDates(first, p.start, p.end, p.tlEnd);
+    if (!d) return reject();
+    pend.change = { type: "project", ...d };
+  } else {
+    const phaseIds = [...new Set(cbs.map(([it]) => it.phaseId))];
+    if (phaseIds.length === 1) {
+      const ph = p.phases.find(x => x.id === phaseIds[0]);
+      const d = ph && toMovedDates(first, ph.start, ph.end, ph.tlEnd);
+      if (!d) return reject();
+      pend.change = { type: "phase", phase: ph, ...d };
+    } else {
+      // Whole project (shift+click): every phase moves by the same whole number of weeks
+      const ph = p.phases.find(x => x.id === first.phaseId);
+      const days = 7 * Math.round(toDays(toRoundDay(first.start), ph.start) / 7);
+      if (!days) return reject();
+      pend.change = { type: "shift", days };
+    }
+  }
   toShowSheet();
 }
 
+// The phases (and resulting project dates) a pending change would give
+function toPhasesAfter(p, change) {
+  const moved = ph => {
+    if (change.type === "shift") {
+      const start = toAddDays(ph.start, change.days), end = toAddDays(ph.end, change.days);
+      return { ...ph, start, end, tlEnd: toTimelineEnd(end) };
+    }
+    if (change.type === "phase" && ph.id === change.phase.id)
+      return { ...ph, start: change.start, end: change.end, tlEnd: toTimelineEnd(change.end) };
+    return ph;
+  };
+  const phases = p.phases.map(moved);
+  return {
+    phases,
+    start: phases.reduce((a, ph) => (ph.start < a ? ph.start : a), phases[0].start),
+    end:   phases.reduce((a, ph) => (ph.end > a ? ph.end : a), phases[0].end)
+  };
+}
+
 function toShowSheet() {
-  const { p, start, end, tlEnd } = toState.pending;
-  const names = p.team.map(id => toState.people.get(id)?.name.split(" ")[0]).filter(Boolean);
-  toEl("toSqName").textContent  = `${p.name} (${p.code})`;
-  toEl("toSqDates").textContent = toFmtRange(start, end);
-  toEl("toSqLanes").textContent = `Was ${toFmtRange(p.start, p.end)} · updates ${names.length} lane${names.length === 1 ? "" : "s"}: ${names.join(", ")}`;
-  const out = toLoggedOutside(p, start, tlEnd);
-  toEl("toSqWarn").hidden = !out;
-  toEl("toSqWarn").textContent = out ? `${toNum(out)}h already logged falls outside these dates. It will show in amber until the dates cover it.` : "";
+  const { p, change } = toState.pending;
+  const warn = toEl("toSqWarn"), extra = toEl("toSqExtra");
+  let warning = "", extraText = "";
+  toEl("toSqTo").textContent = change.type === "shift" ? "" : "to";
+
+  if (change.type === "project") {
+    const names = toFirstNames(p.team);
+    toEl("toSqVerb").textContent  = "Move";
+    toEl("toSqName").textContent  = `${p.name} (${p.code})`;
+    toEl("toSqDates").textContent = toFmtRange(change.start, change.end);
+    toEl("toSqLanes").textContent = `Was ${toFmtRange(p.start, p.end)} · updates ${names.length} lane${names.length === 1 ? "" : "s"}: ${names.join(", ")}`;
+    const out = toLoggedOutside(p, change.start, toTimelineEnd(change.end));
+    if (out) warning = `${toNum(out)}h already logged falls outside these dates. It will show in amber until the dates cover it.`;
+  } else {
+    const after = toPhasesAfter(p, change);
+    if (change.type === "phase") {
+      const ph = change.phase, names = toFirstNames(ph.members);
+      toEl("toSqVerb").textContent  = "Move";
+      toEl("toSqName").textContent  = `${ph.name} (${p.name}, ${p.code})`;
+      toEl("toSqDates").textContent = toFmtRange(change.start, change.end);
+      toEl("toSqLanes").textContent = `Was ${toFmtRange(ph.start, ph.end)} · ${names.length} ${names.length === 1 ? "person" : "people"}${names.length ? ": " + names.join(", ") : ""}`;
+    } else {
+      const weeks = Math.abs(change.days / 7), names = toFirstNames([...toOnProject(p)]);
+      toEl("toSqVerb").textContent  = `Move all ${p.phases.length} phases of`;
+      toEl("toSqName").textContent  = `${p.name} (${p.code})`;
+      toEl("toSqDates").textContent = `${weeks} week${weeks === 1 ? "" : "s"} ${change.days > 0 ? "later" : "earlier"}, to ${toFmtRange(after.start, after.end)}`;
+      toEl("toSqLanes").textContent = `Was ${toFmtRange(p.start, p.end)} · ${names.length} ${names.length === 1 ? "person" : "people"}: ${names.join(", ")}`;
+    }
+    if (change.type === "phase") {
+      const bits = [];
+      if (after.start.getTime() !== p.start.getTime()) bits.push(`start moves from ${toFmt(p.start)} to ${toFmt(after.start)}`);
+      if (after.end.getTime() !== p.end.getTime())     bits.push(`end moves from ${toFmt(p.end)} to ${toFmt(after.end)}`);
+      if (bits.length) extraText = `Project ${bits.join(" and ")}.`;
+    }
+    const more = toOffPhaseHours(p, after.phases) - toOffPhaseHours(p);
+    if (more > 0.001) warning = `${toNum(more)}h already logged would no longer be covered by a phase. It will show in amber until a phase covers it.`;
+  }
+
+  extra.hidden = !extraText;  extra.textContent = extraText;
+  warn.hidden  = !warning;    warn.textContent  = warning;
   toEl("toBtnSave").disabled = toEl("toBtnCancel").disabled = false;
   toEl("toBtnSave").textContent = "Save dates";
   toHideUndo();
@@ -235,33 +434,57 @@ function toCancelPending() {
   if (sheet) sheet.hidden = true;
 }
 
-function toPostDates(projectId, start, end) {
-  return apiRequest("/api/projects/update-dates", {
-    method: "POST",
-    body: JSON.stringify({ projectId, startDate: toKey(start), targetEndDate: toKey(end) })
-  });
+const toPost = (path, body) => apiRequest(path, { method: "POST", body: JSON.stringify(body) });
+
+// Send a change; resolves to the undo entry that reverses it
+async function toSend(p, change) {
+  if (change.type === "project") {
+    const undo = { type: "project", start: p.start, end: p.end };
+    await toPost("/api/projects/update-dates", { projectId: p.id, startDate: toKey(change.start), targetEndDate: toKey(change.end) });
+    p.start = change.start; p.end = change.end; p.tlEnd = toTimelineEnd(change.end);
+    return undo;
+  }
+  if (change.type === "phase") {
+    const ph = change.phase;
+    const undo = { type: "phase", phase: ph, start: ph.start, end: ph.end };
+    const res = await toPost("/api/projects/phases/update-dates", { projectPhaseId: ph.id, startDate: toKey(change.start), endDate: toKey(change.end) });
+    toApplyView(p, res?.view);
+    return undo;
+  }
+  const res = await toPost("/api/projects/phases/shift", { projectId: p.id, days: change.days });
+  toApplyView(p, res?.view);
+  return { type: "shift", days: -change.days };
 }
 
-function toApplyDates(p, start, end) {
-  p.start = start; p.end = end; p.tlEnd = toTimelineEnd(end);
-  toState.items.update(toProjectItems(p));
-  toRebuildOverruns();
+// Take the project's dates, phases and team from a phase endpoint's response
+function toApplyView(p, view) {
+  if (!view) return;
+  if (view.project?.start) { p.start = toD(view.project.start); }
+  if (view.project?.end)   { p.end = toD(view.project.end); p.tlEnd = toTimelineEnd(p.end); }
+  p.phases = (view.phases || []).map(toParsePhase);
+  const team = (view.people || []).filter(x => x.allocated).map(x => Number(x.id));
+  if (team.length) p.team = team;
+}
+
+function toChangeLabel(p, change) {
+  if (change.type === "project") return `${p.code} · ${toFmtRange(change.start, change.end)}`;
+  if (change.type === "phase")   return `${change.phase.name} (${p.code}) · ${toFmtRange(change.start, change.end)}`;
+  return `${p.code} phases · ${toFmtRange(p.start, p.end)}`;
 }
 
 async function toSave() {
   const pend = toState.pending;
-  if (!pend || toState.saving) return;
+  if (!pend || toState.saving || !pend.change) return;
   toState.saving = true;
   toEl("toBtnSave").disabled = toEl("toBtnCancel").disabled = true;
   toEl("toBtnSave").textContent = "Saving…";
-  const { p, start, end } = pend;
-  const old = { projectId: p.id, start: p.start, end: p.end };
+  const { p, change } = pend;
   try {
-    await toPostDates(p.id, start, end);
-    pend.cbs.forEach(([it, cb]) => { it.start = start; it.end = toTimelineEnd(end); cb(it); });
-    toApplyDates(p, start, end);
-    toState.undo.push(old);
-    toShowUndo(`Saved ${p.code} · ${toFmtRange(start, end)}`, true);
+    const undo = await toSend(p, change);
+    pend.cbs.forEach(([it, cb]) => cb(it));   // let vis keep the drop, then redraw the project
+    toRefreshProject(p);
+    toState.undo.push({ projectId: p.id, ...undo });
+    toShowUndo(`Saved ${toChangeLabel(p, change)}`, true);
   } catch (err) {
     pend.cbs.forEach(([, cb]) => cb(null));
     showToast(`Couldn't save ${p.code} dates: ${err.message}`, "error");
@@ -277,10 +500,13 @@ async function toUndoLast() {
   const p = u && toState.projects.get(u.projectId);
   if (!p) return;
   toEl("toBtnUndo").disabled = true;
+  const change = u.type === "shift" ? { type: "shift", days: u.days }
+    : u.type === "phase" ? { type: "phase", phase: p.phases.find(x => x.id === u.phase.id) || u.phase, start: u.start, end: u.end }
+    : { type: "project", start: u.start, end: u.end };
   try {
-    await toPostDates(p.id, u.start, u.end);
-    toApplyDates(p, u.start, u.end);
-    toShowUndo(`Restored ${p.code} · ${toFmtRange(u.start, u.end)}`, false);
+    await toSend(p, change);
+    toRefreshProject(p);
+    toShowUndo(`Restored ${toChangeLabel(p, change)}`, false);
   } catch (err) {
     toState.undo.push(u);
     showToast(`Couldn't restore ${p.code} dates: ${err.message}`, "error");
@@ -318,7 +544,7 @@ async function toEnsureVis() {
   } catch { return false; }
 }
 
-// The app keeps showing you as signed in after the 8-hour token expires; the API then treats
+// The app keeps showing you as signed in after the sign-in token expires; the API then treats
 // requests as anonymous, so this page goes read-only without saying why.
 function toTokenExpired() {
   try {
@@ -334,18 +560,27 @@ function toHint() {
   if (!el) return;
   el.classList.toggle("to-hint-warn", !toState.canEdit && toState.expired);
   el.innerHTML = toState.canEdit && toState.editOn
-    ? "<b>Editing:</b> click a bar to highlight that project in every lane, drag it to move the dates, or drag either end to change the start or finish. Moves snap to whole weeks. Hover a bar for hours logged."
+    ? "<b>Editing:</b> click a bar to highlight it in every lane, then drag it to move the dates or drag either end to change the start or finish. Shift+click a phase to select the whole project and move all its phases together. Moves snap to whole weeks. Hover a bar for hours logged."
     : !toState.canEdit && toState.expired
     ? "<b>Your sign-in has expired, so dates are read-only.</b> Sign out and sign back in to move project dates."
-    : "<b>Read-only view:</b> click a bar to highlight that project in every lane; hover it for hours logged. Drag to scroll, Ctrl + scroll to zoom.";
+    : "<b>Read-only view:</b> click a bar to highlight it in every lane; hover it for hours logged. Drag to scroll, Ctrl + scroll to zoom.";
 }
+
+function toRefreshAll() { toState.projects.forEach(toRefreshProject); }
 
 function toSetEditing(on) {
   toState.editOn = on;
   toCancelPending();
   toState.timeline.setOptions({ editable: toState.canEdit && on ? TO_EDITABLE : false });
-  toState.items.update([...toState.projects.values()].flatMap(toProjectItems));
+  toRefreshAll();
   toHint();
+}
+
+function toSetShowPhases(on) {
+  toState.showPhases = on;
+  toCancelPending();
+  toState.timeline?.setSelection([]);
+  toRefreshAll();
 }
 
 // 6 weeks back to 12 ahead; fewer on narrow screens so the week labels stay readable
@@ -381,6 +616,8 @@ function toSaveShown() {
     else localStorage.removeItem(TO_PEOPLE_KEY);
   } catch { /* private window / storage blocked: filter just isn't remembered */ }
 }
+
+const toVisibleLane = per => toState.people.has(per) && (!toState.shown || toState.shown.has(per));
 
 function toRenderPeopleChips() {
   const host = toEl("toPeople");
@@ -428,12 +665,13 @@ function toRenderShell(host) {
             <button type="button" class="to-nav" id="toNext" aria-label="Forward 4 weeks">›</button>
           </div>
           <label class="to-sw"><input type="checkbox" id="toActuals" checked> Show actual time</label>
+          <label class="to-sw" id="toPhasesWrap" hidden><input type="checkbox" id="toPhases" checked> Show phases</label>
           <label class="to-sw" id="toEditWrap" hidden><input type="checkbox" id="toEdit" checked> Edit dates</label>
         </div>
       </div>
       <div class="to-legend">
         <span><i class="to-lg-strip"></i>Hours logged that week (darker = more)</span>
-        <span><i class="to-lg-over"></i>Time logged outside project dates</span>
+        <span><i class="to-lg-over"></i>Time logged outside project dates or phases</span>
         <span><i class="to-lg-hold"></i>Project on hold</span>
         <span><i class="to-lg-hol"></i>Holiday</span>
         <span><i class="to-lg-today"></i>Today</span>
@@ -444,11 +682,12 @@ function toRenderShell(host) {
       <p class="to-hint" id="toNote" hidden></p>
     </div>
 
-    <div class="to-sheet" id="toSheet" hidden role="dialog" aria-live="polite" aria-label="Confirm new project dates">
+    <div class="to-sheet" id="toSheet" hidden role="dialog" aria-live="polite" aria-label="Confirm new dates">
       <div class="to-sheet-in">
         <div class="to-q">
-          <div>Move <strong id="toSqName"></strong> to <span class="to-dates" id="toSqDates"></span>?</div>
+          <div><span id="toSqVerb">Move</span> <strong id="toSqName"></strong> <span id="toSqTo">to</span> <span class="to-dates" id="toSqDates"></span>?</div>
           <div class="to-lanes" id="toSqLanes"></div>
+          <div class="to-lanes to-extra" id="toSqExtra" hidden></div>
           <div class="to-warn" id="toSqWarn" hidden></div>
         </div>
         <div class="to-btns">
@@ -460,6 +699,7 @@ function toRenderShell(host) {
     <div class="to-undo" id="toUndoBar" hidden role="status"><span id="toUndoMsg"></span><button type="button" id="toBtnUndo">Undo</button></div>`;
 
   toEl("toActuals").onchange = e => toEl("toBoard").classList.toggle("to-no-actuals", !e.target.checked);
+  toEl("toPhases").onchange  = e => toSetShowPhases(e.target.checked);
   toEl("toEdit").onchange    = e => toSetEditing(e.target.checked);
   toEl("toBtnSave").onclick  = toSave;
   toEl("toBtnCancel").onclick = toCancelPending;
@@ -479,7 +719,8 @@ function toBuild(data) {
   toState.people   = new Map(data.people.map(p => [p.id, p]));
   toState.projects = new Map(data.projects.map((p, i) => {   // API returns them in start-date order
     const start = toD(p.start), end = toD(p.end);
-    return [p.id, { ...p, start, end, tlEnd: toTimelineEnd(end), ci: p.id % TO_PALETTE, row: i }];
+    return [p.id, { ...p, start, end, tlEnd: toTimelineEnd(end), ci: p.id % TO_PALETTE, row: i,
+      phases: (p.phases || []).map(toParsePhase) }];
   }));
   toState.hours = new Map();
   data.actuals.forEach(a => {
@@ -489,6 +730,8 @@ function toBuild(data) {
 
   toEl("toEditWrap").hidden = !toState.canEdit;
   toEl("toEdit").checked = toState.editOn;
+  toEl("toPhasesWrap").hidden = ![...toState.projects.values()].some(p => p.phases.length);
+  toEl("toPhases").checked = toState.showPhases;
   toHint();
   const note = toEl("toNote");
   note.hidden = !data.projectsWithoutDates;
@@ -515,7 +758,6 @@ function toBuild(data) {
       start: toD(h.start), end: toTimelineEnd(toD(h.end)), content: h.isHalfDay ? "½ day" : "Holiday"
     });
   });
-  items.add(toOverrunItems());
 
   const container = toEl("toTimeline");
   container.innerHTML = "";
@@ -529,7 +771,7 @@ function toBuild(data) {
     start: winStart, end: winEnd,
     min: toD(data.from), max: toAddDays(toD(data.to), 1),
     zoomMin: 28 * TO_DAY, zoomMax: 210 * TO_DAY,
-    // Each project is its own row (subgroup), so rows stack rather than items
+    // Each project (or phase row) is its own row (subgroup), so rows stack rather than items
     stack: false, stackSubgroups: true, margin: { item: { horizontal: 0, vertical: 6 }, axis: 6 },
     orientation: { axis: "top" },
     timeAxis: { scale: "week", step: 1 },
@@ -549,14 +791,19 @@ function toBuild(data) {
   toState.timeline = tl;
   tl.on("changed", toDrawStrips);
 
-  // Clicking a bar selects that project in every lane, so a drag moves them together
-  tl.on("select", ({ items: sel }) => {
+  // Clicking a bar selects it in every (visible) lane so a drag moves them together: a project's
+  // bars, or a phase's bars. Shift+click on a phase selects every phase of its project.
+  // Hidden lanes still get the new dates on save.
+  tl.on("select", ({ items: sel, event }) => {
     const it = sel.length ? items.get(sel[0]) : null;
-    if (!it || it.kind !== "proj") return;
+    if (!it || (it.kind !== "proj" && it.kind !== "phase")) return;
     const p = toState.projects.get(it.projectId);
-    // Visible lanes only; hidden lanes still get the new dates on save (toApplyDates)
-    tl.setSelection(p.team.filter(per => toState.people.has(per) && (!toState.shown || toState.shown.has(per)))
-      .map(per => toItemId(p.id, per)));
+    const shift = !!(event?.srcEvent?.shiftKey || event?.shiftKey);
+    let ids;
+    if (it.kind === "proj") ids = p.team.filter(toVisibleLane).map(per => toItemId(p.id, per));
+    else ids = items.getIds({ filter: x => x.kind === "phase" && x.projectId === p.id
+      && (shift || x.phaseId === it.phaseId) && toVisibleLane(x.personId) });
+    tl.setSelection(ids);
   });
 }
 
