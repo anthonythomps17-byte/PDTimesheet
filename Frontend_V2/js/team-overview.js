@@ -80,6 +80,11 @@ function toFirstNames(ids) { return ids.map(id => toState.people.get(id)?.name.s
 
 const toPhased  = p => toState.showPhases && p.phases.length > 0;
 const toOnHold  = p => p.status === "On Hold";
+const toComplete = p => p.status === "Complete";
+
+// Badge after a bar's label, and the matching tooltip line
+const toStatusBadge = p => toOnHold(p) ? `<span class="to-hold">On hold</span>` : toComplete(p) ? `<span class="to-hold to-done">✓ Complete</span>` : "";
+const toStatusLine  = p => toOnHold(p) ? `<div class="to-tt-hold">On hold</div>` : toComplete(p) ? `<div class="to-tt-hold">Complete</div>` : "";
 
 function toParsePhase(ph) {
   const start = toD(ph.start), end = toD(ph.end);
@@ -176,7 +181,7 @@ function toProjectTooltip(p, per) {
   const who = toState.people.get(per)?.name || "";
   return `<div class="to-tt"><b>${toEsc(p.name)}</b>
     <div class="to-tt-m">${toEsc(p.code)} · ${toFmtRange(p.start, p.end)}</div>
-    ${toOnHold(p) ? `<div class="to-tt-hold">On hold</div>` : ""}
+    ${toStatusLine(p)}
     ${p.phases.length && !toState.showPhases ? `<div class="to-tt-m">${p.phases.length} phase${p.phases.length === 1 ? "" : "s"} · dates set by phases</div>` : ""}
     <div class="to-tt-who">${toEsc(who)}: ${toNum(toTotalHours(per, p.id))}h logged</div>
     ${toWeekRows(per, p.id, p.start, p.tlEnd)}</div>`;
@@ -190,7 +195,7 @@ function toPhaseTooltip(p, ph, per) {
     <div class="to-tt-m">${toEsc(p.code)} · ${toFmtRange(ph.start, ph.end)}</div>
     <div class="to-tt-span" title="Where this phase sits in the project"><i style="left:${left.toFixed(1)}%;width:${Math.min(width, 100 - left).toFixed(1)}%"></i></div>
     <div class="to-tt-m">Project ${toFmtRange(p.start, p.end)}</div>
-    ${toOnHold(p) ? `<div class="to-tt-hold">On hold</div>` : ""}
+    ${toStatusLine(p)}
     <div class="to-tt-who">${toEsc(who)}: ${toNum(toTotalHours(per, p.id))}h logged on the project</div>
     ${toWeekRows(per, p.id, ph.start, ph.tlEnd)}</div>`;
 }
@@ -198,7 +203,7 @@ function toPhaseTooltip(p, ph, per) {
 // All bars and amber blocks for one project
 function toProjectItems(p) {
   const editable = p.canEdit && toState.editOn;
-  const cls = `proj to-pj-${p.ci}${toOnHold(p) ? " on-hold" : ""}`;
+  const cls = `proj to-pj-${p.ci}${toOnHold(p) ? " on-hold" : ""}${toComplete(p) ? " complete" : ""}`;
   const out = [];
   if (toPhased(p)) {
     toOnProject(p).forEach(per => {
@@ -266,7 +271,7 @@ function toTemplate(item) {
   if (item.kind !== "proj" && item.kind !== "phase") return item.content ? toEsc(item.content) : "";
   const p = toState.projects.get(item.projectId);
   if (!p) return "";
-  const hold = toOnHold(p) ? `<span class="to-hold">On hold</span>` : "";
+  const hold = toStatusBadge(p);
   if (item.kind === "phase") {
     const ph = p.phases.find(x => x.id === item.phaseId);
     return `<div class="to-bar"><span class="to-ph">${toEsc(ph?.name)}</span><span class="to-nm to-of">· ${toEsc(p.name)}</span><span class="to-code">${toEsc(p.code)}</span>${hold}</div><div class="to-strips"></div>`;
@@ -673,6 +678,7 @@ function toRenderShell(host) {
         <span><i class="to-lg-strip"></i>Hours logged that week (darker = more)</span>
         <span><i class="to-lg-over"></i>Time logged outside project dates or phases</span>
         <span><i class="to-lg-hold"></i>Project on hold</span>
+        <span><i class="to-lg-done"></i>Project complete</span>
         <span><i class="to-lg-hol"></i>Holiday</span>
         <span><i class="to-lg-today"></i>Today</span>
       </div>

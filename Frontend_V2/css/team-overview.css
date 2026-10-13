@@ -305,3 +305,8 @@
 
 /* On a tight phase bar, give up the code before the project name */
 .to-bar .to-ph ~ .to-code { flex-shrink: 4; min-width: 0; overflow: hidden; text-overflow: clip; }
+
+/* Complete: kept for the record, muted and read-only */
+#teamOverviewPage .vis-item.vis-range.proj.complete { opacity: .6; filter: saturate(.55); }
+.to-hold.to-done { color: #166534; border-color: #bbf7d0; background: #f0fdf4; }
+.to-lg-done { width: 16px; height: 12px; border-radius: 3px; border: 1px solid #bbf7d0; background: #f0fdf4; opacity: .9; }

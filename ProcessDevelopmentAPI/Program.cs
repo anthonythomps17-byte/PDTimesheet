@@ -4871,16 +4871,17 @@ app.MapGet("/api/team-overview", async (DateTime? from, DateTime? to, ClaimsPrin
         .GroupBy(a => a.ProjectId)
         .ToDictionary(g => g.Key, g => g.Select(a => a.UserId).Distinct().OrderBy(id => id).ToList());
 
-    // Open projects only (not deactivated / complete) that have someone allocated
-    var open = (await db.Projects.Where(p => p.IsActive).ToListAsync())
-        .Where(p => p.Status != "Complete" && p.Status != "Inactive" && teamOf.ContainsKey(p.ProjectId))
+    // Active projects (open or complete, not deactivated) that have someone allocated. Complete
+    // ones still show who worked on what, but read-only.
+    var listed = (await db.Projects.Where(p => p.IsActive).ToListAsync())
+        .Where(p => p.Status != "Inactive" && teamOf.ContainsKey(p.ProjectId))
         .ToList();
-    var projects = open
+    var projects = listed
         .Where(p => p.StartDate.HasValue && p.TargetEndDate.HasValue
                  && p.StartDate.Value.Date <= dateTo && p.TargetEndDate.Value.Date >= dateFrom)
         .OrderBy(p => p.StartDate).ThenBy(p => p.ProjectId)
         .ToList();
-    var withoutDates = open.Count(p => !p.StartDate.HasValue || !p.TargetEndDate.HasValue);
+    var withoutDates = listed.Count(p => IsProjectOpen(p) && (!p.StartDate.HasValue || !p.TargetEndDate.HasValue));
 
     // Phases of the shown projects, with their (active) members
     var shownIds    = projects.Select(p => p.ProjectId).ToList();
@@ -4948,7 +4949,7 @@ app.MapGet("/api/team-overview", async (DateTime? from, DateTime? to, ClaimsPrin
         stage   = p.LifecycleStage,
         status  = p.Status,
         team    = teamOf[p.ProjectId],
-        canEdit = isLead || (uid.HasValue && p.ProjectManagerUserId == uid),
+        canEdit = IsProjectOpen(p) && (isLead || (uid.HasValue && p.ProjectManagerUserId == uid)),
         phases  = phases.Where(ph => ph.ProjectId == p.ProjectId).Select(ph => new
         {
             id        = ph.ProjectPhaseId,

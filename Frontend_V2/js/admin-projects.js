@@ -543,6 +543,7 @@ const projectsModule = {
       // ── Filter projects for the selected view ─────────────────────────────
       const viewProjects = allProjects.filter(p => {
         if (!p.isActive) return false;
+        if (p.status === "Complete") return false;   // listed under "Completed Projects" instead
         if (!canViewAll) {
           // Regular user: only their projects (match by userId or name)
           return p.managerId === currentId ||
@@ -923,6 +924,50 @@ const projectsModule = {
           </section>
 
           ${(() => {
+            // Complete (but still active) projects: off the main grid, kept here to view or reopen
+            const done = allProjects.filter(p => p.isActive && p.status === "Complete"
+              && (canViewAll ? (!viewingManager || p.manager.toLowerCase() === viewingManager.toLowerCase())
+                             : (p.managerId === currentId || p.manager.toLowerCase() === currentName.toLowerCase())));
+            if (!done.length) return "";
+            return `
+            <details style="margin-top:16px;">
+              <summary style="cursor:pointer;font-size:14px;font-weight:900;color:#64748b;padding:10px 0;border-top:1px solid #e2e8f0;list-style:none;display:flex;align-items:center;gap:8px;">
+                <span style="background:#dcfce7;color:#166534;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:900;">${done.length}</span>
+                Completed Projects
+                <span style="font-size:11px;color:#94a3b8;margin-left:auto;">▾ click to expand</span>
+              </summary>
+              <div style="margin-top:10px;">
+                <input id="completedProjectSearch" type="search" placeholder="Search completed projects…"
+                  style="width:100%;max-width:320px;margin-bottom:10px;padding:7px 12px;border:1px solid #e2e8f0;border-radius:10px;font-size:13px;" />
+                <table class="ledger-table">
+                  <thead><tr>
+                    <th>Project</th><th>Manager</th><th>Finished</th><th>Budget hrs</th><th>Actual hrs</th><th>Budget cost</th><th>Actual cost</th><th></th>
+                  </tr></thead>
+                  <tbody>
+                    ${done.map(p => `
+                    <tr class="completed-proj-row" data-name="${(p.name||"").toLowerCase()} ${(p.code||"").toLowerCase()} ${(p.projectNumber||"").toLowerCase()}">
+                      <td style="font-weight:800;">${p.projectNumber ? `<span style="color:#64748b;font-size:11px;">${p.projectNumber}</span> ` : ""}${p.name}</td>
+                      <td style="color:#64748b;">${p.manager}</td>
+                      <td style="color:#64748b;">${p.endDate ? p.endDate.split("-").reverse().join("/") : "—"}</td>
+                      <td>${projectHours(p.budgetHours)}</td>
+                      <td>${projectHours(p.actualHours)}</td>
+                      <td>${projectMoney(p.budgetCost)}</td>
+                      <td>${projectMoney(p.actualCost)}</td>
+                      <td>
+                        ${(canViewAll || p.managerId === currentId) ? `<button class="table-action-btn" style="font-size:10px;padding:2px 8px;"
+                          data-edit-proj="${adminPick(p.raw,'projectId','ProjectId')}">Edit</button>` : ""}
+                        <button class="table-action-btn" style="font-size:10px;padding:2px 8px;"
+                          data-detail-proj="${adminPick(p.raw,'projectId','ProjectId')}">View</button>
+                      </td>
+                    </tr>`).join("")}
+                  </tbody>
+                </table>
+                <p style="margin:8px 0 0;font-size:11px;color:#94a3b8;">To reopen a project, Edit it and set its status back to Active.</p>
+              </div>
+            </details>`;
+          })()}
+
+          ${(() => {
             const inactive = allProjects.filter(p => !p.isActive);
             if (!inactive.length) return "";
             return `
@@ -1049,6 +1094,12 @@ const projectsModule = {
       });
 
       // Inactive project search
+      document.getElementById("completedProjectSearch")?.addEventListener("input", e => {
+        const q = e.target.value.toLowerCase();
+        document.querySelectorAll(".completed-proj-row").forEach(row => {
+          row.style.display = (row.dataset.name || "").includes(q) ? "" : "none";
+        });
+      });
       document.getElementById("inactiveProjectSearch")?.addEventListener("input", e => {
         const q = e.target.value.toLowerCase();
         document.querySelectorAll(".inactive-proj-row").forEach(row => {
