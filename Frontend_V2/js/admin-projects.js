@@ -1409,6 +1409,11 @@ function projShowEditModal(project, allUsers) {
   document.getElementById("peStart")?.addEventListener("change", peUpdateFY);
   document.getElementById("peEnd")?.addEventListener("change", peUpdateFY);
 
+  // With phases, the dates are set by them (read-only here)
+  let pePhaseView = null;
+  phLockProjectDates(id, document.getElementById("peStart"), document.getElementById("peEnd"))
+    .then(v => { pePhaseView = v; peUpdateFY(); });
+
   // Project team rows in the modal — use the allUsers passed into this modal
   const peTeam = document.getElementById("peTeamRows");
   if (peTeam) {
@@ -1454,6 +1459,7 @@ function projShowEditModal(project, allUsers) {
       allocations:         (() => { const t = document.getElementById("peTeamRows"); return t ? projTeamCollect(t) : []; })(),
       isActive:            document.getElementById("peActive").value === "true"
     };
+    if (!phConfirmTeamRemoval(pePhaseView, payload.allocations.map(a => a.userId))) return;
     try {
       document.getElementById("projEditSave").textContent = "Saving…";
       document.getElementById("projEditSave").disabled    = true;
@@ -1975,10 +1981,20 @@ function adminClearProjectForm() {
   const form = document.getElementById("adminProjectForm");
   if (!form) return;
   form.reset();
+  adminPhaseView = null;
+  ["startDate", "targetEndDate"].forEach(n => {
+    const el = form.querySelector(`[name='${n}']`);
+    if (!el) return;
+    el.readOnly = false; el.style.background = ""; el.style.color = ""; el.title = "";
+    el.closest("label")?.querySelector(".ph-set-by")?.remove();
+  });
   form.querySelector("[name='projectId']").value = "0";
   form.querySelector("[name='isActive']").value = "true";
   document.getElementById("adminProjectFormTitle").textContent = "Add Project";
 }
+
+// Phases of the project loaded in the Admin project form (null when none / new project)
+let adminPhaseView = null;
 
 function adminFillProjectForm(projectId) {
   const project = adminAsArray(adminState.projectData?.projects, "projects")
@@ -2009,6 +2025,12 @@ function adminFillProjectForm(projectId) {
   ) || "";
   form.querySelector("[name='isActive']").value = adminPick(project, "isActive", "IsActive") === false ? "false" : "true";
   document.getElementById("adminProjectFormTitle").textContent = "Edit Project";
+
+  // With phases, the dates are set by them (read-only here)
+  adminPhaseView = null;
+  const lockFor = adminPick(project, "projectId", "ProjectId");
+  phLockProjectDates(lockFor, form.querySelector("[name='startDate']"), form.querySelector("[name='targetEndDate']"))
+    .then(v => { if (String(form.querySelector("[name='projectId']").value) === String(lockFor)) adminPhaseView = v; });
 
   // Load this project's team into the add-form team rows
   const teamRows = document.getElementById("projTeamRows");
@@ -2048,6 +2070,7 @@ async function adminSaveProjectFromForm() {
     showToast("Project name is required.", "error");
     return;
   }
+  if (payload.projectId && !phConfirmTeamRemoval(adminPhaseView, payload.allocations.map(a => a.userId))) return;
 
   await api.saveProject(payload);
   showToast("Project saved.", "success");
@@ -2531,8 +2554,8 @@ async function projShowDetailPanel(project) {
           </div>
           <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;padding:12px 16px;">
             <div style="font-size:11px;font-weight:900;color:#64748b;text-transform:uppercase;margin-bottom:4px;">Dates</div>
-            <div style="font-size:13px;"><span style="color:#64748b;">Start:</span> <b>${fmtDate(start)}</b></div>
-            <div style="font-size:13px;margin-top:2px;"><span style="color:#64748b;">Target:</span> <b>${fmtDate(end)}</b></div>
+            <div style="font-size:13px;"><span style="color:#64748b;">Start:</span> <b id="projDetailStart">${fmtDate(start)}</b></div>
+            <div style="font-size:13px;margin-top:2px;"><span style="color:#64748b;">Target:</span> <b id="projDetailEnd">${fmtDate(end)}</b></div>
           </div>
           <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;padding:12px 16px;">
             <div style="font-size:11px;font-weight:900;color:#64748b;text-transform:uppercase;margin-bottom:4px;">Internal Order</div>
@@ -2545,6 +2568,7 @@ async function projShowDetailPanel(project) {
           <button class="proj-detail-tab active" data-tab="costs" style="padding:8px 16px;border:none;background:none;cursor:pointer;font-size:13px;font-weight:900;color:#2563eb;border-bottom:2px solid #2563eb;margin-bottom:-2px;">Cost Entries</button>
           <button class="proj-detail-tab" data-tab="time" style="padding:8px 16px;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:#64748b;">Time Entries</button>
           <button class="proj-detail-tab" data-tab="updates" style="padding:8px 16px;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:#64748b;">Monthly Updates</button>
+          <button class="proj-detail-tab" data-tab="phases" style="padding:8px 16px;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:#64748b;">Phases</button>
         </div>
 
         <!-- Tab content -->
@@ -2567,6 +2591,8 @@ async function projShowDetailPanel(project) {
     const drawer = document.getElementById("projDetailDrawer");
     if (drawer) drawer.style.transform = "translateX(100%)";
     setTimeout(() => panel.remove(), 300);
+    // Phase changes can move the project's dates: refresh the Projects page behind
+    if (panel.dataset.changed) { projectDashboardState.allRawProjects = []; projectsModule.load(); }
   };
 
   document.getElementById("projDetailClose").addEventListener("click", close);
@@ -2735,6 +2761,14 @@ async function projLoadDetailTab(tab, projectId, orderNumber, fmtMoney, fmtDate,
             <tbody>${entryRows}</tbody>
           </table>
         </div>`;
+    } else if (tab === "phases") {
+      await projLoadPhasesTab(content, projectId, view => {
+        const panel = document.getElementById("projDetailPanel");
+        if (panel) panel.dataset.changed = "1";
+        const s = document.getElementById("projDetailStart"), e = document.getElementById("projDetailEnd");
+        if (s) s.textContent = fmtDate(view?.project?.start || "");
+        if (e) e.textContent = fmtDate(view?.project?.end || "");
+      });
     } else if (tab === "updates") {
       const updates = await apiRequest(`/api/projects/${projectId}/updates`).catch(() => []);
       const list    = Array.isArray(updates) ? updates : [];
