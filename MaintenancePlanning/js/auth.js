@@ -31,6 +31,8 @@ function initialiseAuth() {
       );
 
       setSession(result.token, result.user);
+      mntMeta.invalidate();
+      mntFilters.reset();
       showToast("Signed in successfully.", "success");
       showApp();
     } catch (error) {
@@ -41,6 +43,8 @@ function initialiseAuth() {
 
   logoutBtn.addEventListener("click", () => {
     setSession("", null);
+    mntMeta.invalidate();
+    mntFilters.reset();
     showLogin();
   });
 

@@ -42,6 +42,25 @@ public class AppDbContext : DbContext
     public DbSet<AppSetting> AppSettings { get; set; }
     public DbSet<Supplier> Suppliers { get; set; }
 
+    // MAINTENANCE PLANNING (mnt schema; see Maintenance/MntEntities.cs)
+    public DbSet<MntDepartment> MntDepartments { get; set; }
+    public DbSet<MntMachineGroup> MntMachineGroups { get; set; }
+    public DbSet<MntMachineType> MntMachineTypes { get; set; }
+    public DbSet<MntMachine> MntMachines { get; set; }
+    public DbSet<MntRule> MntRules { get; set; }
+    public DbSet<MntRuleAudit> MntRuleAudits { get; set; }
+    public DbSet<MntTask> MntTasks { get; set; }
+    public DbSet<MntMachineTaskState> MntMachineTaskStates { get; set; }
+    public DbSet<MntManualHourReading> MntManualHourReadings { get; set; }
+    public DbSet<MntShiftPattern> MntShiftPatterns { get; set; }
+    public DbSet<MntLabourPerson> MntLabourPeople { get; set; }
+    public DbSet<MntLabourAbsence> MntLabourAbsences { get; set; }
+    public DbSet<MntLabourAddition> MntLabourAdditions { get; set; }
+    public DbSet<MntPlan> MntPlans { get; set; }
+    public DbSet<MntCompletion> MntCompletions { get; set; }
+    public DbSet<MntPlanChange> MntPlanChanges { get; set; }
+    public DbSet<MntCurrentHours> MntCurrentHours { get; set; }
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         
@@ -59,6 +78,8 @@ public class AppDbContext : DbContext
         });
 
         base.OnModelCreating(modelBuilder);
+
+        MntModel.Configure(modelBuilder);
 
         // SECURITY
         modelBuilder.Entity<User>(entity =>

@@ -1,0 +1,73 @@
+MAINTENANCE PLANNING MODULE
+
+Plans maintenance from machine run hours (SCADA or meter readings) and calendar
+intervals, within the rules on the Rules page and the Mech/Elec labour available.
+Records completions and reports schedule adherence.
+
+
+DEPLOY
+1. In SSMS, run add_maintenance_planning.sql against ProcessDevelopment_QA
+   (nothing highlighted). It is safe to run more than once. It creates the mnt
+   schema, its tables and views, the planner settings and four example shift
+   patterns. Run it on the server that also hosts SCADA_LIVE; if SCADA_LIVE
+   isn't there the SCADA views are created empty - re-run the script later.
+2. Deploy the API build as usual. New in appsettings (optional, defaults shown):
+     "Maintenance": { "NightlyEnabled": true, "NightlyHour": 2 }
+3. Copy the MaintenancePlanning folder over the existing site.
+
+The nightly run happens inside the API once a day after NightlyHour. If IIS has
+stopped the site overnight it runs soon after the first request of the day. To
+make it run on time, set the IIS app pool's Start Mode to AlwaysRunning (and
+Idle Time-out to 0). Setup > Settings also has "Run nightly steps now".
+
+
+WHO CAN DO WHAT
+Managers - users with the Admin, Manager or "Maintenance Manager" role - edit
+setup, rules, labour and absences, run the planner, move/cancel/approve jobs and
+sign off completions. To give the engineering manager this without Admin, add a
+role named "Maintenance Manager" in security.Roles and assign it.
+Everyone else signed in can view everything, enter meter readings and complete
+jobs. They see absences only as "Unavailable" (no holiday/sickness detail).
+
+
+FIRST-TIME SETUP (in this order)
+1. Setup > Departments, Groups, Machine types.
+2. Setup > Machines. Unmapped SCADA columns are listed at the top - click one
+   to add it. A machine's SCADA column is its column in TOTAL_RUN_HOURS.
+3. Setup > Task library: interval in run hours and/or days, the % of interval to
+   start planning at (default 90), Mech/Elec hours, checklist.
+4. Rules: allowed days per type/group, max machines down, blackouts, gaps.
+   With no "Allowed days" rule a machine can be planned Mon-Fri (Settings).
+5. Setup > Shift patterns and People (trade, pattern, % time for planned work).
+6. Due list: set "Last done" for each machine x task - the counter starts there.
+7. Due list or Plan board: Run planner.
+
+
+HOW THE PLANNER DECIDES
+- Due date: hours tasks use the run rate (average hours/day over the last 28
+  days); calendar tasks last done + interval; "either" tasks the earlier.
+- A task is planned once it reaches its threshold % (hours) or is due within 14
+  days (calendar), on the first day up to its due date that passes the rules and
+  has the Mech/Elec hours free. If there's none it goes on the first good day
+  after, flagged At risk. Labour is never overbooked by the planner.
+- Allowed days: the most specific rule wins (Machine > Type > Group >
+  Department); a dated rule beats an undated one at the same level. Every max-
+  down rule must hold; any blackout blocks. Several jobs on one machine on the
+  same day are allowed (one stop), and don't break a minimum-gap rule.
+- Multi-skilled people are a shared pool that covers whichever trade is short.
+- Saving an absence re-checks the jobs in its dates. A day that's now short
+  gives up jobs (most slack first). A job moves straight away if the next good
+  day is in the same week; otherwise the move waits for approval in Plan board
+  > Changes. With no good day before due it's flagged At risk.
+- Open-ended sickness with no expected return is planned as back 3 days on
+  (Settings), and rolled on each night until Returned is pressed.
+- Jobs not done by the end of the week they were first planned in become
+  Missed (nightly). Moving a job never changes that week, so adherence is
+  always against the original plan.
+
+
+ADHERENCE
+On time = done by the end of the week first planned in (early counts as on
+time). Adherence % = on time / (on time + late + missed), i.e. planned less
+cancelled, over weeks that have finished. Late and missed jobs carry a reason;
+"Labour - absence" is filled in automatically when an absence caused it.

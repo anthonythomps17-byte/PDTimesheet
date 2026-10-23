@@ -61,7 +61,10 @@ async function apiRequest(path, options = {}) {
       data?.message || data?.error || data?.detail || data?.title ||
       (typeof data === "string" ? data : "") ||
       `${options.method || "GET"} failed: ${path}`;
-    throw new Error(message);
+    const error = new Error(message);
+    error.status = response.status;   // e.g. 409 = "short of labour, book anyway?"
+    error.data = data;
+    throw error;
   }
 
   return data;
@@ -79,5 +82,12 @@ const api = {
     }),
 
   // ── Run hours (read-only, from SCADA) ─────────────────────────────────────
-  runHoursLatest: () => apiRequest("/api/maintenance/run-hours/latest")
+  runHoursLatest: () => apiRequest("/api/maintenance/run-hours/latest"),
+
+  // ── Maintenance planning (/api/mnt) ───────────────────────────────────────
+  mntMeta: () => apiRequest("/api/mnt/meta"),
+  mntGet:  path => apiRequest(`/api/mnt${path}`),
+  mntPost: (path, body) => apiRequest(`/api/mnt${path}`, { method: "POST", body: JSON.stringify(body ?? {}) }),
+  mntPut:  (path, body) => apiRequest(`/api/mnt${path}`, { method: "PUT", body: JSON.stringify(body ?? {}) }),
+  mntDel:  path => apiRequest(`/api/mnt${path}`, { method: "DELETE" })
 };

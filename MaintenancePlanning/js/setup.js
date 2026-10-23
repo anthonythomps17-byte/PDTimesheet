@@ -1,0 +1,371 @@
+// Setup: departments, machine groups, machine types, machines, the task library, maintenance
+// people, shift patterns and planner settings. Simple lists share one table + form helper.
+const setupModule = (() => {
+  let tab = "machines";
+  let meta = null;
+  let patterns = [];
+
+  const yes = v => (v ? "Yes" : `<span class="muted">No</span>`);
+  const opt = (v, l, cur) => `<option value="${escapeHtml(v ?? "")}" ${String(v ?? "") === String(cur ?? "") ? "selected" : ""}>${escapeHtml(l)}</option>`;
+  const deptName = id => meta.departments.find(d => d.departmentId === id)?.name || "";
+
+  // ── Field rendering ───────────────────────────────────────────────────────
+  // field: { name, label, type, options?, span?, hint?, min?, max?, step?, show?(form) }
+  function fieldHtml(f, value) {
+    const attrs = `name="${f.name}" ${f.min != null ? `min="${f.min}"` : ""} ${f.max != null ? `max="${f.max}"` : ""} ${f.step ? `step="${f.step}"` : ""}`;
+    let input;
+    switch (f.type) {
+      case "select":
+        input = `<select ${attrs}>${(f.blank ? opt("", f.blank, value) : "") + f.options().map(([v, l]) => opt(v, l, value)).join("")}</select>`;
+        break;
+      case "checkbox":
+        return `<label class="check-line ${f.span ? "span-2" : ""}" data-field="${f.name}"><input type="checkbox" ${attrs} ${value ? "checked" : ""} /> <span>${escapeHtml(f.label)}</span></label>`;
+      case "textarea":
+        input = `<textarea ${attrs} rows="${f.rows || 4}">${escapeHtml(value ?? "")}</textarea>`;
+        break;
+      default:
+        input = `<input type="${f.type || "text"}" ${attrs} value="${escapeHtml(value ?? "")}" ${f.maxlength ? `maxlength="${f.maxlength}"` : ""} />`;
+    }
+    return `<label class="${f.span ? "span-2" : ""}" data-field="${f.name}">${escapeHtml(f.label)} ${input}${f.hint ? `<small>${escapeHtml(f.hint)}</small>` : ""}</label>`;
+  }
+
+  // ── Entities ──────────────────────────────────────────────────────────────
+
+  const entities = {
+    departments: {
+      label: "Departments", one: "department", path: "/departments", id: "departmentId", title: r => r.name,
+      columns: [["Department", r => `<strong>${escapeHtml(r.name)}</strong>`], ["Site", r => escapeHtml(r.site || "")], ["Order", r => r.sortOrder], ["Active", r => yes(r.active)]],
+      fields: () => [
+        { name: "name", label: "Name", maxlength: 100 },
+        { name: "site", label: "Site", maxlength: 100, hint: "Machines in it take this site unless set." },
+        { name: "sortOrder", label: "Sort order", type: "number", step: 1 },
+        { name: "active", label: "Active", type: "checkbox" }
+      ],
+      blank: { active: true, sortOrder: 0 }
+    },
+    groups: {
+      label: "Machine groups", one: "machine group", path: "/groups", id: "machineGroupId", title: r => r.name,
+      columns: [["Group", r => `<strong>${escapeHtml(r.name)}</strong>`], ["Department", r => escapeHtml(deptName(r.departmentId))], ["Order", r => r.sortOrder], ["Active", r => yes(r.active)]],
+      fields: () => [
+        { name: "name", label: "Name", maxlength: 100, hint: "e.g. 4SP Plying, Coating Lines" },
+        { name: "departmentId", label: "Department", type: "select", options: () => meta.departments.map(d => [d.departmentId, d.name]) },
+        { name: "sortOrder", label: "Sort order", type: "number", step: 1 },
+        { name: "active", label: "Active", type: "checkbox" }
+      ],
+      blank: { active: true, sortOrder: 0 },
+      toBody: f => ({ ...f, departmentId: Number(f.departmentId) })
+    },
+    types: {
+      label: "Machine types", one: "machine type", path: "/machine-types", id: "machineTypeId", title: r => r.name,
+      columns: [["Type", r => `<strong>${escapeHtml(r.name)}</strong>`], ["Active", r => yes(r.active)]],
+      fields: () => [{ name: "name", label: "Name", maxlength: 100, hint: "e.g. 4SP, 12SP" }, { name: "active", label: "Active", type: "checkbox" }],
+      blank: { active: true }
+    },
+    machines: {
+      label: "Machines", one: "machine", path: "/machines", id: "machineId", title: r => `${r.code} – ${r.name}`,
+      columns: [
+        ["Code", r => `<strong>${escapeHtml(r.code)}</strong>`], ["Name", r => escapeHtml(r.name)],
+        ["Type", r => escapeHtml(mntMeta.typeName(r.machineTypeId))], ["Department / group", r => escapeHtml([deptName(r.departmentId), mntMeta.groupName(r.machineGroupId)].filter(Boolean).join(" / "))],
+        ["Site", r => escapeHtml(r.site || "")], ["Hours from", r => escapeHtml(r.hoursSource === "Scada" ? `SCADA ${r.scadaKey}` : r.hoursSource)], ["Active", r => yes(r.active)]
+      ],
+      fields: () => [
+        { name: "code", label: "Code", maxlength: 50 },
+        { name: "name", label: "Name", maxlength: 150 },
+        { name: "machineTypeId", label: "Type", type: "select", options: () => meta.types.map(t => [t.machineTypeId, t.name]) },
+        { name: "departmentId", label: "Department", type: "select", options: () => meta.departments.map(d => [d.departmentId, d.name]) },
+        { name: "machineGroupId", label: "Group", type: "select", blank: "— none —", options: () => meta.groups.map(g => [g.machineGroupId, `${g.name} (${deptName(g.departmentId)})`]) },
+        { name: "site", label: "Site", maxlength: 100, hint: "Blank = the department's site" },
+        { name: "hoursSource", label: "Run hours from", type: "select", options: () => [["Scada", "SCADA"], ["Manual", "Manual meter readings"], ["None", "None (calendar tasks only)"]] },
+        { name: "scadaKey", label: "SCADA column", maxlength: 128, hint: "Column in TOTAL_RUN_HOURS, e.g. H12", show: f => f.hoursSource === "Scada" },
+        { name: "active", label: "Active", type: "checkbox" }
+      ],
+      blank: { active: true, hoursSource: "Scada" },
+      toBody: f => ({ ...f, machineTypeId: Number(f.machineTypeId), departmentId: Number(f.departmentId), machineGroupId: f.machineGroupId ? Number(f.machineGroupId) : null })
+    },
+    tasks: {
+      label: "Task library", one: "task", path: "/tasks", id: "taskId", title: r => r.name,
+      columns: [
+        ["Task", r => `<strong>${escapeHtml(r.name)}</strong>${r.description ? `<small>${escapeHtml(r.description)}</small>` : ""}`],
+        ["Machine type", r => escapeHtml(mntMeta.typeName(r.machineTypeId))],
+        ["Interval", r => escapeHtml(r.triggerType === "Hours" ? `${fmt.hours(r.intervalHours, 0)} h` : r.triggerType === "Calendar" ? `${r.intervalDays} days` : `${fmt.hours(r.intervalHours, 0)} h or ${r.intervalDays} days`)],
+        ["Plan from", r => `${r.dueThresholdPct}%`],
+        ["Mech h", r => fmt.hours(r.mechHours)], ["Elec h", r => fmt.hours(r.elecHours)],
+        ["Checklist", r => `${r.checklist.length} item${r.checklist.length === 1 ? "" : "s"}`], ["Active", r => yes(r.active)]
+      ],
+      fields: () => [
+        { name: "name", label: "Task", maxlength: 150 },
+        { name: "machineTypeId", label: "For machine type", type: "select", options: () => meta.types.map(t => [t.machineTypeId, t.name]) },
+        { name: "description", label: "Description", type: "textarea", rows: 2, span: true },
+        { name: "triggerType", label: "Due by", type: "select", options: () => [["Hours", "Run hours"], ["Calendar", "Calendar days"], ["HoursOrCalendar", "Run hours or days, whichever first"]] },
+        { name: "dueThresholdPct", label: "Start planning at (% of interval)", type: "number", min: 1, max: 100, step: 1 },
+        { name: "intervalHours", label: "Every (run hours)", type: "number", min: 1, step: 1, show: f => f.triggerType !== "Calendar" },
+        { name: "intervalDays", label: "Every (days)", type: "number", min: 1, step: 1, show: f => f.triggerType !== "Hours" },
+        { name: "mechHours", label: "Mech hours", type: "number", min: 0, step: 0.25 },
+        { name: "elecHours", label: "Elec hours", type: "number", min: 0, step: 0.25 },
+        { name: "checklistText", label: "Checklist (one item per line)", type: "textarea", rows: 5, span: true },
+        { name: "active", label: "Active", type: "checkbox" }
+      ],
+      blank: { active: true, triggerType: "Hours", dueThresholdPct: 90, mechHours: 0, elecHours: 0 },
+      prepare: r => ({ ...r, checklistText: (r.checklist || []).join("\n") }),
+      toBody: f => ({ ...f, machineTypeId: Number(f.machineTypeId), mechHours: f.mechHours ?? 0, elecHours: f.elecHours ?? 0,
+                      checklist: (f.checklistText || "").split("\n").map(x => x.trim()).filter(Boolean) })
+    },
+    people: {
+      label: "People", one: "person", path: "/labour/people", id: "personId", title: r => r.name,
+      columns: [
+        ["Name", r => `<strong>${escapeHtml(r.name)}</strong>`], ["Trade", r => escapeHtml(r.trade)], ["Site", r => escapeHtml(r.site || "")],
+        ["Shift pattern", r => escapeHtml(r.shiftPattern || "— none —")], ["Planned work", r => `${r.maintenanceAllocationPct}%`],
+        ["Dates", r => r.startDate || r.endDate ? `${fmt.day(r.startDate)} – ${fmt.day(r.endDate)}` : ""], ["Active", r => yes(r.active)]
+      ],
+      fields: () => [
+        { name: "name", label: "Name", maxlength: 150 },
+        { name: "trade", label: "Trade", type: "select", options: () => [["Mech", "Mech"], ["Elec", "Elec"], ["Multi", "Multi-skilled"]] },
+        { name: "site", label: "Site", maxlength: 100 },
+        { name: "shiftPatternId", label: "Shift pattern", type: "select", blank: "— none —", options: () => patterns.map(p => [p.shiftPatternId, `${p.name} (${fmt.hours(p.weeklyHours)} h/wk)`]) },
+        { name: "maintenanceAllocationPct", label: "Time for planned maintenance (%)", type: "number", min: 0, max: 100, step: 5, hint: "The rest is breakdown cover." },
+        { name: "startDate", label: "Start date", type: "date" },
+        { name: "endDate", label: "Leaving date", type: "date" },
+        { name: "active", label: "Active", type: "checkbox" }
+      ],
+      blank: { active: true, trade: "Mech", maintenanceAllocationPct: 100 },
+      toBody: f => ({ ...f, shiftPatternId: f.shiftPatternId ? Number(f.shiftPatternId) : null, maintenanceAllocationPct: f.maintenanceAllocationPct ?? 100 })
+    }
+  };
+
+  const TABS = [
+    ["machines", "Machines"], ["tasks", "Task library"], ["departments", "Departments"], ["groups", "Groups"],
+    ["types", "Machine types"], ["people", "People"], ["patterns", "Shift patterns"], ["settings", "Settings"]
+  ];
+
+  function host() { return document.getElementById("setupContent"); }
+
+  async function render() {
+    host().innerHTML = `
+      <div class="card">
+        <div class="tabs" role="tablist">${TABS.map(([k, l]) => `<button type="button" role="tab" class="${k === tab ? "active" : ""}" data-tab="${k}">${l}</button>`).join("")}</div>
+        <div id="setupBody"><p class="muted">Loading…</p></div>
+      </div>`;
+    host().querySelectorAll("[data-tab]").forEach(b => b.addEventListener("click", () => { tab = b.dataset.tab; render(); }));
+    try {
+      if (entities[tab]) await renderEntity(entities[tab]);
+      else if (tab === "patterns") await renderPatterns();
+      else await renderSettings();
+    } catch (error) {
+      document.getElementById("setupBody").innerHTML = `<p class="error-text">${escapeHtml(error.message)}</p>`;
+    }
+  }
+
+  async function renderEntity(e) {
+    const manager = mntMeta.isManager();
+    const rows = await api.mntGet(e.path);
+    if (e === entities.people) patterns = await api.mntGet("/labour/shift-patterns");
+    const body = document.getElementById("setupBody");
+    body.innerHTML = `
+      <div class="page-tools">
+        <p class="muted small">${rows.length} ${escapeHtml(e.label.toLowerCase())}</p>
+        ${manager ? `<button type="button" class="primary-btn" data-add>Add</button>` : ""}
+      </div>
+      ${e === entities.machines ? `<div id="scadaKeys"></div>` : ""}
+      <div class="table-wrap"><table class="mnt-table">
+        <thead><tr>${e.columns.map(([h]) => `<th>${escapeHtml(h)}</th>`).join("")}<th></th></tr></thead>
+        <tbody>${rows.map(r => `<tr class="${r.active === false ? "inactive" : ""}">${e.columns.map(([, f]) => `<td>${f(r)}</td>`).join("")}
+          <td>${manager ? `<button type="button" class="link-btn" data-edit="${r[e.id]}">Edit</button>` : ""}</td></tr>`).join("")
+          || `<tr><td colspan="${e.columns.length + 1}" class="empty">None yet.</td></tr>`}</tbody>
+      </table></div>`;
+    body.querySelector("[data-add]")?.addEventListener("click", () => editDialog(e, null));
+    body.querySelectorAll("[data-edit]").forEach(b => b.addEventListener("click", () => editDialog(e, rows.find(r => String(r[e.id]) === b.dataset.edit))));
+    if (e === entities.machines && manager) scadaHelper();
+  }
+
+  // SCADA columns not yet mapped to a machine, with a quick add
+  async function scadaHelper() {
+    const box = document.getElementById("scadaKeys");
+    try {
+      const keys = await api.mntGet("/machines/scada-keys");
+      const unmapped = keys.filter(k => !k.machineId);
+      if (!unmapped.length) return;
+      box.innerHTML = `<div class="notice">
+        <strong>${unmapped.length} SCADA machine${unmapped.length === 1 ? "" : "s"} not set up yet:</strong>
+        ${unmapped.map(k => `<button type="button" class="chip" data-key="${escapeHtml(k.scadaKey)}">${escapeHtml(k.scadaKey)} <span class="muted">${fmt.hours(k.hours, 0)} h</span></button>`).join("")}
+      </div>`;
+      box.querySelectorAll("[data-key]").forEach(b => b.addEventListener("click", () =>
+        editDialog(entities.machines, null, { code: b.dataset.key, name: b.dataset.key, hoursSource: "Scada", scadaKey: b.dataset.key, active: true })));
+    } catch { /* no SCADA on this server */ }
+  }
+
+  function editDialog(e, row, preset) {
+    const record = row ? (e.prepare ? e.prepare(row) : row) : { ...(e.blank || {}), ...(preset || {}) };
+    const fields = e.fields();
+    const dlg = mntModal.open({
+      title: row ? `Edit ${e.title(row)}` : `Add ${e.one}`,
+      wide: fields.length > 6,
+      body: `<div class="form-grid">${fields.map(f => fieldHtml(f, record[f.name])).join("")}</div>`,
+      actions: [
+        { label: "Cancel" },
+        {
+          label: "Save", kind: "primary",
+          onClick: async dlg => {
+            const f = readForm(dlg);
+            const body = e.toBody ? e.toBody(f) : f;
+            const res = row ? await api.mntPut(`${e.path}/${row[e.id]}`, body) : await api.mntPost(e.path, body);
+            showToast(res.message, "success");
+            showImpacts(res.impacts);
+            mntMeta.invalidate();
+            meta = await mntMeta.get(true);
+            render();
+          }
+        }
+      ]
+    });
+    const sync = () => {
+      const f = readForm(dlg);
+      fields.filter(x => x.show).forEach(x => dlg.querySelector(`[data-field="${x.name}"]`).classList.toggle("hidden", !x.show(f)));
+    };
+    dlg.querySelectorAll("select").forEach(s => s.addEventListener("change", sync));
+    sync();
+  }
+
+  // ── Shift patterns ────────────────────────────────────────────────────────
+
+  async function renderPatterns() {
+    patterns = await api.mntGet("/labour/shift-patterns");
+    const manager = mntMeta.isManager();
+    const body = document.getElementById("setupBody");
+    const strip = p => p.days.map((d, i) => `<span class="cycle-day ${d.hours > 0 ? "on" : ""}" title="Day ${i + 1}: ${escapeHtml(d.shift)} ${fmt.hours(d.hours)} h">${d.hours > 0 ? fmt.hours(d.hours) : "–"}</span>`).join("");
+    body.innerHTML = `
+      <div class="page-tools">
+        <p class="muted small">A pattern repeats every cycle from its start date (the first day of the cycle).</p>
+        ${manager ? `<button type="button" class="primary-btn" data-add>Add</button>` : ""}
+      </div>
+      <div class="table-wrap"><table class="mnt-table">
+        <thead><tr><th>Pattern</th><th>Cycle</th><th>Days (from cycle start)</th><th class="num">Avg h/week</th><th></th></tr></thead>
+        <tbody>${patterns.map(p => `<tr>
+          <td><strong>${escapeHtml(p.name)}</strong></td>
+          <td>${p.cycleLengthDays} days from ${fmt.day(p.cycleStartDate)}</td>
+          <td><div class="cycle">${strip(p)}</div></td>
+          <td class="num">${fmt.hours(p.weeklyHours)}</td>
+          <td>${manager ? `<button type="button" class="link-btn" data-edit="${p.shiftPatternId}">Edit</button>` : ""}</td></tr>`).join("")
+          || `<tr><td colspan="5" class="empty">None yet.</td></tr>`}</tbody>
+      </table></div>`;
+    body.querySelector("[data-add]")?.addEventListener("click", () => patternDialog(null));
+    body.querySelectorAll("[data-edit]").forEach(b => b.addEventListener("click", () => patternDialog(patterns.find(p => p.shiftPatternId === Number(b.dataset.edit)))));
+  }
+
+  function patternDialog(p) {
+    let days = p ? p.days.map(d => ({ ...d })) : Array.from({ length: 7 }, (_, i) => ({ shift: i < 5 ? "Days" : "Off", hours: i < 5 ? 7.5 : 0 }));
+    const dlg = mntModal.open({
+      title: p ? `Edit ${p.name}` : "Add shift pattern",
+      wide: true,
+      body: `
+        <div class="form-grid">
+          <label class="span-2">Name <input name="name" maxlength="100" value="${escapeHtml(p?.name || "")}" placeholder="e.g. 4-on-4-off days (12h)" /></label>
+          <label>Cycle length (days) <input name="cycleLengthDays" type="number" min="1" max="366" value="${days.length}" /></label>
+          <label>Cycle starts on <input name="cycleStartDate" type="date" value="${escapeHtml(p?.cycleStartDate || mondayOf(ymd(new Date())))}" />
+            <small>The date of day 1 of the cycle.</small></label>
+        </div>
+        <div class="pattern-days" id="patternDays"></div>`,
+      actions: [
+        { label: "Cancel" },
+        {
+          label: "Save", kind: "primary",
+          onClick: async dlg => {
+            const f = readForm(dlg);
+            const body = { name: f.name, cycleLengthDays: f.cycleLengthDays, cycleStartDate: f.cycleStartDate, days };
+            const res = p ? await api.mntPut(`/labour/shift-patterns/${p.shiftPatternId}`, body) : await api.mntPost("/labour/shift-patterns", body);
+            showToast(res.message, "success");
+            showImpacts(res.impacts);
+            render();
+          }
+        }
+      ]
+    });
+
+    const drawDays = () => {
+      const start = dlg.querySelector("[name=cycleStartDate]").value;
+      document.getElementById("patternDays").innerHTML = days.map((d, i) => `
+        <div class="pattern-day">
+          <span class="muted small">Day ${i + 1}${start ? ` · ${fmt.day(addDays(start, i))}` : ""}</span>
+          <input data-shift="${i}" value="${escapeHtml(d.hours > 0 ? d.shift : "")}" placeholder="Off" maxlength="30" />
+          <input data-hours="${i}" type="number" min="0" max="24" step="0.5" value="${d.hours}" />
+        </div>`).join("");
+      dlg.querySelectorAll("[data-shift]").forEach(inp => inp.addEventListener("input", () => { days[Number(inp.dataset.shift)].shift = inp.value || "Days"; }));
+      dlg.querySelectorAll("[data-hours]").forEach(inp => inp.addEventListener("input", () => { days[Number(inp.dataset.hours)].hours = Number(inp.value) || 0; }));
+    };
+    dlg.querySelector("[name=cycleLengthDays]").addEventListener("change", e => {
+      const n = Math.max(1, Math.min(366, Number(e.target.value) || 1));
+      days = Array.from({ length: n }, (_, i) => days[i] || { shift: "Off", hours: 0 });
+      drawDays();
+    });
+    dlg.querySelector("[name=cycleStartDate]").addEventListener("change", drawDays);
+    drawDays();
+  }
+
+  // ── Settings ──────────────────────────────────────────────────────────────
+
+  async function renderSettings() {
+    const s = await api.mntGet("/settings");
+    const manager = mntMeta.isManager();
+    const body = document.getElementById("setupBody");
+    body.innerHTML = `
+      <form id="settingsForm" class="settings-form">
+        <div class="form-grid">
+          <label>Plan calendar tasks due within (days) <input name="horizonDays" type="number" min="1" max="365" value="${s.horizonDays}" /></label>
+          <label>Run rate averaged over (days) <input name="runRateDays" type="number" min="1" max="365" value="${s.runRateDays}" /></label>
+          <label>Open sickness: planned back after (days) <input name="sicknessDefaultReturnDays" type="number" min="1" max="90" value="${s.sicknessDefaultReturnDays}" />
+            <small>When no expected return is given; rolled on nightly until they're marked returned.</small></label>
+          <label>Look this far past the due date for a late slot (days) <input name="searchAfterDueDays" type="number" min="7" max="365" value="${s.searchAfterDueDays}" /></label>
+          <div class="span-2">
+            <span class="field-label">Days allowed when a machine has no "Allowed days" rule</span>
+            <div class="day-ticks">${DAY_BITS.map(([d, bit]) => `<label class="check-line"><input type="checkbox" data-bit="${bit}" ${s.defaultAllowedDaysMask & bit ? "checked" : ""} /> ${d}</label>`).join("")}</div>
+          </div>
+          <label class="check-line span-2"><input type="checkbox" name="includeRequestedHolidays" ${s.includeRequestedHolidays ? "checked" : ""} />
+            <span>Deduct requested (not yet approved) holidays from available labour</span></label>
+        </div>
+        ${manager ? `<div class="tool-group">
+          <button type="submit" class="primary-btn">Save settings</button>
+          <button type="button" class="secondary-btn" id="runNightly">Run nightly steps now</button>
+        </div>
+        <p class="hint">The nightly run (about 2am) rolls on open-ended sickness, marks jobs not done by the end of their planned week as Missed, then runs the planner.</p>` : ""}
+      </form>`;
+    if (!manager) body.querySelectorAll("input").forEach(i => { i.disabled = true; });
+
+    const form = document.getElementById("settingsForm");
+    form.addEventListener("submit", async e => {
+      e.preventDefault();
+      const f = readForm(form);
+      f.defaultAllowedDaysMask = [...form.querySelectorAll("[data-bit]")].filter(c => c.checked).reduce((m, c) => m | Number(c.dataset.bit), 0);
+      try {
+        const res = await api.mntPut("/settings", f);
+        showToast(res.message, "success");
+        mntMeta.invalidate();
+      } catch (error) {
+        showToast(error.message, "error");
+      }
+    });
+    document.getElementById("runNightly")?.addEventListener("click", async e => {
+      e.target.disabled = true;
+      try {
+        const res = await api.mntPost("/plan/nightly");
+        const r = res.result;
+        showToast(`Nightly run: ${r.missed} marked missed, ${r.run.created} planned (${r.run.atRisk} at risk).`, "success");
+        showImpacts(r.impacts);
+      } catch (error) {
+        showToast(error.message, "error");
+      } finally {
+        e.target.disabled = false;
+      }
+    });
+  }
+
+  async function load() {
+    host().innerHTML = `<div class="card">Loading…</div>`;
+    try {
+      meta = await mntMeta.get(true);
+      await render();
+    } catch (error) {
+      host().innerHTML = `<div class="card error-text">Could not load setup: ${escapeHtml(error.message)}</div>`;
+    }
+  }
+
+  return { load };
+})();

@@ -1,0 +1,440 @@
+using Microsoft.EntityFrameworkCore;
+
+// ============================================================
+// MAINTENANCE PLANNER — places jobs, re-slots them when absences leave a day short, flags
+// missed jobs, and the nightly run that does all three. Runs one at a time (Gate), so the
+// nightly run and a "Run planner" click can't both place the same job; the unique index on
+// open plans backs that up in the database.
+// ============================================================
+
+public sealed class MntRunResult
+{
+    public int Created        { get; set; }
+    public int AtRisk         { get; set; }
+    public int AlreadyPlanned { get; set; }
+    public int NotDue         { get; set; }
+    public int NeedBaseline   { get; set; }
+    public List<object> Unplanned { get; } = new();
+    public List<object> Plans     { get; } = new();
+}
+
+// One job an absence affected, for the toast on the Labour page
+public sealed record MntImpact(int PlanId, string Machine, string Task, string FromDate, string Action, string? ToDate, string Detail);
+
+public static class MntPlanner
+{
+    static readonly SemaphoreSlim Gate = new(1, 1);
+
+    // For endpoints that move plans, so they never interleave with a planner run
+    public static async Task<T> Exclusive<T>(Func<Task<T>> work)
+    {
+        await Gate.WaitAsync();
+        try { return await work(); }
+        finally { Gate.Release(); }
+    }
+
+    // Every active machine gets a state row for every active task of its type
+    public static async Task EnsureStates(AppDbContext db)
+    {
+        var machines = await db.MntMachines.Where(m => m.Active).Select(m => new { m.MachineId, m.MachineTypeId }).ToListAsync();
+        var tasks    = await db.MntTasks.Where(t => t.Active).Select(t => new { t.TaskId, t.MachineTypeId }).ToListAsync();
+        var existing = (await db.MntMachineTaskStates.Select(s => new { s.MachineId, s.TaskId }).ToListAsync())
+            .Select(s => (s.MachineId, s.TaskId)).ToHashSet();
+
+        var added = 0;
+        foreach (var m in machines)
+            foreach (var t in tasks.Where(t => t.MachineTypeId == m.MachineTypeId))
+                if (existing.Add((m.MachineId, t.TaskId)))
+                {
+                    db.MntMachineTaskStates.Add(new MntMachineTaskState { MachineId = m.MachineId, TaskId = t.TaskId });
+                    added++;
+                }
+        if (added == 0) return;
+        try
+        {
+            await db.SaveChangesAsync();
+        }
+        catch (DbUpdateException)
+        {
+            // Another request added the same rows at the same moment; theirs will do
+            db.ChangeTracker.Clear();
+        }
+    }
+
+    static Task<MntWorld> LoadForPlanning(AppDbContext db, DateTime today, bool withHours) =>
+        MntWorld.Load(db, today, withHours, today.AddDays(-7), today.AddDays(400));
+
+    // ── Planner run ───────────────────────────────────────────────────────────
+    // For each due machine × task with no open plan: the first day up to the due date that passes
+    // the rules and has the labour; failing that the first such day after it, flagged AtRisk.
+    public static async Task<MntRunResult> Run(AppDbContext db, string by)
+    {
+        await Gate.WaitAsync();
+        try
+        {
+            await EnsureStates(db);
+            var today = DateTime.Today;
+            var w = await LoadForPlanning(db, today, withHours: true);
+            var result = new MntRunResult();
+
+            var due = new List<(MntMachine M, MntTask T, MntDueInfo Due)>();
+            foreach (var (m, t, s) in w.ActivePairs())
+            {
+                if (w.OpenPlan(m.MachineId, t.TaskId) != null) { result.AlreadyPlanned++; continue; }
+                var info = MntDue.Compute(t, s, w.HoursFor(m.MachineId), today, w.Settings);
+                if (!info.CanPlan) { result.NeedBaseline++; continue; }
+                if (!info.Triggered) { result.NotDue++; continue; }
+                due.Add((m, t, info));
+            }
+
+            var created = new List<(MntPlan Plan, MntMachine M, MntTask T)>();
+            foreach (var (m, t, info) in due.OrderBy(x => x.Due.DueDate ?? DateTime.MaxValue).ThenBy(x => x.M.Code))
+            {
+                var dueDate = info.DueDate ?? today.AddDays(w.Settings.HorizonDays);
+                var slot = dueDate >= today ? MntSlots.Find(w, m, t, today, dueDate) : new MntSlotResult();
+                var date = slot.Date;
+                var atRisk = false;
+                if (date == null)
+                {
+                    var after = MntSlots.Find(w, m, t, dueDate < today ? today : dueDate.AddDays(1),
+                                              dueDate.AddDays(w.Settings.SearchAfterDueDays));
+                    slot.Including(after);   // the reason it's late covers both searches
+                    if (after.Date == null)
+                    {
+                        result.Unplanned.Add(new
+                        {
+                            machineId = m.MachineId, machine = m.Code, taskId = t.TaskId, task = t.Name,
+                            dueDate = MntDates.Ymd(dueDate),
+                            reason = slot.Summary() ?? "no valid day"
+                        });
+                        continue;
+                    }
+                    date = after.Date;
+                    atRisk = true;
+                }
+
+                var plan = new MntPlan
+                {
+                    MachineId     = m.MachineId,
+                    TaskId        = t.TaskId,
+                    PlannedDate   = date.Value,
+                    PlannedWeek   = MntDates.IsoWeek(date.Value),
+                    DueDate       = dueDate,
+                    HoursAtPlan   = info.CurrentHours,
+                    Status        = "Planned",
+                    AtRisk        = atRisk,
+                    BlockedReason = slot.Summary(),
+                    CreatedBy     = by
+                };
+                db.MntPlans.Add(plan);
+                w.Plans.Add(plan);
+                w.Bookings.Add(plan);
+                created.Add((plan, m, t));
+            }
+            await db.SaveChangesAsync();
+
+            foreach (var (plan, m, t) in created)
+            {
+                db.MntPlanChanges.Add(new MntPlanChange
+                {
+                    PlanId     = plan.PlanId,
+                    ChangeType = plan.AtRisk ? "AtRisk" : "Created",
+                    ToDate     = plan.PlannedDate,
+                    Reason     = plan.AtRisk
+                        ? $"No day before due {MntDates.Short(plan.DueDate!.Value)}" + (plan.BlockedReason != null ? $" ({plan.BlockedReason})" : "")
+                        : null,
+                    Status     = "Applied",
+                    Source     = "Planner",
+                    CreatedBy  = by
+                });
+                result.Plans.Add(new
+                {
+                    planId = plan.PlanId, machine = m.Code, task = t.Name,
+                    plannedDate = MntDates.Ymd(plan.PlannedDate), dueDate = MntDates.Ymd(plan.DueDate!.Value),
+                    plan.AtRisk, plan.BlockedReason
+                });
+            }
+            await db.SaveChangesAsync();
+
+            result.Created = created.Count;
+            result.AtRisk  = created.Count(c => c.Plan.AtRisk);
+            return result;
+        }
+        finally
+        {
+            Gate.Release();
+        }
+    }
+
+    // ── Nightly ───────────────────────────────────────────────────────────────
+    // 1. open-ended sickness: roll the expected return forward, and re-check the extra days
+    // 2. Planned jobs whose planned week has ended become Missed (open until done or cancelled)
+    // 3. run the planner
+    public static async Task<object> Nightly(AppDbContext db, ILogger logger)
+    {
+        var today = DateTime.Today;
+        var settings = await MntSettings.Load(db);
+        const string by = "Nightly planner";
+
+        var stillOff = await db.MntLabourAbsences
+            .Where(a => a.AbsenceType == "Sickness" && a.EndDate == null && a.Status != "Cancelled" && a.StartDate <= today
+                        && (a.ExpectedReturnDate == null || a.ExpectedReturnDate <= today))
+            .ToListAsync();
+        var impacts = new List<MntImpact>();
+        foreach (var a in stillOff)
+        {
+            var oldBack = a.ExpectedReturnDate ?? today;
+            a.ExpectedReturnDate = today.AddDays(settings.SicknessDefaultReturnDays);
+            a.ModifiedBy = by;
+            a.ModifiedAt = DateTime.UtcNow;
+            await db.SaveChangesAsync();
+            impacts.AddRange(await AbsenceImpact(db, oldBack < today ? today : oldBack, a.ExpectedReturnDate.Value.AddDays(-1), by));
+        }
+
+        var thisWeek = MntDates.IsoWeek(today);
+        var missed = await db.MntPlans.Where(p => p.Status == "Planned" && string.Compare(p.PlannedWeek, thisWeek) < 0).ToListAsync();
+        foreach (var p in missed)
+        {
+            p.Status = "Missed";
+            p.ModifiedBy = by;
+            p.ModifiedAt = DateTime.UtcNow;
+            if (p.LabourShort && p.DelayReasonCode == null) p.DelayReasonCode = "LabourAbsence";
+        }
+        await db.SaveChangesAsync();
+
+        var run = await Run(db, by);
+
+        var last = await db.AppSettings.FirstOrDefaultAsync(s => s.SettingKey == "Mnt.LastNightlyRun");
+        if (last == null) db.AppSettings.Add(new AppSetting { SettingKey = "Mnt.LastNightlyRun", SettingValue = MntDates.Ymd(today) });
+        else last.SettingValue = MntDates.Ymd(today);
+        await db.SaveChangesAsync();
+
+        logger.LogInformation("Maintenance nightly: {Sick} sickness rolled, {Missed} missed, {Created} planned ({AtRisk} at risk)",
+            stillOff.Count, missed.Count, run.Created, run.AtRisk);
+        return new { sicknessRolled = stillOff.Count, missed = missed.Count, impacts, run };
+    }
+
+    // ── Reschedule ────────────────────────────────────────────────────────────
+    // A move is a new plan row pointing back at the old one (now Rescheduled). It keeps the
+    // original PlannedWeek, so adherence is still measured against the week first planned.
+    public static async Task<MntPlan> Reschedule(AppDbContext db, int planId, DateTime newDate, string reason,
+        string? delayReasonCode, string by, string source, bool labourShort = false)
+    {
+        var ownTx = db.Database.CurrentTransaction == null;
+        await using var tx = ownTx ? await db.Database.BeginTransactionAsync() : null;
+
+        var old = await db.MntPlans.FirstAsync(p => p.PlanId == planId);
+        var wasStatus = old.Status;
+        var oldDate = old.PlannedDate;
+        old.Status = "Rescheduled";
+        old.ModifiedBy = by;
+        old.ModifiedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync();   // first, so the open-plan unique index allows the new row
+
+        var weekEnded = MntDates.WeekSunday(old.PlannedWeek) < DateTime.Today;
+        var plan = new MntPlan
+        {
+            MachineId             = old.MachineId,
+            TaskId                = old.TaskId,
+            PlannedDate           = newDate.Date,
+            PlannedWeek           = old.PlannedWeek,
+            DueDate               = old.DueDate,
+            HoursAtPlan           = old.HoursAtPlan,
+            Status                = wasStatus == "Missed" || weekEnded ? "Missed" : "Planned",
+            AtRisk                = old.DueDate != null && newDate.Date > old.DueDate,
+            LabourShort           = old.LabourShort || labourShort,
+            BlockedReason         = old.BlockedReason,
+            RescheduledFromPlanId = old.PlanId,
+            RescheduleReason      = reason.Length > 500 ? reason[..500] : reason,
+            DelayReasonCode       = delayReasonCode ?? old.DelayReasonCode,
+            DelayNotes            = old.DelayNotes,
+            CreatedBy             = by
+        };
+        db.MntPlans.Add(plan);
+        await db.SaveChangesAsync();
+
+        // Anything still waiting on the old row is overtaken by this move
+        var pending = await db.MntPlanChanges.Where(c => c.PlanId == old.PlanId && c.Status == "Pending").ToListAsync();
+        foreach (var c in pending)
+        {
+            c.Status = "Rejected";
+            c.DecidedBy = $"Superseded ({by})";
+            c.DecidedAt = DateTime.UtcNow;
+        }
+        db.MntPlanChanges.Add(new MntPlanChange
+        {
+            PlanId = plan.PlanId, ChangeType = "Moved", FromDate = oldDate, ToDate = plan.PlannedDate,
+            Reason = plan.RescheduleReason, Status = "Applied", Source = source, CreatedBy = by
+        });
+        await db.SaveChangesAsync();
+
+        if (tx != null) await tx.CommitAsync();
+        return plan;
+    }
+
+    // ── Absence impact ────────────────────────────────────────────────────────
+    // After an absence is saved, edited, extended or returned: any day in its range that is now
+    // short of labour gives up jobs (most slack first) until it fits. Each goes to the next good
+    // day before its due date — straight away if that's in the same week, otherwise as a change
+    // waiting for approval. With no day before due it is flagged AtRisk.
+    public static async Task<List<MntImpact>> AbsenceImpact(AppDbContext db, DateTime from, DateTime to, string by)
+    {
+        var today = DateTime.Today;
+        if (from < today) from = today;
+        if (to < from) return new();
+
+        await Gate.WaitAsync();
+        try
+        {
+            var w = await LoadForPlanning(db, today, withHours: false);
+            var impacts = new List<MntImpact>();
+            var handled = new HashSet<int>();   // each job moves at most once (and proposed-day holds aren't jobs)
+
+            for (var d = from; d <= to; d = d.AddDays(1))
+            {
+                var sites = w.Bookings.On(d).Select(p => w.Machines[p.MachineId].Site).Distinct().ToList();
+                foreach (var site in sites)
+                {
+                    var cap = w.Labour.Day(d, site);
+                    var (bm, be) = w.Bookings.Load(d, site);
+                    if (cap.Shortfall(bm, be) <= 0) continue;
+
+                    var candidates = w.Bookings.On(d)
+                        .Where(p => !handled.Contains(p.PlanId) && MntLabour.SameSite(w.Machines[p.MachineId].Site, site))
+                        .OrderByDescending(p => p.DueDate ?? DateTime.MaxValue)
+                        .ToList();
+
+                    foreach (var p in candidates)
+                    {
+                        (bm, be) = w.Bookings.Load(d, site);
+                        if (cap.Shortfall(bm, be) <= 0) break;
+                        var t = w.Tasks[p.TaskId];
+                        var helps = (t.MechHours > 0 && bm > cap.Mech.Capacity) || (t.ElecHours > 0 && be > cap.Elec.Capacity);
+                        if (!helps) continue;
+
+                        var impact = await MoveOff(db, w, p, d, by);
+                        handled.Add(p.PlanId);
+                        handled.Add(impact.PlanId);
+                        impacts.Add(impact);
+                    }
+                }
+            }
+            return impacts;
+        }
+        finally
+        {
+            Gate.Release();
+        }
+    }
+
+    static async Task<MntImpact> MoveOff(AppDbContext db, MntWorld w, MntPlan p, DateTime d, string by)
+    {
+        var m = w.Machines[p.MachineId];
+        var t = w.Tasks[p.TaskId];
+        w.Bookings.Remove(p);
+
+        var due = p.DueDate ?? d;
+        var slot = due > d ? MntSlots.Find(w, m, t, d.AddDays(1), due, p.PlanId) : new MntSlotResult();
+        var tracked = await db.MntPlans.FirstAsync(x => x.PlanId == p.PlanId);
+        tracked.LabourShort = true;
+        tracked.ModifiedBy = by;
+        tracked.ModifiedAt = DateTime.UtcNow;
+
+        if (slot.Date != null && MntDates.IsoWeek(slot.Date.Value) == MntDates.IsoWeek(d))
+        {
+            await db.SaveChangesAsync();
+            var moved = await Reschedule(db, p.PlanId, slot.Date.Value, $"Labour – absence: re-slotted from {MntDates.Short(d)}",
+                "LabourAbsence", by, "Absence", labourShort: true);
+            w.Bookings.Add(moved);
+            return new MntImpact(moved.PlanId, m.Code, t.Name, MntDates.Ymd(d), "Moved", MntDates.Ymd(slot.Date.Value),
+                $"Moved to {MntDates.Short(slot.Date.Value)} (same week)");
+        }
+
+        var target = slot.Date;
+        if (target == null)
+        {
+            tracked.AtRisk = true;
+            var after = MntSlots.Find(w, m, t, (due > d ? due : d).AddDays(1), due.AddDays(w.Settings.SearchAfterDueDays), p.PlanId);
+            target = after.Date;
+        }
+        if (target != null)
+        {
+            // A fresh proposal replaces any earlier one still waiting for this job
+            foreach (var old in await db.MntPlanChanges.Where(c => c.PlanId == p.PlanId && c.Status == "Pending").ToListAsync())
+            {
+                old.Status = "Rejected";
+                old.DecidedBy = $"Superseded ({by})";
+                old.DecidedAt = DateTime.UtcNow;
+            }
+            db.MntPlanChanges.Add(new MntPlanChange
+            {
+                PlanId = p.PlanId, ChangeType = "ProposedMove", FromDate = d, ToDate = target,
+                Reason = slot.Date != null
+                    ? "Labour – absence: next free day is in a different week"
+                    : $"Labour – absence: no free day before due {MntDates.Short(due)}",
+                Status = "Pending", Source = "Absence", CreatedBy = by
+            });
+            // Hold the proposed day so the next job doesn't take the same hours
+            w.Bookings.Add(new MntPlan { PlanId = p.PlanId, MachineId = p.MachineId, TaskId = p.TaskId, PlannedDate = target.Value, Status = "Planned" });
+        }
+        else
+        {
+            w.Bookings.Add(p);   // nowhere to go: it stays, short
+        }
+        await db.SaveChangesAsync();
+
+        var action = slot.Date != null ? "NeedsApproval" : "AtRisk";
+        var detail = slot.Date != null
+            ? $"Next free day {MntDates.Short(target!.Value)} is another week – waiting for approval"
+            : target != null
+                ? $"No free day before due {MntDates.Short(due)} – proposed {MntDates.Short(target.Value)}"
+                : $"No free day before due {MntDates.Short(due)}";
+        return new MntImpact(p.PlanId, m.Code, t.Name, MntDates.Ymd(d), action, target.HasValue ? MntDates.Ymd(target.Value) : null, detail);
+    }
+}
+
+// Runs MntPlanner.Nightly once a day after Maintenance:NightlyHour (default 02:00). It checks every
+// 15 minutes, so if IIS had the site stopped overnight the run happens soon after it next starts.
+public sealed class MntNightlyService : BackgroundService
+{
+    readonly IServiceScopeFactory scopes;
+    readonly ILogger<MntNightlyService> logger;
+    readonly int hour;
+    readonly bool enabled;
+
+    public MntNightlyService(IServiceScopeFactory scopes, ILogger<MntNightlyService> logger, IConfiguration config)
+    {
+        this.scopes = scopes;
+        this.logger = logger;
+        hour    = Math.Clamp(config.GetValue("Maintenance:NightlyHour", 2), 0, 23);
+        enabled = config.GetValue("Maintenance:NightlyEnabled", true);
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        if (!enabled) return;
+        try { await Task.Delay(TimeSpan.FromSeconds(30), stoppingToken); } catch (OperationCanceledException) { return; }
+
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                if (DateTime.Now.Hour >= hour)
+                {
+                    using var scope = scopes.CreateScope();
+                    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                    var today = MntDates.Ymd(DateTime.Today);
+                    var last = await db.AppSettings.Where(s => s.SettingKey == "Mnt.LastNightlyRun")
+                        .Select(s => s.SettingValue).FirstOrDefaultAsync(stoppingToken);
+                    if (last != today) await MntPlanner.Nightly(db, logger);
+                }
+            }
+            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+            {
+                logger.LogWarning(ex, "Maintenance nightly planner failed; will retry");
+            }
+
+            try { await Task.Delay(TimeSpan.FromMinutes(15), stoppingToken); } catch (OperationCanceledException) { return; }
+        }
+    }
+}

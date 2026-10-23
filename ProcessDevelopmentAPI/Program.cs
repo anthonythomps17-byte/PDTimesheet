@@ -56,6 +56,9 @@ builder.Services.AddAuthentication(options =>
 builder.Services.AddAuthorization();
 builder.Services.AddControllers();
 
+// Maintenance planning: nightly planner run (Maintenance:NightlyHour / Maintenance:NightlyEnabled)
+builder.Services.AddHostedService<MntNightlyService>();
+
 var app = builder.Build();
 
 app.UseCors("AllowLocalFrontend");
@@ -5233,6 +5236,12 @@ app.MapGet("/api/maintenance/run-hours/latest", async (ClaimsPrincipal userClaim
 
     return Results.Ok(new { readingAt = latest.At, machines });
 });
+
+// ============================================================
+// MAINTENANCE PLANNING (/api/mnt/...) — see Maintenance/ and add_maintenance_planning.sql
+// ============================================================
+
+app.MapMaintenance();
 
 app.Run();
 
