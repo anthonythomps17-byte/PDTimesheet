@@ -505,9 +505,10 @@ GO
 
 /* --- mnt.vw_ScadaRunHours -----------------------------------
    SCADA_LIVE.dbo.TOTAL_RUN_HOURS turned into one row per reading
-   per machine column (ScadaKey). Machine columns are read as found
-   (FOR XML turns the row's columns into attributes), so a machine
-   SCADA adds later appears without changing this view.
+   per machine column (ScadaKey). Machine columns are the decimal
+   columns, read as found (FOR XML turns the row's columns into
+   attributes; BINARY BASE64 lets it pass the binary vv_ columns),
+   so a machine SCADA adds later appears without changing this view.
    If SCADA_LIVE isn't on this server the view is created empty.
 ------------------------------------------------------------- */
 
@@ -520,10 +521,13 @@ SELECT r.[DATA_ID]                                                     AS DataId
        c.a.value(''local-name(.)'', ''nvarchar(128)'')                 AS ScadaKey,
        TRY_CONVERT(decimal(12,2), c.a.value(''.'', ''nvarchar(64)''))  AS Hours
 FROM SCADA_LIVE.dbo.TOTAL_RUN_HOURS r WITH (NOLOCK)
-CROSS APPLY (SELECT r.* FOR XML RAW(''r''), TYPE) x(doc)
+CROSS APPLY (SELECT r.* FOR XML RAW(''r''), BINARY BASE64, TYPE) x(doc)
 CROSS APPLY x.doc.nodes(''/r/@*'') c(a)
-WHERE c.a.value(''local-name(.)'', ''nvarchar(128)'') NOT IN (''DATA_ID'', ''DATE'')
-  AND c.a.value(''local-name(.)'', ''nvarchar(128)'') NOT LIKE ''vv[_]%'';');
+WHERE c.a.value(''local-name(.)'', ''nvarchar(128)'') IN (
+        SELECT col.name FROM SCADA_LIVE.sys.columns col
+        WHERE col.object_id = OBJECT_ID(''SCADA_LIVE.dbo.TOTAL_RUN_HOURS'')
+          AND col.system_type_id IN (106, 108)            -- decimal / numeric: the machine columns
+          AND col.name <> ''DATA_ID'' AND col.name NOT LIKE ''vv[_]%'');');
 
     -- The last 48 hourly rows only, filtered on the SCADA table before unpivoting
     EXEC('
