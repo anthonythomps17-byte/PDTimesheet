@@ -5168,6 +5168,72 @@ app.MapPost("/api/projects/phases/reorder", async (ReorderPhasesRequest request,
     return Results.Ok(new { success = true, message = "Phase order saved.", view = await PhaseView(db, project!, userClaims) });
 });
 
+// ============================================================
+// MAINTENANCE: RUN HOURS (read-only, from SCADA)
+// ============================================================
+
+// SCADA logs one row an hour to SCADA_LIVE.dbo.TOTAL_RUN_HOURS (same SQL Server as this DB):
+// one column per machine (H12, P4, CR2, …) holding that machine's running total of hours.
+// We only ever SELECT from it. Machine columns are read as found, so a machine SCADA adds
+// later shows up without a code change.
+app.MapGet("/api/maintenance/run-hours/latest", async (ClaimsPrincipal userClaims, AppDbContext db) =>
+{
+    if (GetCurrentUserId(userClaims) == null)
+        return Results.Unauthorized();
+
+    // The last ~8 days of hourly rows, newest first: enough for each machine's latest total and
+    // the hours it ran over the last 24 hours and 7 days. NOLOCK so we never hold up SCADA's writes.
+    var rows = new List<(DateTime At, Dictionary<string, decimal?> Values)>();
+    await db.Database.OpenConnectionAsync();
+    try
+    {
+        await using var cmd = db.Database.GetDbConnection().CreateCommand();
+        cmd.CommandText = "SELECT TOP (200) * FROM SCADA_LIVE.dbo.TOTAL_RUN_HOURS WITH (NOLOCK) ORDER BY DATA_ID DESC";
+        await using var reader = await cmd.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            if (reader["DATE"] is not DateTime at) continue;
+            var values = new Dictionary<string, decimal?>();
+            for (var i = 0; i < reader.FieldCount; i++)
+            {
+                if (reader.GetFieldType(i) != typeof(decimal)) continue;   // machine columns only (skips DATA_ID, DATE, vv_*)
+                values[reader.GetName(i)] = reader.IsDBNull(i) ? null : reader.GetDecimal(i);
+            }
+            rows.Add((at, values));
+        }
+    }
+    finally
+    {
+        await db.Database.CloseConnectionAsync();
+    }
+
+    if (rows.Count == 0)
+        return Results.Ok(new { readingAt = (DateTime?)null, machines = Array.Empty<object>() });
+
+    var latest = rows[0];
+
+    // Hours a machine ran since a cut-off: latest total minus the newest reading at or before it.
+    // Null when there's no reading that far back or the counter went down (reset).
+    decimal? RunSince(string machine, DateTime cutoff)
+    {
+        var now  = latest.Values[machine];
+        var then = rows.FirstOrDefault(r => r.At <= cutoff).Values?.GetValueOrDefault(machine);
+        return now.HasValue && then.HasValue && now >= then ? now - then : null;
+    }
+
+    var machines = latest.Values.Keys
+        .Select(m => new
+        {
+            machine     = m,
+            runHours    = latest.Values[m],
+            last24Hours = RunSince(m, latest.At.AddHours(-24)),
+            last7Days   = RunSince(m, latest.At.AddDays(-7))
+        })
+        .ToList();
+
+    return Results.Ok(new { readingAt = latest.At, machines });
+});
+
 app.Run();
 
 // Derive UK financial year (April–March) label from a date, e.g. 2026/27

@@ -76,5 +76,8 @@ const api = {
     apiRequest("/api/auth/login", {
       method: "POST",
       body: JSON.stringify({ username, password })
-    })
+    }),
+
+  // ── Run hours (read-only, from SCADA) ─────────────────────────────────────
+  runHoursLatest: () => apiRequest("/api/maintenance/run-hours/latest")
 };

@@ -7,3 +7,65 @@
   margin: 0;
   color: var(--muted);
 }
+
+/* ── Run hours ───────────────────────────────────────────────────────────── */
+.run-hours-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+
+.run-hours-head input {
+  width: min(260px, 100%);
+}
+
+.run-hours-when {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.run-hours-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.run-hours-table th,
+.run-hours-table td {
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--border);
+  text-align: right;
+}
+
+.run-hours-table th:first-child,
+.run-hours-table td:first-child {
+  text-align: left;
+}
+
+.run-hours-table th {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 900;
+  text-transform: uppercase;
+}
+
+.run-hours-table td {
+  font-variant-numeric: tabular-nums;
+}
+
+.run-hours-table tbody tr:hover {
+  background: var(--surface-soft);
+}
+
+.run-hours-empty {
+  color: var(--muted);
+  text-align: center !important;
+}
+
+.run-hours-error {
+  color: var(--red);
+  font-weight: 800;
+}
