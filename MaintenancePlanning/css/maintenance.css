@@ -1,0 +1,9 @@
+.welcome-card h2 {
+  margin: 0 0 6px;
+  font-size: 28px;
+}
+
+.welcome-card p {
+  margin: 0;
+  color: var(--muted);
+}
