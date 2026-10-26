@@ -15,7 +15,8 @@ DEPLOY
    add_mnt_machine_hours_reset.sql (meters that show hours since service), and
    add_mnt_shift_report_hours.sql (hours from SCADA's SHIFT_REPORT), and
    add_mnt_multiday_oneoff.sql (tasks over several days, one-off jobs), and
-   add_mnt_apprentices.sql (apprentices).
+   add_mnt_apprentices.sql (apprentices), add_mnt_rule_max_per_week.sql and
+   add_mnt_issue_week_do_together.sql (weekly limits, issued weeks, do together).
 2. Deploy the API build as usual. New in appsettings (optional, defaults shown):
      "Maintenance": { "NightlyEnabled": true, "NightlyHour": 2 }
 3. Copy the MaintenancePlanning folder over the existing site.
@@ -66,8 +67,12 @@ JOBS OVER SEVERAL DAYS, ONE-OFF JOBS, THE WEEKLY PLAN
   ("Workshop Pump Repairs", "Environ - RTO Heat recovery system") as PM
   Maintenance or Planned Work, over one or more days, with an optional machine
   (counts as down) and Mech/Elec hours per day (counted against labour).
+- Issue week (Plan board): freezes that Saturday-Friday week. The planner no
+  longer books into it and an absence only proposes moves (Changes, for
+  approval); managers can still move jobs by hand. "Reopen week" undoes it.
 - Weekly plan (Sat-Fri): the Engineering Dept. sheet - Saturday to Friday, week
-  number of the Monday, issued by whoever downloads it. PM rows list each day's
+  number of the Monday, issued by whoever issued the week (or "DRAFT" and the
+  person downloading it when it hasn't been issued). PM rows list each day's
   jobs ("H23", "PC5 Oven Maintenance") then one-off PM jobs; Planned Work rows
   the Planned Work jobs. Logos: put ngf-logo.png and nsg-logo.png in a Branding
   folder in the API folder (otherwise they're drawn as text).
@@ -89,6 +94,11 @@ HOW THE PLANNER DECIDES
   Department); a dated rule beats an undated one at the same level. Every max-
   down rule must hold; any blackout blocks. Several jobs on one machine on the
   same day are allowed (one stop), and don't break a minimum-gap rule.
+- Max machines per week: machines in the scope with a job that Saturday-Friday
+  week (planned, or completed in it) may not exceed the limit.
+- Do together (N days): a task due within N days before a stop already booked
+  on its machine joins that stop; booking a job also brings the machine's other
+  tasks due within N days onto the same stop (when rules and labour allow).
 - Multi-skilled people are a shared pool that covers whichever trade is short.
 - Apprentices (Setup > People, tick Apprentice) keep their shift pattern and
   absences and are counted each day ("+ 2 apprentices"), but add no hours or

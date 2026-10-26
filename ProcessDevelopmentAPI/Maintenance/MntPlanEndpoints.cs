@@ -123,6 +123,35 @@ public static partial class MntEndpoints
             return Results.Ok(await MntReports.Board(db, monday, f));
         });
 
+        // ── Issue / unissue a week (Saturday–Friday) ─────────────────────────
+        // An issued week is frozen: the planner doesn't book into it and absences only propose moves.
+
+        mnt.MapPost("/plan/issue", async (MntIssueRequest r, ClaimsPrincipal user, AppDbContext db) =>
+        {
+            if (!MntAuth.IsManager(user)) return MntAuth.Forbidden("issue the weekly plan");
+            if (r.Date == null) return Bad("Choose the week.");
+            var saturday = MntReports.Saturday(r.Date.Value);
+            if (saturday.AddDays(6) < DateTime.Today) return Bad("That week has already finished.");
+            var row = await db.MntIssuedWeeks.FindAsync(saturday);
+            if (row == null) db.MntIssuedWeeks.Add(row = new MntIssuedWeek { WeekStart = saturday });
+            row.IssuedBy = MntAuth.Name(user);
+            row.IssuedAt = DateTime.UtcNow;
+            await db.SaveChangesAsync();
+            return Results.Ok(new { success = true, message = $"Week commencing {MntDates.Short(saturday)} issued – it won't change without approval." });
+        });
+
+        mnt.MapPost("/plan/unissue", async (MntIssueRequest r, ClaimsPrincipal user, AppDbContext db) =>
+        {
+            if (!MntAuth.IsManager(user)) return MntAuth.Forbidden("reopen the weekly plan");
+            if (r.Date == null) return Bad("Choose the week.");
+            var saturday = MntReports.Saturday(r.Date.Value);
+            var row = await db.MntIssuedWeeks.FindAsync(saturday);
+            if (row == null) return Bad("That week hasn't been issued.");
+            db.MntIssuedWeeks.Remove(row);
+            await db.SaveChangesAsync();
+            return Results.Ok(new { success = true, message = $"Week commencing {MntDates.Short(saturday)} reopened – the planner can change it again." });
+        });
+
         // Open jobs for the Complete screen, plus completions waiting for sign-off
         mnt.MapGet("/plan/open", async ([AsParameters] MntFilter f, AppDbContext db) =>
         {
@@ -451,6 +480,8 @@ public static partial class MntEndpoints
 }
 
 public class MntBaselineRequest { public int MachineId { get; set; } public int TaskId { get; set; } public DateTime? LastDoneDate { get; set; } public decimal? LastDoneHours { get; set; } }
+
+public class MntIssueRequest { public DateTime? Date { get; set; } }   // any day in the Saturday–Friday week
 
 public class MntRescheduleRequest
 {

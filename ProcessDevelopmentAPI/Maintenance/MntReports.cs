@@ -16,7 +16,10 @@ using Microsoft.EntityFrameworkCore;
 // ============================================================
 
 public sealed record MntBoardDay(string Date, decimal CapMech, decimal CapElec, decimal CapMulti, decimal LoadMech, decimal LoadElec,
-    decimal Shortfall, decimal FreeMech, decimal FreeElec, decimal Tentative, int Apprentices);
+    decimal Shortfall, decimal FreeMech, decimal FreeElec, decimal Tentative, int Apprentices, bool Issued);
+
+// An issued (frozen) Saturday–Friday week touching the board
+public sealed record MntIssuedView(string WeekStart, string WeekEnd, string? IssuedBy, DateTime IssuedAt);
 
 // One card per day of a job: Day 0..DayCount-1 (DayName e.g. "Oven"), with that day's hours.
 // PlannedDate is the card's day; StartDate the job's first day (what a move changes).
@@ -30,12 +33,13 @@ public sealed record MntOneOffCard(int JobId, string Title, string Category, int
     string StartDate, string EndDate, decimal MechHours, decimal ElecHours, string? Notes, string Status);
 
 public sealed record MntBoard(string Week, string Monday, string Sunday, string Today, string FilterText,
-    List<MntBoardDay> Days, List<MntBoardCard> Cards, List<MntBoardCard> Backlog, int PendingChanges, List<MntOneOffCard> OneOffs);
+    List<MntBoardDay> Days, List<MntBoardCard> Cards, List<MntBoardCard> Backlog, int PendingChanges, List<MntOneOffCard> OneOffs,
+    List<MntIssuedView> Issued);
 
 // The Engineering weekly maintenance plan (Saturday to Friday): each day's PM Maintenance entries
 // (planned jobs, one line per day of a job, then one-off PM jobs) and Planned Work entries
 public sealed record MntWeekGrid(string Saturday, string Friday, int WeekNo, string IssuedBy, DateTime IssuedAt, string FilterText,
-    List<string> Days, List<List<string>> Pm, List<List<string>> Planned);
+    List<string> Days, List<List<string>> Pm, List<List<string>> Planned, bool Issued = true);
 
 public sealed record MntAdhRow(int PlanId, string Machine, string Type, string Task, string PlannedWeek, string PlannedDate,
     string? CompletedDate, string Outcome, string? ReasonCode, string Reason, string? Notes, bool Mech, bool Elec);
@@ -109,12 +113,18 @@ public static class MntReports
             var (bm, be) = w.Bookings.Load(d, site);
             return new MntBoardDay(MntDates.Ymd(d), cap.Mech.Capacity, cap.Elec.Capacity, cap.Multi.Capacity, bm, be,
                 cap.Shortfall(bm, be), cap.Free("Mech", bm, be), cap.Free("Elec", bm, be),
-                cap.Mech.Tentative + cap.Elec.Tentative + cap.Multi.Tentative, cap.Apprentices);
+                cap.Mech.Tentative + cap.Elec.Tentative + cap.Multi.Tentative, cap.Apprentices, w.IsFrozen(d));
         }).ToList();
+
+        // The Board's Monday–Sunday touches two Saturday–Friday weeks
+        var issued = new[] { Saturday(monday), Saturday(sunday) }.Distinct()
+            .Where(s => w.Issued.ContainsKey(s))
+            .Select(s => new MntIssuedView(MntDates.Ymd(s), MntDates.Ymd(s.AddDays(6)), w.Issued[s].IssuedBy, w.Issued[s].IssuedAt))
+            .ToList();
 
         var pending = await db.MntPlanChanges.CountAsync(c => c.Status == "Pending");
         return new MntBoard(MntDates.IsoWeek(monday), MntDates.Ymd(monday), MntDates.Ymd(sunday), MntDates.Ymd(today),
-            f.Describe(w), dayRows, cards, backlog, pending, oneOffs);
+            f.Describe(w), dayRows, cards, backlog, pending, oneOffs, issued);
     }
 
     // Saturday on or before a date (the Engineering week runs Saturday to Friday)
@@ -152,8 +162,11 @@ public static class MntReports
             foreach (var d in MntJobDays.Dates(j).Where(d => d >= saturday && d <= friday))
                 (j.Category == "Planned" ? planned : pm)[(d - saturday).Days].Add(j.Title);
 
-        return new MntWeekGrid(MntDates.Ymd(saturday), MntDates.Ymd(friday), ISOWeek.GetWeekOfYear(saturday.AddDays(2)), issuedBy,
-            DateTime.Now, f.Describe(w), days.Select(MntDates.Ymd).ToList(), pm, planned);
+        // Issued: who issued it and when; otherwise a draft by whoever downloads it
+        var issued = w.Issued.TryGetValue(saturday, out var iw) ? iw : null;
+        return new MntWeekGrid(MntDates.Ymd(saturday), MntDates.Ymd(friday), ISOWeek.GetWeekOfYear(saturday.AddDays(2)),
+            issued?.IssuedBy ?? issuedBy, issued != null ? DateTime.SpecifyKind(issued.IssuedAt, DateTimeKind.Utc).ToLocalTime() : DateTime.Now,
+            f.Describe(w), days.Select(MntDates.Ymd).ToList(), pm, planned, issued != null);
     }
 
     // One-off jobs (not cancelled) as one card per day between from and to

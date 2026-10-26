@@ -11,7 +11,8 @@ const rulesModule = (() => {
     MaxConcurrentDown: "Max machines down",
     MaxPerWeek: "Max machines per week",
     Blackout: "Blackout",
-    MinGapDays: "Minimum gap"
+    MinGapDays: "Minimum gap",
+    DoTogetherDays: "Do together (one stop)"
   };
 
   function host() { return document.getElementById("rulesContent"); }
@@ -125,6 +126,8 @@ const rulesModule = (() => {
           <label data-k="MaxConcurrentDown">Machines down at once (max) <input name="maxDown" type="number" min="1" max="999" value="${rule.ruleKind === "MaxConcurrentDown" ? rule.intValue ?? "" : ""}" /></label>
           <label data-k="MaxPerWeek">Machines serviced in one week (max) <input name="maxWeek" type="number" min="1" max="999" value="${rule.ruleKind === "MaxPerWeek" ? rule.intValue ?? "" : ""}" />
             <small>Week = Saturday to Friday, e.g. 1 for Primary Coating lines, 2 for 4sp machines.</small></label>
+          <label data-k="DoTogetherDays">Window (days) <input name="together" type="number" min="1" max="90" value="${rule.ruleKind === "DoTogetherDays" ? rule.intValue ?? "" : ""}" />
+            <small>When a machine is booked, its other tasks due within this many days go on the same stop (if the labour fits).</small></label>
           <label data-k="MinGapDays">Days between jobs on a machine (min) <input name="minGap" type="number" min="1" max="365" value="${rule.ruleKind === "MinGapDays" ? rule.intValue ?? "" : ""}" /></label>
           <label>From <input name="dateFrom" type="date" value="${escapeHtml(rule.dateFrom || "")}" /></label>
           <label>To <input name="dateTo" type="date" value="${escapeHtml(rule.dateTo || "")}" /></label>
@@ -142,7 +145,7 @@ const rulesModule = (() => {
             const body = {
               name: f.name, scopeType: f.scopeType, scopeId: Number(f.scopeId), ruleKind: f.ruleKind,
               daysMask: f.ruleKind === "AllowedDays" ? mask : null,
-              intValue: { MaxConcurrentDown: f.maxDown, MaxPerWeek: f.maxWeek, MinGapDays: f.minGap }[f.ruleKind] ?? null,
+              intValue: { MaxConcurrentDown: f.maxDown, MaxPerWeek: f.maxWeek, MinGapDays: f.minGap, DoTogetherDays: f.together }[f.ruleKind] ?? null,
               dateFrom: f.dateFrom, dateTo: f.dateTo, active: f.active
             };
             const res = editing ? await api.mntPut(`/rules/${rule.ruleId}`, body) : await api.mntPost("/rules", body);

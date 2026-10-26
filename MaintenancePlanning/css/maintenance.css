@@ -218,6 +218,13 @@ ul.plain { margin: 0; padding-left: 18px; }
 .short-note { color: var(--red); font-weight: 800; font-size: 12px; }
 .tentative-note { color: var(--blue); font-size: 11px; border: 1px dashed #93c5fd; border-radius: 8px; padding: 1px 5px; }
 .apprentice-note { color: var(--muted); font-size: 11px; }
+.issue-bar {
+  display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between;
+  border: 1px dashed var(--border); border-radius: 12px; padding: 7px 10px; margin-bottom: 10px; font-size: 13px; color: var(--muted);
+}
+.issue-bar.issued { border: 1px solid #bbf7d0; background: #f0fdf4; color: #166534; }
+.issued-tag { font-size: 10px; font-weight: 800; color: #166534; white-space: nowrap; }
+.day-col.issued { border-top: 3px solid #86efac; }
 .day-cards { display: grid; gap: 6px; }
 .day-empty { color: #cbd5e1; text-align: center; padding: 10px 0; }
 .plan-card {

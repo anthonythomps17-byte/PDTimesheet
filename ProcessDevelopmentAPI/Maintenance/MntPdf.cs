@@ -208,6 +208,8 @@ public static class MntPdf
                                 .Text(value).FontSize(last ? 14 : 10);
                     });
 
+                    if (!g.Issued)
+                        col.Item().PaddingTop(3).Text("DRAFT – this week's plan hasn't been issued yet").FontSize(8.5f).Bold().FontColor(Red);
                     if (g.FilterText != "All machines")
                         col.Item().PaddingTop(3).Text(g.FilterText).FontSize(7.5f).FontColor(Grey);
 

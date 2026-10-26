@@ -67,6 +67,9 @@ public static class MntPlanner
     // ── Planner run ───────────────────────────────────────────────────────────
     // For each due machine × task with no open plan: the first day up to the due date that passes
     // the rules and has the labour; failing that the first such day after it, flagged AtRisk.
+    // With a "do together" rule it first tries to join a stop already booked on the machine within
+    // the window before its due date, and after booking brings the machine's other tasks due within
+    // the window onto the same stop. Issued weeks are left alone (MntSlots.Find skips them).
     public static async Task<MntRunResult> Run(AppDbContext db, string by)
     {
         await Gate.WaitAsync();
@@ -87,53 +90,8 @@ public static class MntPlanner
                 due.Add((m, t, info));
             }
 
-            var created = new List<(MntPlan Plan, MntMachine M, MntTask T)>();
-            foreach (var (m, t, info) in due.OrderBy(x => x.Due.DueDate ?? DateTime.MaxValue).ThenBy(x => x.M.Code))
-            {
-                var dueDate = info.DueDate ?? today.AddDays(w.Settings.HorizonDays);
-                var slot = dueDate >= today ? MntSlots.Find(w, m, t, today, dueDate) : new MntSlotResult();
-                var date = slot.Date;
-                var extra = slot.ExtraDates;
-                var atRisk = false;
-                if (date == null)
-                {
-                    var after = MntSlots.Find(w, m, t, dueDate < today ? today : dueDate.AddDays(1),
-                                              dueDate.AddDays(w.Settings.SearchAfterDueDays));
-                    slot.Including(after);   // the reason it's late covers both searches
-                    if (after.Date == null)
-                    {
-                        result.Unplanned.Add(new
-                        {
-                            machineId = m.MachineId, machine = m.Code, taskId = t.TaskId, task = t.Name,
-                            dueDate = MntDates.Ymd(dueDate),
-                            reason = slot.Summary() ?? "no valid day"
-                        });
-                        continue;
-                    }
-                    date = after.Date;
-                    extra = after.ExtraDates;
-                    atRisk = true;
-                }
-
-                var plan = new MntPlan
-                {
-                    MachineId     = m.MachineId,
-                    TaskId        = t.TaskId,
-                    PlannedDate   = date.Value,
-                    ExtraDates    = extra,
-                    PlannedWeek   = MntDates.IsoWeek(date.Value),
-                    DueDate       = dueDate,
-                    HoursAtPlan   = info.CurrentHours,
-                    Status        = "Planned",
-                    AtRisk        = atRisk,
-                    BlockedReason = slot.Summary(),
-                    CreatedBy     = by
-                };
-                db.MntPlans.Add(plan);
-                w.Plans.Add(plan);
-                w.Bookings.Add(plan);
-                created.Add((plan, m, t));
-            }
+            var created = Decide(w, due, today, by, result);
+            foreach (var (plan, _, _) in created) db.MntPlans.Add(plan);
             await db.SaveChangesAsync();
 
             foreach (var (plan, m, t) in created)
@@ -167,6 +125,101 @@ public static class MntPlanner
         {
             Gate.Release();
         }
+    }
+
+    // The planner's decisions, in memory: a new plan for each due job (and any brought onto its stop),
+    // added to w.Plans and w.Bookings as it goes so later jobs see them. Run saves them.
+    public static List<(MntPlan Plan, MntMachine M, MntTask T)> Decide(MntWorld w,
+        List<(MntMachine M, MntTask T, MntDueInfo Due)> due, DateTime today, string by, MntRunResult result)
+    {
+        var created = new List<(MntPlan Plan, MntMachine M, MntTask T)>();
+        MntPlan Place(MntMachine m, MntTask t, MntDueInfo info, DateTime dueDate, DateTime date, string? extra, bool atRisk, string? note)
+        {
+            var plan = new MntPlan
+            {
+                MachineId     = m.MachineId,
+                TaskId        = t.TaskId,
+                PlannedDate   = date,
+                ExtraDates    = extra,
+                PlannedWeek   = MntDates.IsoWeek(date),
+                DueDate       = dueDate,
+                HoursAtPlan   = info.CurrentHours,
+                Status        = "Planned",
+                AtRisk        = atRisk,
+                BlockedReason = note,
+                CreatedBy     = by
+            };
+            w.Plans.Add(plan);
+            w.Bookings.Add(plan);
+            created.Add((plan, m, t));
+            return plan;
+        }
+
+        foreach (var (m, t, info) in due.OrderBy(x => x.Due.DueDate ?? DateTime.MaxValue).ThenBy(x => x.M.Code))
+        {
+            if (w.OpenPlan(m.MachineId, t.TaskId) != null) continue;   // already booked onto another task's stop
+            var dueDate = info.DueDate ?? today.AddDays(w.Settings.HorizonDays);
+            var together = w.RuleResolver.DoTogetherDays(m, today);
+
+            // Do together: join a stop already booked on this machine within the window before due
+            if (together > 0)
+            {
+                var joined = false;
+                foreach (var stop in w.Plans.Where(p => p.IsOpen && p.MachineId == m.MachineId && p.PlannedDate >= today
+                                                        && p.PlannedDate <= dueDate && p.PlannedDate >= dueDate.AddDays(-together)
+                                                        && !w.IsFrozen(p.PlannedDate))
+                                            .OrderBy(p => p.PlannedDate).ToList())
+                {
+                    var at = MntSlots.At(w, m, t, stop.PlannedDate);
+                    if (at.RuleProblem != null || at.LabourProblem != null) continue;
+                    Place(m, t, info, dueDate, stop.PlannedDate, at.ExtraDates, false, $"With {w.Tasks[stop.TaskId].Name} (do together)");
+                    joined = true;
+                    break;
+                }
+                if (joined) continue;
+            }
+
+            var slot = dueDate >= today ? MntSlots.Find(w, m, t, today, dueDate) : new MntSlotResult();
+            var date = slot.Date;
+            var extra = slot.ExtraDates;
+            var atRisk = false;
+            if (date == null)
+            {
+                var after = MntSlots.Find(w, m, t, dueDate < today ? today : dueDate.AddDays(1),
+                                          dueDate.AddDays(w.Settings.SearchAfterDueDays));
+                slot.Including(after);   // the reason it's late covers both searches
+                if (after.Date == null)
+                {
+                    result.Unplanned.Add(new
+                    {
+                        machineId = m.MachineId, machine = m.Code, taskId = t.TaskId, task = t.Name,
+                        dueDate = MntDates.Ymd(dueDate),
+                        reason = slot.Summary() ?? "no valid day"
+                    });
+                    continue;
+                }
+                date = after.Date;
+                extra = after.ExtraDates;
+                atRisk = true;
+            }
+
+            Place(m, t, info, dueDate, date.Value, extra, atRisk, slot.Summary());
+
+            // Do together: bring this machine's other tasks due within the window onto the same stop
+            if (together <= 0) continue;
+            foreach (var t2 in w.Tasks.Values.Where(x => x.Active && x.MachineTypeId == m.MachineTypeId && x.TaskId != t.TaskId))
+            {
+                if (w.OpenPlan(m.MachineId, t2.TaskId) != null) continue;
+                var s2 = w.States.FirstOrDefault(s => s.MachineId == m.MachineId && s.TaskId == t2.TaskId);
+                if (s2 == null) continue;
+                var i2 = MntDue.Compute(t2, s2, w.HoursFor(m.MachineId), today, w.Settings);
+                if (!i2.CanPlan || i2.DueDate == null || i2.DueDate > date.Value.AddDays(together)) continue;
+                var at2 = MntSlots.At(w, m, t2, date.Value);
+                if (at2.RuleProblem != null || at2.LabourProblem != null) continue;
+                Place(m, t2, i2, i2.DueDate.Value, date.Value, at2.ExtraDates, date.Value > i2.DueDate, $"With {t.Name} (do together)");
+            }
+        }
+        return created;
     }
 
     // ── Nightly ───────────────────────────────────────────────────────────────
@@ -362,7 +415,9 @@ public static class MntPlanner
         tracked.ModifiedBy = by;
         tracked.ModifiedAt = DateTime.UtcNow;
 
-        if (slot.Date != null && MntDates.IsoWeek(slot.Date.Value) == MntDates.IsoWeek(d))
+        // Moves straight away within its week – unless that week's plan has been issued, when it's only proposed
+        var frozen = w.IsFrozen(d);
+        if (slot.Date != null && !frozen && MntDates.IsoWeek(slot.Date.Value) == MntDates.IsoWeek(d))
         {
             await db.SaveChangesAsync();
             var moved = await Reschedule(db, p.PlanId, slot.Date.Value, slot.ExtraDates, $"Labour – absence: re-slotted from {MntDates.Short(d)}",
@@ -393,9 +448,9 @@ public static class MntPlanner
             db.MntPlanChanges.Add(new MntPlanChange
             {
                 PlanId = p.PlanId, ChangeType = "ProposedMove", FromDate = d, ToDate = target,
-                Reason = slot.Date != null
-                    ? "Labour – absence: next free day is in a different week"
-                    : $"Labour – absence: no free day before due {MntDates.Short(due)}",
+                Reason = slot.Date == null ? $"Labour – absence: no free day before due {MntDates.Short(due)}"
+                       : frozen ? "Labour – absence: its week's plan has been issued, so the move needs approval"
+                       : "Labour – absence: next free day is in a different week",
                 Status = "Pending", Source = "Absence", CreatedBy = by
             });
             // Hold the proposed day so the next job doesn't take the same hours
@@ -409,7 +464,9 @@ public static class MntPlanner
 
         var action = slot.Date != null ? "NeedsApproval" : "AtRisk";
         var detail = slot.Date != null
-            ? $"Next free day {MntDates.Short(target!.Value)} is another week – waiting for approval"
+            ? frozen
+                ? $"Week issued – move to {MntDates.Short(target!.Value)} waiting for approval"
+                : $"Next free day {MntDates.Short(target!.Value)} is another week – waiting for approval"
             : target != null
                 ? $"No free day before due {MntDates.Short(due)} – proposed {MntDates.Short(target.Value)}"
                 : $"No free day before due {MntDates.Short(due)}";

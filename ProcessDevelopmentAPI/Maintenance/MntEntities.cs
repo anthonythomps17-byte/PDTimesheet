@@ -191,6 +191,14 @@ public class MntPlan
     public bool IsOpen => Status is "Planned" or "Missed";
 }
 
+// An Engineering week (Saturday–Friday) whose weekly plan has been issued: nothing in it changes automatically
+public class MntIssuedWeek
+{
+    public DateTime WeekStart { get; set; }   // the Saturday
+    public string?  IssuedBy  { get; set; }
+    public DateTime IssuedAt  { get; set; } = DateTime.UtcNow;
+}
+
 // Work added by hand to the plan (not from the task library): PM Maintenance or Planned Work
 public class MntOneOffJob
 {
@@ -425,6 +433,14 @@ public static class MntModel
             e.Property(x => x.Source).HasMaxLength(20);
             e.Property(x => x.CreatedBy).HasMaxLength(200);
             e.Property(x => x.DecidedBy).HasMaxLength(200);
+        });
+
+        mb.Entity<MntIssuedWeek>(e =>
+        {
+            e.ToTable("IssuedWeeks", "mnt");
+            e.HasKey(x => x.WeekStart);
+            e.Property(x => x.WeekStart).HasColumnType("date").ValueGeneratedNever();
+            e.Property(x => x.IssuedBy).HasMaxLength(200);
         });
 
         mb.Entity<MntOneOffJob>(e =>

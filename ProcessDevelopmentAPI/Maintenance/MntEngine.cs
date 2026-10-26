@@ -33,6 +33,10 @@ public sealed class MntWorld
     public Dictionary<int, DateTime>        CompletedOn { get; init; } = new();
     public Dictionary<int, MachineHours>    Hours    { get; init; } = new();
     public List<MntOneOffJob>               OneOffs  { get; init; } = new();   // not cancelled, overlapping the labour dates
+    public Dictionary<DateTime, MntIssuedWeek> Issued { get; init; } = new();  // issued weeks by their Saturday
+
+    // In an issued week: the planner doesn't book there and absences only propose moves
+    public bool IsFrozen(DateTime d) => Issued.ContainsKey(MntReports.Saturday(d));
     public MntLabour                        Labour   { get; init; } = null!;
     public MntBookings                      Bookings { get; init; } = null!;
 
@@ -109,6 +113,8 @@ public sealed class MntWorld
             Plans       = plans,
             CompletedOn = completedOn,
             OneOffs     = oneOffs,
+            Issued      = await db.MntIssuedWeeks.AsNoTracking().Where(i => i.WeekStart >= labourFrom.AddDays(-7))
+                                  .ToDictionaryAsync(i => i.WeekStart),
             Hours       = withHours ? await MntHoursReader.Load(db, machines.Values, settings, today) : new(),
             Labour      = new MntLabour(people, patterns, absences, additions, settings, today),
             Bookings    = bookings
@@ -536,6 +542,8 @@ public sealed class MntBookings
 //                      in the same Saturday–Friday week, this one included, may not exceed it.
 //   Blackout:          any matching blackout blocks the date.
 //   MinGapDays:        the largest matching gap; same-day jobs on one machine are allowed (one stop).
+//   DoTogetherDays:    the largest matching window: the planner books a machine's tasks due within it
+//                      of each other on one stop (see MntPlanner.Run). Not a limit, so not in Check.
 // ============================================================
 
 public sealed record MntRuleCheck(bool Ok, List<string> Reasons);
@@ -594,6 +602,11 @@ public sealed class MntRuleResolver
         var who = from.Count == 0 ? "default" : string.Join(", ", from.Select(ScopeName).Distinct());
         return $"{who} = {MntDates.MaskText(mask)} only";
     }
+
+    // "Do together" window for a machine on a date: tasks due within this many days share a stop (0 = off)
+    public int DoTogetherDays(MntMachine m, DateTime date) =>
+        Matching(m).Where(r => r.RuleKind == "DoTogetherDays" && r.IntValue > 0 && InRange(r, date))
+                   .Select(r => r.IntValue!.Value).DefaultIfEmpty(0).Max();
 
     // The machine may come down that day at all: an allowed day with no blackout (a multi-day job's
     // later days go on the next such day; Check then applies the rest of the rules)
@@ -991,13 +1004,15 @@ public static class MntSlots
         return new MntJobAt(dates, rule, labour);
     }
 
+    // The first day from..to a job fits. Only the planner and absence re-slotting search, so days in an
+    // issued week are skipped: what's been issued only changes by hand (or by an approved proposal).
     public static MntSlotResult Find(MntWorld w, MntMachine m, MntTask t, DateTime from, DateTime to, int? ignorePlanId = null)
     {
         var result = new MntSlotResult();
         for (var d = from.Date; d <= to.Date; d = d.AddDays(1))
         {
             var at = At(w, m, t, d, ignorePlanId);
-            var problem = at.RuleProblem ?? at.LabourProblem;
+            var problem = at.Dates.Any(w.IsFrozen) ? "week issued" : at.RuleProblem ?? at.LabourProblem;
             if (problem != null)
             {
                 result.Rejected[problem] = result.Rejected.GetValueOrDefault(problem) + 1;

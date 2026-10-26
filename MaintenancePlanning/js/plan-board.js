@@ -64,9 +64,9 @@ const planBoardModule = (() => {
       const oneOffs = (board.oneOffs || []).filter(j => j.date === d.date);
       const past = d.date < today;
       return `
-        <div class="day-col ${d.date === today ? "today" : ""} ${past ? "past" : ""}" data-date="${d.date}">
+        <div class="day-col ${d.date === today ? "today" : ""} ${past ? "past" : ""} ${d.issued ? "issued" : ""}" data-date="${d.date}">
           <div class="day-head">
-            <strong>${fmt.day(d.date)}</strong>
+            <strong>${fmt.day(d.date)}${d.issued ? ` <span class="issued-tag" title="This week's plan has been issued – the planner won't change it">🔒 Issued</span>` : ""}</strong>
             ${labourBar("Mech", d.loadMech, d.capMech + (d.capMulti || 0), d.shortfall > 0 && d.loadMech > d.capMech)}
             ${labourBar("Elec", d.loadElec, d.capElec + (d.capMulti || 0), d.shortfall > 0 && d.loadElec > d.capElec)}
             ${d.shortfall > 0 ? `<div class="short-note">Short ${fmt.hours(d.shortfall)} h</div>` : ""}
@@ -78,6 +78,17 @@ const planBoardModule = (() => {
     }).join("");
 
     const sunday = board.sunday;
+    // The Engineering week (Saturday–Friday) this board's Monday–Friday belong to
+    const weekStart = addDays(board.monday, -2);
+    const issued = (board.issued || []).find(i => i.weekStart === weekStart);
+    const issueBar = `
+      <div class="issue-bar ${issued ? "issued" : ""}">
+        ${issued
+          ? `🔒 Week commencing <strong>${fmt.day(weekStart)}</strong> issued by ${escapeHtml(issued.issuedBy || "?")} · ${fmt.utc(issued.issuedAt)}.
+             The planner won't change it; absences only propose moves (Changes).`
+          : `Week commencing <strong>${fmt.day(weekStart)}</strong> is a draft – the planner and absences can still change it.`}
+        ${manager && addDays(weekStart, 6) >= today ? `<button type="button" class="${issued ? "secondary-btn" : "primary-btn"} small" id="planIssue">${issued ? "Reopen week" : "Issue week"}</button>` : ""}
+      </div>`;
     host().innerHTML = `
       <div class="card">
         <div class="page-tools">
@@ -96,6 +107,7 @@ const planBoardModule = (() => {
           </div>
         </div>
         <div id="planFilters"></div>
+        ${issueBar}
         ${board.backlog.length ? `
           <div class="backlog">
             <div class="backlog-head">Missed / overdue from earlier weeks – drag onto a day to rebook</div>
@@ -120,6 +132,22 @@ const planBoardModule = (() => {
       catch (error) { showToast(error.message, "error"); }
     });
     document.getElementById("planChanges").addEventListener("click", changesPanel);
+    document.getElementById("planIssue")?.addEventListener("click", async () => {
+      const reopen = !!issued;
+      const ok = await mntModal.confirm(reopen ? "Reopen week" : "Issue week",
+        reopen
+          ? `Reopen week commencing ${fmt.day(weekStart)}? The planner and absences can change it again.`
+          : `Issue the plan for week commencing ${fmt.day(weekStart)}? From now on the planner won't add or move jobs in it – an absence only proposes moves for approval. You can still move jobs by hand.`,
+        reopen ? "Reopen" : "Issue", reopen ? "danger" : "primary");
+      if (!ok) return;
+      try {
+        const res = await api.mntPost(reopen ? "/plan/unissue" : "/plan/issue", { date: weekStart });
+        showToast(res.message, "success");
+        load();
+      } catch (error) {
+        showToast(error.message, "error");
+      }
+    });
     mntFilters.render(document.getElementById("planFilters"), load);
     wireCards();
   }
