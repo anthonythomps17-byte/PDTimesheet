@@ -303,7 +303,7 @@ public static partial class MntEndpoints
     static object TaskView(MntTask t) => new
     {
         t.TaskId, t.MachineTypeId, t.Name, t.Description, t.TriggerType, t.IntervalHours, t.IntervalDays,
-        t.DueThresholdPct, t.MechHours, t.ElecHours, checklist = Checklist(t.ChecklistJson), t.Active
+        t.DueThresholdPct, t.MechHours, t.ElecHours, t.MechPeople, t.ElecPeople, checklist = Checklist(t.ChecklistJson), t.Active
     };
 
     public static List<string> Checklist(string? json)
@@ -325,6 +325,9 @@ public static partial class MntEndpoints
         if (trigger != "Hours" && !(r.IntervalDays > 0)) return Bad("Enter the interval in days.");
         if (r.DueThresholdPct is < 1 or > 100) return Bad("Start planning at between 1% and 100% of the interval.");
         if (r.MechHours < 0 || r.ElecHours < 0 || r.MechHours > 999 || r.ElecHours > 999) return Bad("Mech and Elec hours must be between 0 and 999.");
+        if (r.MechPeople is < 0 or > 20 || r.ElecPeople is < 0 or > 20) return Bad("Mech and Elec people must be between 0 and 20.");
+        if (r.MechPeople > 0 && r.MechHours <= 0) return Bad("Enter the Mech hours the crew needs (people × hours each).");
+        if (r.ElecPeople > 0 && r.ElecHours <= 0) return Bad("Enter the Elec hours the crew needs (people × hours each).");
 
         var row = id == null ? new MntTask() : await db.MntTasks.FindAsync(id.Value);
         if (row == null) return NotFound("Task");
@@ -341,6 +344,8 @@ public static partial class MntEndpoints
         row.DueThresholdPct = r.DueThresholdPct;
         row.MechHours = r.MechHours;
         row.ElecHours = r.ElecHours;
+        row.MechPeople = r.MechPeople;
+        row.ElecPeople = r.ElecPeople;
         row.ChecklistJson = checklist.Count == 0 ? null : JsonSerializer.Serialize(checklist);
         row.Active = r.Active;
         if (id == null) db.MntTasks.Add(row);
@@ -622,6 +627,8 @@ public class MntTaskRequest
     public int           DueThresholdPct { get; set; } = 90;
     public decimal       MechHours       { get; set; }
     public decimal       ElecHours       { get; set; }
+    public int           MechPeople      { get; set; }   // crew needed at once (0 = don't check)
+    public int           ElecPeople      { get; set; }
     public List<string>? Checklist       { get; set; }
     public bool          Active          { get; set; } = true;
 }

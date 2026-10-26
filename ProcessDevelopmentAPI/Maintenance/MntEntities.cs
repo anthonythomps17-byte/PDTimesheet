@@ -85,6 +85,8 @@ public class MntTask
     public int      DueThresholdPct { get; set; } = 90;
     public decimal  MechHours       { get; set; }
     public decimal  ElecHours       { get; set; }
+    public int      MechPeople      { get; set; }              // crew needed at once (0 = don't check)
+    public int      ElecPeople      { get; set; }
     public string?  ChecklistJson   { get; set; }              // ["item", "item", …]
     public bool     Active          { get; set; } = true;
 }

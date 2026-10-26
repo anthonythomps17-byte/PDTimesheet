@@ -274,7 +274,8 @@ public static class MntPlanner
 
     // ── Absence impact ────────────────────────────────────────────────────────
     // After an absence is saved, edited, extended or returned: any day in its range that is now
-    // short of labour gives up jobs (most slack first) until it fits. Each goes to the next good
+    // short of labour gives up jobs (most slack first) until it fits, and any job whose crew size is
+    // no longer in that day moves too. Each goes to the next good
     // day before its due date — straight away if that's in the same week, otherwise as a change
     // waiting for approval. With no day before due it is flagged AtRisk.
     public static async Task<List<MntImpact>> AbsenceImpact(AppDbContext db, DateTime from, DateTime to, string by)
@@ -297,21 +298,35 @@ public static class MntPlanner
                 {
                     var cap = w.Labour.Day(d, site);
                     var (bm, be) = w.Bookings.Load(d, site);
-                    if (cap.Shortfall(bm, be) <= 0) continue;
-
-                    var candidates = w.Bookings.On(d)
-                        .Where(p => !handled.Contains(p.PlanId) && MntLabour.SameSite(w.Machines[p.MachineId].Site, site))
-                        .OrderByDescending(p => p.DueDate ?? DateTime.MaxValue)
-                        .ToList();
-
-                    foreach (var p in candidates)
+                    if (cap.Shortfall(bm, be) > 0)
                     {
-                        (bm, be) = w.Bookings.Load(d, site);
-                        if (cap.Shortfall(bm, be) <= 0) break;
-                        var t = w.Tasks[p.TaskId];
-                        var helps = (t.MechHours > 0 && bm > cap.Mech.Capacity) || (t.ElecHours > 0 && be > cap.Elec.Capacity);
-                        if (!helps) continue;
+                        var candidates = w.Bookings.On(d)
+                            .Where(p => !handled.Contains(p.PlanId) && MntLabour.SameSite(w.Machines[p.MachineId].Site, site))
+                            .OrderByDescending(p => p.DueDate ?? DateTime.MaxValue)
+                            .ToList();
 
+                        foreach (var p in candidates)
+                        {
+                            (bm, be) = w.Bookings.Load(d, site);
+                            if (cap.Shortfall(bm, be) <= 0) break;
+                            var t = w.Tasks[p.TaskId];
+                            var helps = (t.MechHours > 0 && bm > cap.Mech.Capacity) || (t.ElecHours > 0 && be > cap.Elec.Capacity);
+                            if (!helps) continue;
+
+                            var impact = await MoveOff(db, w, p, d, by);
+                            handled.Add(p.PlanId);
+                            handled.Add(impact.PlanId);
+                            impacts.Add(impact);
+                        }
+                    }
+
+                    // Jobs that no longer have their crew that day (hours can fit while people don't)
+                    var crewless = w.Bookings.On(d)
+                        .Where(p => !handled.Contains(p.PlanId) && MntLabour.SameSite(w.Machines[p.MachineId].Site, site)
+                                    && cap.CrewShort(w.Tasks[p.TaskId].MechPeople, w.Tasks[p.TaskId].ElecPeople).Count > 0)
+                        .ToList();
+                    foreach (var p in crewless)
+                    {
                         var impact = await MoveOff(db, w, p, d, by);
                         handled.Add(p.PlanId);
                         handled.Add(impact.PlanId);

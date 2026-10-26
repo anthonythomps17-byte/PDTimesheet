@@ -11,6 +11,7 @@ DEPLOY
    schema, its tables and views, the planner settings and four example shift
    patterns. Run it on the server that also hosts SCADA_LIVE; if SCADA_LIVE
    isn't there the SCADA views are created empty - re-run the script later.
+   Then run add_mnt_task_crew.sql the same way (crew size on tasks).
 2. Deploy the API build as usual. New in appsettings (optional, defaults shown):
      "Maintenance": { "NightlyEnabled": true, "NightlyHour": 2 }
 3. Copy the MaintenancePlanning folder over the existing site.
@@ -35,7 +36,8 @@ FIRST-TIME SETUP (in this order)
 2. Setup > Machines. Unmapped SCADA columns are listed at the top - click one
    to add it. A machine's SCADA column is its column in TOTAL_RUN_HOURS.
 3. Setup > Task library: interval in run hours and/or days, the % of interval to
-   start planning at (default 90), Mech/Elec hours, checklist.
+   start planning at (default 90), Mech/Elec hours (total person-hours), Mech/Elec
+   people needed at once (0 = don't check), checklist.
 4. Rules: allowed days per type/group, max machines down, blackouts, gaps.
    With no "Allowed days" rule a machine can be planned Mon-Fri (Settings).
 5. Setup > Shift patterns and People (trade, pattern, % time for planned work).
@@ -50,6 +52,11 @@ HOW THE PLANNER DECIDES
   days (calendar), on the first day up to its due date that passes the rules and
   has the Mech/Elec hours free. If there's none it goes on the first good day
   after, flagged At risk. Labour is never overbooked by the planner.
+- Crew size: a day only suits a job if at least its Mech/Elec people are in
+  (rostered, not off, with planned-work time; each overtime/contractor/cover
+  entry counts as one more). Multi-skilled people fill either trade's gap.
+  Jobs share people through the day, so this is checked per job; the hours
+  check covers the day's total.
 - Allowed days: the most specific rule wins (Machine > Type > Group >
   Department); a dated rule beats an undated one at the same level. Every max-
   down rule must hold; any blackout blocks. Several jobs on one machine on the

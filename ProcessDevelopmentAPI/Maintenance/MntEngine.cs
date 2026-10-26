@@ -493,6 +493,8 @@ public sealed class MntRuleResolver
 //   4. + additions (overtime, contractors, cover)
 //   5. − planned task hours (MntBookings)
 // Multi-skilled people form a shared pool that covers whichever trade is short.
+// People in: everyone with planned-work hours that day, plus one per addition (overtime, contractor,
+// cover) for someone not already counted — checked against a task's crew size (MechPeople/ElecPeople).
 // ============================================================
 
 public sealed class MntTradeCap
@@ -502,6 +504,7 @@ public sealed class MntTradeCap
     public decimal Tentative { get; set; }   // requested holidays not deducted
     public decimal Allocated { get; set; }   // (rostered − absent) × allocation %
     public decimal Additions { get; set; }
+    public int     People    { get; set; }   // heads in for planned work
     public decimal Capacity => Allocated + Additions;
 }
 
@@ -529,6 +532,20 @@ public sealed class MntDayCap
         var multiLeft = Math.Max(0, Multi.Capacity - overM - overE);
         var own = trade == "Elec" ? Math.Max(0, Elec.Capacity - elec) : Math.Max(0, Mech.Capacity - mech);
         return Math.Round(own + multiLeft, 2);
+    }
+
+    // Trades a job's crew can't be found for: Mech/Elec people short of the crew, less the multi-skilled
+    // in that day (each covers one gap). Empty = the crew is there. Jobs share people through the day,
+    // so this is per job; the hours check covers the day's total load.
+    public List<string> CrewShort(int mechPeople, int elecPeople)
+    {
+        var gapM = Math.Max(0, mechPeople - Mech.People);
+        var gapE = Math.Max(0, elecPeople - Elec.People);
+        if (gapM + gapE <= Multi.People) return new();
+        var trades = new List<string>();
+        if (gapM > 0) trades.Add("Mech");
+        if (gapE > 0) trades.Add("Elec");
+        return trades;
     }
 }
 
@@ -647,6 +664,7 @@ public sealed class MntLabour
         if (personFilter == null && cache.TryGetValue(key, out var hit)) return hit;
 
         var cap = new MntDayCap { Date = d.Date };
+        var inToday = new HashSet<int>();
         foreach (var p in people)
         {
             if (!SameSite(p.Site, site) || (personFilter != null && !personFilter(p))) continue;
@@ -656,6 +674,11 @@ public sealed class MntLabour
             t.Absent += pd.AbsentHours;
             t.Tentative += pd.TentativeHours;
             t.Allocated += pd.Available;
+            if (pd.Available > 0)
+            {
+                t.People++;
+                inToday.Add(p.PersonId);
+            }
         }
         var byId = people.ToDictionary(p => p.PersonId);
         foreach (var a in additions.Where(a => a.Date == d.Date))
@@ -664,6 +687,8 @@ public sealed class MntLabour
             if (!SameSite(a.Site ?? person?.Site, site)) continue;
             if (personFilter != null && person != null && !personFilter(person)) continue;
             cap.For(a.Trade).Additions += a.Hours;
+            // A contractor/cover entry, or overtime by someone not otherwise in, is one more person
+            if (a.Hours > 0 && (person == null || inToday.Add(person.PersonId))) cap.For(a.Trade).People++;
         }
         if (personFilter == null) cache[key] = cap;
         return cap;
@@ -703,6 +728,8 @@ public static class MntSlots
     {
         if (t.MechHours <= 0 && t.ElecHours <= 0) return null;
         var cap = w.Labour.Day(d, m.Site);
+        var crew = cap.CrewShort(t.MechPeople, t.ElecPeople);
+        if (crew.Count > 0) return $"too few people ({string.Join("+", crew)})";
         var (bm, be) = w.Bookings.Load(d, m.Site, ignorePlanId);
         var shortBy = cap.Shortfall(bm + t.MechHours, be + t.ElecHours);
         if (shortBy <= 0) return null;

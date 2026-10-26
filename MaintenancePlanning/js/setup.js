@@ -8,6 +8,9 @@ const setupModule = (() => {
   const yes = v => (v ? "Yes" : `<span class="muted">No</span>`);
   const opt = (v, l, cur) => `<option value="${escapeHtml(v ?? "")}" ${String(v ?? "") === String(cur ?? "") ? "selected" : ""}>${escapeHtml(l)}</option>`;
   const deptName = id => meta.departments.find(d => d.departmentId === id)?.name || "";
+  // Task labour cell: "8 h · 2 people" (crew only when set)
+  const labour = (hours, people) =>
+    `${fmt.hours(hours)} h${people > 0 ? ` <span class="muted">· ${people} ${people === 1 ? "person" : "people"}</span>` : ""}`;
 
   // ── Field rendering ───────────────────────────────────────────────────────
   // field: { name, label, type, options?, span?, hint?, min?, max?, step?, show?(form) }
@@ -89,7 +92,7 @@ const setupModule = (() => {
         ["Machine type", r => escapeHtml(mntMeta.typeName(r.machineTypeId))],
         ["Interval", r => escapeHtml(r.triggerType === "Hours" ? `${fmt.hours(r.intervalHours, 0)} h` : r.triggerType === "Calendar" ? `${r.intervalDays} days` : `${fmt.hours(r.intervalHours, 0)} h or ${r.intervalDays} days`)],
         ["Plan from", r => `${r.dueThresholdPct}%`],
-        ["Mech h", r => fmt.hours(r.mechHours)], ["Elec h", r => fmt.hours(r.elecHours)],
+        ["Mech", r => labour(r.mechHours, r.mechPeople)], ["Elec", r => labour(r.elecHours, r.elecPeople)],
         ["Checklist", r => `${r.checklist.length} item${r.checklist.length === 1 ? "" : "s"}`], ["Active", r => yes(r.active)]
       ],
       fields: () => [
@@ -100,14 +103,17 @@ const setupModule = (() => {
         { name: "dueThresholdPct", label: "Start planning at (% of interval)", type: "number", min: 1, max: 100, step: 1 },
         { name: "intervalHours", label: "Every (run hours)", type: "number", min: 1, step: 1, show: f => f.triggerType !== "Calendar" },
         { name: "intervalDays", label: "Every (days)", type: "number", min: 1, step: 1, show: f => f.triggerType !== "Hours" },
-        { name: "mechHours", label: "Mech hours", type: "number", min: 0, step: 0.25 },
-        { name: "elecHours", label: "Elec hours", type: "number", min: 0, step: 0.25 },
+        { name: "mechHours", label: "Mech hours", type: "number", min: 0, step: 0.25, hint: "Total person-hours, e.g. 2 people × 4 h = 8" },
+        { name: "mechPeople", label: "Mech people needed at once", type: "number", min: 0, max: 20, step: 1, hint: "0 = don't check" },
+        { name: "elecHours", label: "Elec hours", type: "number", min: 0, step: 0.25, hint: "Total person-hours" },
+        { name: "elecPeople", label: "Elec people needed at once", type: "number", min: 0, max: 20, step: 1, hint: "Multi-skilled people count for either trade" },
         { name: "checklistText", label: "Checklist (one item per line)", type: "textarea", rows: 5, span: true },
         { name: "active", label: "Active", type: "checkbox" }
       ],
-      blank: { active: true, triggerType: "Hours", dueThresholdPct: 90, mechHours: 0, elecHours: 0 },
+      blank: { active: true, triggerType: "Hours", dueThresholdPct: 90, mechHours: 0, elecHours: 0, mechPeople: 0, elecPeople: 0 },
       prepare: r => ({ ...r, checklistText: (r.checklist || []).join("\n") }),
       toBody: f => ({ ...f, machineTypeId: Number(f.machineTypeId), mechHours: f.mechHours ?? 0, elecHours: f.elecHours ?? 0,
+                      mechPeople: f.mechPeople ?? 0, elecPeople: f.elecPeople ?? 0,
                       checklist: (f.checklistText || "").split("\n").map(x => x.trim()).filter(Boolean) })
     },
     people: {
