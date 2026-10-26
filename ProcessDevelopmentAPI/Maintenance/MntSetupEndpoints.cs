@@ -114,20 +114,7 @@ public static partial class MntEndpoints
         // SCADA machine columns, and which machine (if any) each one is mapped to
         mnt.MapGet("/machines/scada-keys", async (AppDbContext db) =>
         {
-            var keys = new List<(string Key, decimal? Hours)>();
-            await db.Database.OpenConnectionAsync();
-            try
-            {
-                await using var cmd = db.Database.GetDbConnection().CreateCommand();
-                cmd.CommandText = @"SELECT ScadaKey, MAX(Hours) FROM mnt.vw_ScadaRecentRunHours GROUP BY ScadaKey ORDER BY ScadaKey";
-                await using var reader = await cmd.ExecuteReaderAsync();
-                while (await reader.ReadAsync())
-                    keys.Add((reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetDecimal(1)));
-            }
-            finally
-            {
-                await db.Database.CloseConnectionAsync();
-            }
+            var keys = await ScadaKeys(db);
             var mapped = await db.MntMachines.AsNoTracking().Where(m => m.ScadaKey != null)
                 .Select(m => new { m.ScadaKey, m.MachineId, m.Code }).ToListAsync();
             return Results.Ok(keys.Select(k =>
@@ -135,6 +122,55 @@ public static partial class MntEndpoints
                 var m = mapped.FirstOrDefault(x => string.Equals(x.ScadaKey, k.Key, StringComparison.OrdinalIgnoreCase));
                 return new { scadaKey = k.Key, hours = k.Hours, machineId = m?.MachineId, machineCode = m?.Code };
             }));
+        });
+
+        // Add a machine for each chosen SCADA column (code and name = the column, hours from SCADA),
+        // all in one department and type – change any of them afterwards with Edit. Columns that
+        // already have a machine (or whose code is taken) are skipped.
+        mnt.MapPost("/machines/from-scada", async (MntMachinesFromScadaRequest r, ClaimsPrincipal user, AppDbContext db) =>
+        {
+            if (!MntAuth.IsManager(user)) return MntAuth.Forbidden("change setup");
+            var dept = await db.MntDepartments.FindAsync(r.DepartmentId);
+            if (dept == null) return Bad("Choose the machines' department.");
+            if (!await db.MntMachineTypes.AnyAsync(t => t.MachineTypeId == r.MachineTypeId)) return Bad("Choose the machine type.");
+            if (r.MachineGroupId != null && !await db.MntMachineGroups.AnyAsync(g => g.MachineGroupId == r.MachineGroupId && g.DepartmentId == r.DepartmentId))
+                return Bad("That group isn't in the chosen department.");
+
+            var live = (await ScadaKeys(db)).Select(k => k.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var wanted = (r.ScadaKeys ?? new List<string>())
+                .Select(k => (k ?? "").Trim())
+                .Where(k => k.Length is > 0 and <= 50 && live.Contains(k))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (wanted.Count == 0) return Bad("Tick at least one SCADA machine.");
+
+            var existing = await db.MntMachines.AsNoTracking().Select(m => new { m.Code, m.ScadaKey, m.HoursSource }).ToListAsync();
+            var added   = new List<string>();
+            var skipped = new List<string>();
+            foreach (var key in wanted)
+            {
+                if (existing.Any(m => string.Equals(m.Code, key, StringComparison.OrdinalIgnoreCase)
+                                   || (m.HoursSource == "Scada" && string.Equals(m.ScadaKey, key, StringComparison.OrdinalIgnoreCase))))
+                {
+                    skipped.Add(key);
+                    continue;
+                }
+                db.MntMachines.Add(new MntMachine
+                {
+                    Code = key, Name = key, MachineTypeId = r.MachineTypeId, DepartmentId = r.DepartmentId,
+                    MachineGroupId = r.MachineGroupId, Site = dept.Site, HoursSource = "Scada", ScadaKey = key, Active = true
+                });
+                added.Add(key);
+            }
+            if (added.Count > 0)
+            {
+                await db.SaveChangesAsync();
+                await MntPlanner.EnsureStates(db);
+            }
+
+            var message = $"Added {added.Count} machine{(added.Count == 1 ? "" : "s")} from SCADA."
+                        + (skipped.Count > 0 ? $" Skipped {string.Join(", ", skipped)} (already set up)." : "");
+            return Results.Ok(new { success = true, message, added, skipped });
         });
 
         // ── Task library ─────────────────────────────────────────────────────
@@ -202,6 +238,26 @@ public static partial class MntEndpoints
         if (id == null) db.MntMachineTypes.Add(row);
         await db.SaveChangesAsync();
         return Results.Ok(new { success = true, message = "Machine type saved.", item = row });
+    }
+
+    // SCADA machine columns with a value in the last 48 hours, and each one's latest total
+    static async Task<List<(string Key, decimal? Hours)>> ScadaKeys(AppDbContext db)
+    {
+        var keys = new List<(string Key, decimal? Hours)>();
+        await db.Database.OpenConnectionAsync();
+        try
+        {
+            await using var cmd = db.Database.GetDbConnection().CreateCommand();
+            cmd.CommandText = @"SELECT ScadaKey, MAX(Hours) FROM mnt.vw_ScadaRecentRunHours GROUP BY ScadaKey ORDER BY ScadaKey";
+            await using var reader = await cmd.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+                keys.Add((reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetDecimal(1)));
+        }
+        finally
+        {
+            await db.Database.CloseConnectionAsync();
+        }
+        return keys;
     }
 
     static async Task<IResult> SaveMachine(int? id, MntMachineRequest r, ClaimsPrincipal user, AppDbContext db)
@@ -545,6 +601,14 @@ public class MntMachineRequest
     public string? HoursSource    { get; set; }
     public string? ScadaKey       { get; set; }
     public bool    Active         { get; set; } = true;
+}
+
+public class MntMachinesFromScadaRequest
+{
+    public int           DepartmentId   { get; set; }
+    public int           MachineTypeId  { get; set; }
+    public int?          MachineGroupId { get; set; }
+    public List<string>? ScadaKeys      { get; set; }   // SCADA columns to add, e.g. ["H12", "P4"]
 }
 
 public class MntTaskRequest

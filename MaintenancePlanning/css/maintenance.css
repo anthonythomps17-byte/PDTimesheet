@@ -54,6 +54,18 @@
 
 .run-hours-table td {
   font-variant-numeric: tabular-nums;
+  vertical-align: top;
+}
+
+.run-hours-table td small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.run-hours-head select {
+  width: auto;
 }
 
 .run-hours-table tbody tr:hover {
@@ -177,6 +189,7 @@ label.inline input { width: auto; }
 .check-line { display: flex !important; flex-direction: row; align-items: center; gap: 8px; color: var(--text) !important; font-weight: 700 !important; }
 .check-line input { width: 18px; height: 18px; min-height: 0; }
 .day-ticks { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.key-ticks { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 6px 12px; }
 
 .detail-list { display: grid; grid-template-columns: 140px 1fr; gap: 6px 12px; margin: 0; }
 .detail-list dt { color: var(--muted); font-weight: 800; font-size: 13px; }

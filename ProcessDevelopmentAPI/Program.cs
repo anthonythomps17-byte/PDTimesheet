@@ -5224,13 +5224,27 @@ app.MapGet("/api/maintenance/run-hours/latest", async (ClaimsPrincipal userClaim
         return now.HasValue && then.HasValue && now >= then ? now - then : null;
     }
 
+    // Service interval for columns set up as machines in maintenance planning (closest-to-due run-hours task).
+    // Run hours still show if that part fails.
+    Dictionary<string, MntServiceSummary> service;
+    try
+    {
+        service = await MntRunHoursService.ForScadaColumns(db);
+    }
+    catch (Exception ex)
+    {
+        app.Logger.LogWarning(ex, "Run hours: service intervals could not be loaded");
+        service = new Dictionary<string, MntServiceSummary>();
+    }
+
     var machines = latest.Values.Keys
         .Select(m => new
         {
             machine     = m,
             runHours    = latest.Values[m],
             last24Hours = RunSince(m, latest.At.AddHours(-24)),
-            last7Days   = RunSince(m, latest.At.AddDays(-7))
+            last7Days   = RunSince(m, latest.At.AddDays(-7)),
+            service     = service.GetValueOrDefault(m)
         })
         .ToList();
 

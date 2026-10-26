@@ -187,10 +187,59 @@ const setupModule = (() => {
       box.innerHTML = `<div class="notice">
         <strong>${unmapped.length} SCADA machine${unmapped.length === 1 ? "" : "s"} not set up yet:</strong>
         ${unmapped.map(k => `<button type="button" class="chip" data-key="${escapeHtml(k.scadaKey)}">${escapeHtml(k.scadaKey)} <span class="muted">${fmt.hours(k.hours, 0)} h</span></button>`).join("")}
+        <button type="button" class="primary-btn small" data-add-all>Add all ${unmapped.length}…</button>
       </div>`;
       box.querySelectorAll("[data-key]").forEach(b => b.addEventListener("click", () =>
         editDialog(entities.machines, null, { code: b.dataset.key, name: b.dataset.key, hoursSource: "Scada", scadaKey: b.dataset.key, active: true })));
+      box.querySelector("[data-add-all]").addEventListener("click", () => addFromScadaDialog(unmapped));
     } catch { /* no SCADA on this server */ }
+  }
+
+  // Add the SCADA columns as machines in one go: one department and type for all of them
+  // (change any machine afterwards with Edit). Code and name are the SCADA column.
+  function addFromScadaDialog(unmapped) {
+    if (!meta.departments.length || !meta.types.length) {
+      mntModal.open({
+        title: "Add machines from SCADA",
+        body: `<p class="modal-text">Add at least one department and one machine type first (the Departments and Machine types tabs above). Every machine needs both.</p>`,
+        actions: [{ label: "OK" }]
+      });
+      return;
+    }
+
+    const fields = entities.machines.fields().filter(f => ["machineTypeId", "departmentId", "machineGroupId"].includes(f.name));
+    mntModal.open({
+      title: `Add ${unmapped.length} machine${unmapped.length === 1 ? "" : "s"} from SCADA`,
+      wide: true,
+      body: `
+        <p class="modal-text">Each ticked SCADA column becomes a machine, with the column as its code and name and its run hours from SCADA. Choose the department and type they share; you can edit any machine afterwards.</p>
+        <div class="form-grid">${fields.map(f => fieldHtml(f, null)).join("")}</div>
+        <h3>SCADA machines <button type="button" class="link-btn" data-tick="1">All</button> <button type="button" class="link-btn" data-tick="0">None</button></h3>
+        <div class="key-ticks">${unmapped.map(k => `
+          <label class="check-line"><input type="checkbox" data-scada-key="${escapeHtml(k.scadaKey)}" checked /> <span>${escapeHtml(k.scadaKey)} <span class="muted small">${fmt.hours(k.hours, 0)} h</span></span></label>`).join("")}
+        </div>`,
+      actions: [
+        { label: "Cancel" },
+        {
+          label: "Add machines", kind: "primary",
+          onClick: async dlg => {
+            const f = readForm(dlg);
+            const scadaKeys = [...dlg.querySelectorAll("[data-scada-key]:checked")].map(c => c.dataset.scadaKey);
+            const res = await api.mntPost("/machines/from-scada", {
+              departmentId:   Number(f.departmentId),
+              machineTypeId:  Number(f.machineTypeId),
+              machineGroupId: f.machineGroupId ? Number(f.machineGroupId) : null,
+              scadaKeys
+            });
+            showToast(res.message, "success");
+            mntMeta.invalidate();
+            meta = await mntMeta.get(true);
+            render();
+          }
+        }
+      ]
+    }).querySelectorAll("[data-tick]").forEach(b => b.addEventListener("click", () =>
+      b.closest(".modal").querySelectorAll("[data-scada-key]").forEach(c => { c.checked = b.dataset.tick === "1"; })));
   }
 
   function editDialog(e, row, preset) {
