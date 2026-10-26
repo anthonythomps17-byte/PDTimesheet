@@ -4393,10 +4393,10 @@ app.MapPost("/api/overtime/decide", async (OvertimeDecisionRequest request, Clai
     }
 
     // Approve. The TIME TYPE decides the ledger effect:
-    //   Credit Hours / Cover Shift → add to the credit bank (Earned)
+    //   Credit Hours               → add to the credit bank (Earned)
     //   Loss Hours                 → subtract from the credit bank (Taken)
     //   Pay Hours                  → to HR for payment (ApprovalType = Paid, no ledger)
-    //   eot / anything else        → recorded only, no ledger
+    //   Cover Shift / eot / other  → recorded only, no ledger (matches the legacy spreadsheet)
     entry.Status = "Approved";
     entry.ApprovedByUserId = approverId;
     entry.ApprovedAt = nowUtc;
@@ -4405,7 +4405,7 @@ app.MapPost("/api/overtime/decide", async (OvertimeDecisionRequest request, Clai
     entry.LastUpdatedAt = nowUtc;
 
     var tt = (entry.TimeType ?? "").Trim();
-    if (tt == "Credit Hours" || tt == "Cover Shift")
+    if (tt == "Credit Hours")
     {
         entry.ApprovalType = "Credit";
         db.CreditLedgerEntries.Add(new CreditLedgerEntry
