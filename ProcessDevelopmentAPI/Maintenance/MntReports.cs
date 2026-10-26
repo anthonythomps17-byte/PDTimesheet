@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Security.Claims;
 using Microsoft.EntityFrameworkCore;
 
 // ============================================================
@@ -14,15 +16,26 @@ using Microsoft.EntityFrameworkCore;
 // ============================================================
 
 public sealed record MntBoardDay(string Date, decimal CapMech, decimal CapElec, decimal CapMulti, decimal LoadMech, decimal LoadElec,
-    decimal Shortfall, decimal FreeMech, decimal FreeElec, decimal Tentative);
+    decimal Shortfall, decimal FreeMech, decimal FreeElec, decimal Tentative, int Apprentices);
 
+// One card per day of a job: Day 0..DayCount-1 (DayName e.g. "Oven"), with that day's hours.
+// PlannedDate is the card's day; StartDate the job's first day (what a move changes).
 public sealed record MntBoardCard(int PlanId, int MachineId, string Machine, string MachineName, string Type, string Department, string? Group,
     int TaskId, string Task, decimal MechHours, decimal ElecHours, string PlannedDate, string PlannedWeek, string? DueDate, string Status,
     bool AtRisk, bool LabourShort, string? BlockedReason, string? RescheduleReason, string? DelayReason, string? CompletedDate,
-    Dictionary<string, string> BlockedDays);
+    Dictionary<string, string> BlockedDays, int Day, int DayCount, string? DayName, string StartDate);
+
+// A one-off job on one day of the board
+public sealed record MntOneOffCard(int JobId, string Title, string Category, int? MachineId, string? Machine, string Date,
+    string StartDate, string EndDate, decimal MechHours, decimal ElecHours, string? Notes, string Status);
 
 public sealed record MntBoard(string Week, string Monday, string Sunday, string Today, string FilterText,
-    List<MntBoardDay> Days, List<MntBoardCard> Cards, List<MntBoardCard> Backlog, int PendingChanges);
+    List<MntBoardDay> Days, List<MntBoardCard> Cards, List<MntBoardCard> Backlog, int PendingChanges, List<MntOneOffCard> OneOffs);
+
+// The Engineering weekly maintenance plan (Saturday to Friday): each day's PM Maintenance entries
+// (planned jobs, one line per day of a job, then one-off PM jobs) and Planned Work entries
+public sealed record MntWeekGrid(string Saturday, string Friday, int WeekNo, string IssuedBy, DateTime IssuedAt, string FilterText,
+    List<string> Days, List<List<string>> Pm, List<List<string>> Planned);
 
 public sealed record MntAdhRow(int PlanId, string Machine, string Type, string Task, string PlannedWeek, string PlannedDate,
     string? CompletedDate, string Outcome, string? ReasonCode, string Reason, string? Notes, bool Mech, bool Elec);
@@ -49,35 +62,46 @@ public static class MntReports
         bool Shown(MntPlan p) => w.Machines.TryGetValue(p.MachineId, out var m) && f.Machine(m)
                                  && w.Tasks.TryGetValue(p.TaskId, out var t) && f.Task(t);
 
-        MntBoardCard Card(MntPlan p)
+        // A card for day i of a job (on its date). The first day's card carries the days the job can't
+        // be moved to start on, and why (greyed while dragging); later days move with it.
+        MntBoardCard Card(MntPlan p, int i)
         {
             var m = w.Machines[p.MachineId];
             var t = w.Tasks[p.TaskId];
-            // Days this job can't move to, and why (greyed while dragging)
+            var dates = MntJobDays.Dates(p);
+            var day = MntJobDays.Day(t, i);
             var blocked = new Dictionary<string, string>();
-            if (p.IsOpen)
+            if (p.IsOpen && i == 0)
                 foreach (var d in days)
                 {
                     if (d < today) { blocked[MntDates.Ymd(d)] = "in the past"; continue; }
-                    var check = w.RuleResolver.Check(m, d, p.PlanId);
-                    if (!check.Ok) blocked[MntDates.Ymd(d)] = string.Join("; ", check.Reasons);
+                    var at = MntSlots.At(w, m, t, d, p.PlanId);
+                    if (at.RuleProblem != null) blocked[MntDates.Ymd(d)] = at.RuleProblem;
                 }
             return new MntBoardCard(p.PlanId, m.MachineId, m.Code, m.Name, w.TypeName(m.MachineTypeId), w.DeptName(m.DepartmentId),
-                m.MachineGroupId != null ? w.GroupName(m.MachineGroupId.Value) : null, t.TaskId, t.Name, t.MechHours, t.ElecHours,
-                MntDates.Ymd(p.PlannedDate), p.PlannedWeek, p.DueDate.HasValue ? MntDates.Ymd(p.DueDate.Value) : null, p.Status,
+                m.MachineGroupId != null ? w.GroupName(m.MachineGroupId.Value) : null, t.TaskId, t.Name, day.MechHours, day.ElecHours,
+                MntDates.Ymd(dates[Math.Min(i, dates.Count - 1)]), p.PlannedWeek, p.DueDate.HasValue ? MntDates.Ymd(p.DueDate.Value) : null, p.Status,
                 p.AtRisk, p.LabourShort, p.BlockedReason, p.RescheduleReason, p.DelayReasonCode != null ? MntCodes.DelayText(p.DelayReasonCode) : null,
-                w.CompletedOn.TryGetValue(p.PlanId, out var c) ? MntDates.Ymd(c) : null, blocked);
+                w.CompletedOn.TryGetValue(p.PlanId, out var c) ? MntDates.Ymd(c) : null, blocked,
+                i, dates.Count, dates.Count > 1 ? MntJobDays.DayLabel(t, i) : null, MntDates.Ymd(p.PlannedDate));
         }
 
-        var cards = w.Plans
-            .Where(p => p.PlannedDate >= monday && p.PlannedDate <= sunday && (p.IsOpen || p.Status == "Done") && Shown(p))
-            .OrderBy(p => p.PlannedDate).ThenBy(p => w.MachineCode(p.MachineId))
-            .Select(Card).ToList();
+        // Every day of every job that falls in this week
+        IEnumerable<MntBoardCard> DayCards(MntPlan p, DateTime from, DateTime to) =>
+            MntJobDays.Dates(p).Select((d, i) => (d, i)).Where(x => x.d >= from && x.d <= to).Select(x => Card(p, x.i));
 
-        // Open jobs still sitting on a day before this week (missed / overdue)
+        var cards = w.Plans
+            .Where(p => (p.IsOpen || p.Status == "Done") && Shown(p))
+            .SelectMany(p => DayCards(p, monday, sunday))
+            .OrderBy(c => c.PlannedDate).ThenBy(c => c.Machine)
+            .ToList();
+
+        // Open jobs still sitting on a day before this week (missed / overdue): their first day
         var backlog = monday <= today
-            ? w.Plans.Where(p => p.IsOpen && p.PlannedDate < monday && Shown(p)).OrderBy(p => p.PlannedDate).Select(Card).ToList()
+            ? w.Plans.Where(p => p.IsOpen && p.PlannedDate < monday && Shown(p)).OrderBy(p => p.PlannedDate).Select(p => Card(p, 0)).ToList()
             : new List<MntBoardCard>();
+
+        var oneOffs = OneOffCards(w, monday, sunday);
 
         var dayRows = days.Select(d =>
         {
@@ -85,13 +109,61 @@ public static class MntReports
             var (bm, be) = w.Bookings.Load(d, site);
             return new MntBoardDay(MntDates.Ymd(d), cap.Mech.Capacity, cap.Elec.Capacity, cap.Multi.Capacity, bm, be,
                 cap.Shortfall(bm, be), cap.Free("Mech", bm, be), cap.Free("Elec", bm, be),
-                cap.Mech.Tentative + cap.Elec.Tentative + cap.Multi.Tentative);
+                cap.Mech.Tentative + cap.Elec.Tentative + cap.Multi.Tentative, cap.Apprentices);
         }).ToList();
 
         var pending = await db.MntPlanChanges.CountAsync(c => c.Status == "Pending");
         return new MntBoard(MntDates.IsoWeek(monday), MntDates.Ymd(monday), MntDates.Ymd(sunday), MntDates.Ymd(today),
-            f.Describe(w), dayRows, cards, backlog, pending);
+            f.Describe(w), dayRows, cards, backlog, pending, oneOffs);
     }
+
+    // Saturday on or before a date (the Engineering week runs Saturday to Friday)
+    public static DateTime Saturday(DateTime d) => d.Date.AddDays(-(((int)d.DayOfWeek + 1) % 7));
+
+    public static async Task<MntWeekGrid> WeekGrid(AppDbContext db, DateTime saturday, MntFilter f, string issuedBy)
+    {
+        var friday = saturday.AddDays(6);
+        var w = await MntWorld.Load(db, DateTime.Today, false, saturday, friday, planHistoryFrom: saturday.AddDays(-60));
+        var days = MntDates.Range(saturday, friday).ToList();
+        var pm = days.Select(_ => new List<string>()).ToList();
+        var planned = days.Select(_ => new List<string>()).ToList();
+
+        // "H23" for the standard service, "H23 Gearbox oil" for another task, "PC5 Oven Maintenance" for a day of a multi-day one
+        string Text(MntPlan p, int i)
+        {
+            var m = w.Machines[p.MachineId];
+            var t = w.Tasks[p.TaskId];
+            if (MntJobDays.Dates(p).Count > 1) return $"{m.Code} {MntJobDays.DayLabel(t, i)} {t.Name}";
+            return t.Name.Equals("Maintenance", StringComparison.OrdinalIgnoreCase) ? m.Code : $"{m.Code} {t.Name}";
+        }
+
+        foreach (var p in w.Plans.Where(p => (p.IsOpen || p.Status == "Done")
+                                             && w.Machines.TryGetValue(p.MachineId, out var m) && f.Machine(m)
+                                             && w.Tasks.TryGetValue(p.TaskId, out var t) && f.Task(t))
+                                 .OrderBy(p => w.MachineCode(p.MachineId)))
+        {
+            var dates = MntJobDays.Dates(p);
+            for (var i = 0; i < dates.Count; i++)
+                if (dates[i] >= saturday && dates[i] <= friday) pm[(dates[i] - saturday).Days].Add(Text(p, i));
+        }
+
+        foreach (var j in w.OneOffs.Where(j => j.MachineId == null || (w.Machines.TryGetValue(j.MachineId.Value, out var m) && f.Machine(m)))
+                                   .OrderBy(j => j.Title))
+            foreach (var d in MntJobDays.Dates(j).Where(d => d >= saturday && d <= friday))
+                (j.Category == "Planned" ? planned : pm)[(d - saturday).Days].Add(j.Title);
+
+        return new MntWeekGrid(MntDates.Ymd(saturday), MntDates.Ymd(friday), ISOWeek.GetWeekOfYear(saturday.AddDays(2)), issuedBy,
+            DateTime.Now, f.Describe(w), days.Select(MntDates.Ymd).ToList(), pm, planned);
+    }
+
+    // One-off jobs (not cancelled) as one card per day between from and to
+    static List<MntOneOffCard> OneOffCards(MntWorld w, DateTime from, DateTime to) =>
+        w.OneOffs
+            .SelectMany(j => MntJobDays.Dates(j).Where(d => d >= from && d <= to).Select(d => new MntOneOffCard(
+                j.JobId, j.Title, j.Category, j.MachineId, j.MachineId != null ? w.MachineCode(j.MachineId.Value) : null, MntDates.Ymd(d),
+                MntDates.Ymd(j.StartDate), MntDates.Ymd(j.EndDate), j.MechHours, j.ElecHours, j.Notes, j.Status)))
+            .OrderBy(c => c.Date).ThenBy(c => c.Category).ThenBy(c => c.Title)
+            .ToList();
 
     public static async Task<MntAdherence> Adherence(AppDbContext db, DateTime from, DateTime to, MntFilter f)
     {
@@ -177,6 +249,14 @@ public static partial class MntEndpoints
             var monday = MntDates.WeekMonday(week) ?? MntDates.Monday(DateTime.Today);
             var board = await MntReports.Board(db, monday, f);
             return Results.File(MntPdf.WeeklyPlan(board), "application/pdf", $"Maintenance_Plan_{board.Week}.pdf");
+        });
+
+        // The Engineering weekly maintenance plan, Saturday to Friday (start = any day in the week)
+        mnt.MapGet("/reports/week.pdf", async (DateTime? start, [AsParameters] MntFilter f, ClaimsPrincipal user, AppDbContext db) =>
+        {
+            var saturday = MntReports.Saturday(start ?? DateTime.Today);
+            var grid = await MntReports.WeekGrid(db, saturday, f, MntAuth.Name(user));
+            return Results.File(MntPdf.WeekGrid(grid), "application/pdf", $"Weekly_Maintenance_Plan_Wk{grid.WeekNo}_{saturday:yyyyMMdd}.pdf");
         });
 
         mnt.MapGet("/reports/adherence", async (DateTime? from, DateTime? to, [AsParameters] MntFilter f, AppDbContext db) =>

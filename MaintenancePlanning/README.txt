@@ -11,7 +11,11 @@ DEPLOY
    schema, its tables and views, the planner settings and four example shift
    patterns. Run it on the server that also hosts SCADA_LIVE; if SCADA_LIVE
    isn't there the SCADA views are created empty - re-run the script later.
-   Then run add_mnt_task_crew.sql the same way (crew size on tasks).
+   Then run add_mnt_task_crew.sql the same way (crew size on tasks), and
+   add_mnt_machine_hours_reset.sql (meters that show hours since service), and
+   add_mnt_shift_report_hours.sql (hours from SCADA's SHIFT_REPORT), and
+   add_mnt_multiday_oneoff.sql (tasks over several days, one-off jobs), and
+   add_mnt_apprentices.sql (apprentices).
 2. Deploy the API build as usual. New in appsettings (optional, defaults shown):
      "Maintenance": { "NightlyEnabled": true, "NightlyHour": 2 }
 3. Copy the MaintenancePlanning folder over the existing site.
@@ -35,6 +39,12 @@ FIRST-TIME SETUP (in this order)
 1. Setup > Departments, Groups, Machine types.
 2. Setup > Machines. Unmapped SCADA columns are listed at the top - click one
    to add it. A machine's SCADA column is its column in TOTAL_RUN_HOURS.
+   "SCADA shift report" takes RUN_HRS_LAST_MAINT (hours since maintenance) from
+   SCADA_LIVE.dbo.SHIFT_REPORT; its SCADA name is the MACHINE there (e.g. PC1,
+   R2). It resets in SCADA at each service, so last done is always 0 hours.
+   Machines not logged by SCADA take Manual meter readings. Tick "Meter shows
+   hours since service" when the figure goes back to 0 at each service: then
+   completing a service records a 0 h reading and the count starts again.
 3. Setup > Task library: interval in run hours and/or days, the % of interval to
    start planning at (default 90), Mech/Elec hours (total person-hours), Mech/Elec
    people needed at once (0 = don't check), checklist.
@@ -43,6 +53,24 @@ FIRST-TIME SETUP (in this order)
 5. Setup > Shift patterns and People (trade, pattern, % time for planned work).
 6. Due list: set "Last done" for each machine x task - the counter starts there.
 7. Due list or Plan board: Run planner.
+
+
+JOBS OVER SEVERAL DAYS, ONE-OFF JOBS, THE WEEKLY PLAN
+- A task can be "Done over" 2-5 days (Task library), each day named (e.g. Oven,
+  Twister) with its own Mech/Elec hours and crew. Day 1 goes where the planner
+  finds room; each later day on the next day the machine may come down (allowed
+  day, no blackout), and every day must pass the rules and have its labour.
+  The machine counts as down on every day; it's completed once. On the Plan
+  board each day has a card - drag the first day; the rest follow.
+- Plan board > Add one-off job: work that isn't in the task library
+  ("Workshop Pump Repairs", "Environ - RTO Heat recovery system") as PM
+  Maintenance or Planned Work, over one or more days, with an optional machine
+  (counts as down) and Mech/Elec hours per day (counted against labour).
+- Weekly plan (Sat-Fri): the Engineering Dept. sheet - Saturday to Friday, week
+  number of the Monday, issued by whoever downloads it. PM rows list each day's
+  jobs ("H23", "PC5 Oven Maintenance") then one-off PM jobs; Planned Work rows
+  the Planned Work jobs. Logos: put ngf-logo.png and nsg-logo.png in a Branding
+  folder in the API folder (otherwise they're drawn as text).
 
 
 HOW THE PLANNER DECIDES
@@ -62,6 +90,9 @@ HOW THE PLANNER DECIDES
   down rule must hold; any blackout blocks. Several jobs on one machine on the
   same day are allowed (one stop), and don't break a minimum-gap rule.
 - Multi-skilled people are a shared pool that covers whichever trade is short.
+- Apprentices (Setup > People, tick Apprentice) keep their shift pattern and
+  absences and are counted each day ("+ 2 apprentices"), but add no hours or
+  heads to the pool - the planner never relies on them.
 - Saving an absence re-checks the jobs in its dates. A day that's now short
   gives up jobs (most slack first). A job moves straight away if the next good
   day is in the same week; otherwise the move waits for approval in Plan board

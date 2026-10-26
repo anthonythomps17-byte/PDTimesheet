@@ -116,14 +116,27 @@ const reportsModule = (() => {
     const thisMonday = mondayOf(ymd(new Date()));
     mntModal.open({
       title: "Weekly maintenance plan PDF",
-      body: `<div class="form-grid"><label>Any day in the week <input name="day" type="date" value="${thisMonday}" /></label></div>
+      body: `<div class="form-grid">
+               <label>Any day in the week <input name="day" type="date" value="${thisMonday}" /></label>
+               <label>Layout
+                 <select name="layout">
+                   <option value="week">Engineering weekly plan (Saturday – Friday)</option>
+                   <option value="detail">Detailed plan with labour (Monday – Sunday)</option>
+                 </select></label>
+             </div>
              <p class="muted small">Uses the filters above.</p>`,
       actions: [
         { label: "Cancel" },
         {
           label: "Download", kind: "primary",
           onClick: async dlg => {
-            const week = isoWeek(readForm(dlg).day || thisMonday);
+            const f = readForm(dlg);
+            const day = f.day || thisMonday;
+            if (f.layout === "week") {
+              await downloadFile(`/api/mnt/reports/week.pdf${mntFilters.query({ start: day })}`, "Weekly_Maintenance_Plan.pdf");
+              return;
+            }
+            const week = isoWeek(day);
             await downloadFile(`/api/mnt/reports/plan.pdf${mntFilters.query({ week })}`, `Maintenance_Plan_${week}.pdf`);
           }
         }

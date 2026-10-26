@@ -1,4 +1,5 @@
 using System.Data;
+using System.Globalization;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 
@@ -31,6 +32,7 @@ public sealed class MntWorld
     public List<MntPlan>                    Plans    { get; init; } = new();   // open, plus recent others
     public Dictionary<int, DateTime>        CompletedOn { get; init; } = new();
     public Dictionary<int, MachineHours>    Hours    { get; init; } = new();
+    public List<MntOneOffJob>               OneOffs  { get; init; } = new();   // not cancelled, overlapping the labour dates
     public MntLabour                        Labour   { get; init; } = null!;
     public MntBookings                      Bookings { get; init; } = null!;
 
@@ -86,8 +88,12 @@ public sealed class MntWorld
             .ToListAsync();
 
         var tasks    = await db.MntTasks.AsNoTracking().ToDictionaryAsync(t => t.TaskId);
+        var oneOffs  = await db.MntOneOffJobs.AsNoTracking()
+            .Where(j => j.Status != "Cancelled" && j.StartDate <= labourTo && j.EndDate >= labourFrom)
+            .ToListAsync();
         var bookings = new MntBookings(machines, tasks, completedOn);
         foreach (var p in plans) bookings.Add(p);
+        foreach (var j in oneOffs) bookings.Add(j);
 
         return new MntWorld
         {
@@ -102,6 +108,7 @@ public sealed class MntWorld
             States      = await db.MntMachineTaskStates.AsNoTracking().ToListAsync(),
             Plans       = plans,
             CompletedOn = completedOn,
+            OneOffs     = oneOffs,
             Hours       = withHours ? await MntHoursReader.Load(db, machines.Values, settings, today) : new(),
             Labour      = new MntLabour(people, patterns, absences, additions, settings, today),
             Bookings    = bookings
@@ -111,7 +118,8 @@ public sealed class MntWorld
 
 // ============================================================
 // RUN HOURS — current reading from mnt.vw_MachineCurrentHours, run rate from the reading
-// RunRateDays ago (SCADA: TOTAL_RUN_HOURS; manual: ManualHourReadings).
+// RunRateDays ago (SCADA: TOTAL_RUN_HOURS; manual: ManualHourReadings), or for the SCADA shift
+// report the hours it rose by over those days.
 // ============================================================
 
 public static class MntHoursReader
@@ -159,6 +167,45 @@ WHERE s.DataId = (SELECT TOP (1) r.DATA_ID FROM SCADA_LIVE.dbo.TOTAL_RUN_HOURS r
             }
         }
 
+        // SCADA shift report: hours since maintenance, logged every ~45 min. Hours run over the window =
+        // the sum of the rises between rows, so a counter reset (a service) in between doesn't matter.
+        var shiftRate = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+        if (machines.Any(m => m.HoursSource == "ScadaShift"))
+        {
+            try
+            {
+                await db.Database.OpenConnectionAsync();
+                await using var cmd = db.Database.GetDbConnection().CreateCommand();
+                cmd.CommandText = @"
+SELECT x.MACHINE, SUM(CASE WHEN x.Rise > 0 THEN x.Rise ELSE 0 END), MIN(x.[DATE]), MAX(x.[DATE])
+FROM (SELECT s.MACHINE, s.[DATE],
+             s.RUN_HRS_LAST_MAINT - LAG(s.RUN_HRS_LAST_MAINT) OVER (PARTITION BY s.MACHINE ORDER BY s.DATA_ID) AS Rise
+      FROM SCADA_LIVE.dbo.SHIFT_REPORT s WITH (NOLOCK)
+      WHERE s.[DATE] >= @cutoff AND s.RUN_HRS_LAST_MAINT IS NOT NULL) x
+GROUP BY x.MACHINE";
+                var p = cmd.CreateParameter();
+                p.ParameterName = "@cutoff";
+                p.DbType = DbType.DateTime;
+                p.Value = cutoff;
+                cmd.Parameters.Add(p);
+                await using var reader = await cmd.ExecuteReaderAsync();
+                while (await reader.ReadAsync())
+                {
+                    if (reader.IsDBNull(0) || reader.IsDBNull(1)) continue;
+                    var days = (decimal)(reader.GetDateTime(3) - reader.GetDateTime(2)).TotalDays;
+                    if (days >= 1) shiftRate[reader.GetString(0)] = Math.Round(reader.GetDecimal(1) / days, 2);
+                }
+            }
+            catch (Exception)
+            {
+                // No SCADA on this server (test copies): current hours still come from the view
+            }
+            finally
+            {
+                await db.Database.CloseConnectionAsync();
+            }
+        }
+
         var manualIds = machines.Where(m => m.HoursSource == "Manual").Select(m => m.MachineId).ToList();
         var manual = manualIds.Count == 0
             ? new List<MntManualHourReading>()
@@ -174,7 +221,12 @@ WHERE s.DataId = (SELECT TOP (1) r.DATA_ID FROM SCADA_LIVE.dbo.TOTAL_RUN_HOURS r
                 then = s;
             else if (m.HoursSource == "Manual")
             {
-                var older = manual.Where(r => r.MachineId == m.MachineId && r.ReadingDate < cur.ReadingAt)
+                // An hours-since-service meter restarts at 0 after each service: only readings since then count
+                var since = m.HoursResetOnService
+                    ? manual.Where(r => r.MachineId == m.MachineId && r.Hours == 0 && r.ReadingDate <= cur.ReadingAt)
+                            .Select(r => r.ReadingDate).DefaultIfEmpty(DateTime.MinValue).Max()
+                    : DateTime.MinValue;
+                var older = manual.Where(r => r.MachineId == m.MachineId && r.ReadingDate < cur.ReadingAt && r.ReadingDate >= since)
                                   .OrderByDescending(r => r.ReadingDate).ToList();
                 var pick = older.FirstOrDefault(r => r.ReadingDate <= cur.ReadingAt!.Value.AddDays(-settings.RunRateDays))
                            ?? older.LastOrDefault();
@@ -182,7 +234,9 @@ WHERE s.DataId = (SELECT TOP (1) r.DATA_ID FROM SCADA_LIVE.dbo.TOTAL_RUN_HOURS r
             }
 
             decimal? rate = null;
-            if (then != null && cur.ReadingAt != null)
+            if (m.HoursSource == "ScadaShift" && m.ScadaKey != null && shiftRate.TryGetValue(m.ScadaKey, out var sr))
+                rate = sr;
+            else if (then != null && cur.ReadingAt != null)
             {
                 var days = (decimal)(cur.ReadingAt.Value - then.Value.At).TotalDays;
                 if (days >= 1 && cur.CurrentHours >= then.Value.Hours)
@@ -286,7 +340,79 @@ public static class MntDue
 }
 
 // ============================================================
-// BOOKINGS — open plans by day and by machine, kept up to date as the planner places jobs
+// JOB DAYS — a task done over several days (DaysJson: Oven one day, Twister the next) and the
+// dates a planned job takes (PlannedDate = day 1, ExtraDates = the rest). One-day tasks have one
+// day: the task's own Mech/Elec hours and people.
+// ============================================================
+
+public sealed record MntTaskDay(string? Name, decimal MechHours, decimal ElecHours, int MechPeople, int ElecPeople);
+
+public static class MntJobDays
+{
+    sealed class DayJson
+    {
+        public string? Name { get; set; }
+        public decimal MechHours { get; set; }
+        public decimal ElecHours { get; set; }
+        public int MechPeople { get; set; }
+        public int ElecPeople { get; set; }
+    }
+
+    static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+
+    public static List<MntTaskDay> Days(MntTask t)
+    {
+        if (!string.IsNullOrWhiteSpace(t.DaysJson))
+        {
+            try
+            {
+                var days = JsonSerializer.Deserialize<List<DayJson>>(t.DaysJson, Json);
+                if (days is { Count: > 1 })
+                    return days.Select(d => new MntTaskDay(string.IsNullOrWhiteSpace(d.Name) ? null : d.Name.Trim(),
+                        d.MechHours, d.ElecHours, d.MechPeople, d.ElecPeople)).ToList();
+            }
+            catch (JsonException) { }
+        }
+        return new() { new MntTaskDay(null, t.MechHours, t.ElecHours, t.MechPeople, t.ElecPeople) };
+    }
+
+    public static string? ToJson(IReadOnlyList<MntTaskDay> days) =>
+        days.Count < 2 ? null : JsonSerializer.Serialize(days.Select(d => new DayJson
+        {
+            Name = d.Name, MechHours = d.MechHours, ElecHours = d.ElecHours, MechPeople = d.MechPeople, ElecPeople = d.ElecPeople
+        }), Json);
+
+    // Day i of a task; a plan made before the task changed its days uses the last one
+    public static MntTaskDay Day(MntTask t, int i)
+    {
+        var days = Days(t);
+        return days[Math.Clamp(i, 0, days.Count - 1)];
+    }
+
+    public static string DayLabel(MntTask t, int i) => Day(t, i).Name ?? $"Day {i + 1}";
+
+    public static List<DateTime> Dates(MntPlan p)
+    {
+        var dates = new List<DateTime> { p.PlannedDate.Date };
+        if (!string.IsNullOrWhiteSpace(p.ExtraDates))
+            foreach (var s in p.ExtraDates.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                if (DateTime.TryParseExact(s, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d))
+                    dates.Add(d.Date);
+        return dates;
+    }
+
+    public static string? Extra(IEnumerable<DateTime> laterDays)
+    {
+        var list = laterDays.Select(MntDates.Ymd).ToList();
+        return list.Count == 0 ? null : string.Join(",", list);
+    }
+
+    public static IEnumerable<DateTime> Dates(MntOneOffJob j) => MntDates.Range(j.StartDate.Date, j.EndDate.Date);
+}
+
+// ============================================================
+// BOOKINGS — open plans (each of their days) and one-off jobs by day, and plans by machine,
+// kept up to date as the planner places jobs
 // ============================================================
 
 public sealed class MntBookings
@@ -294,7 +420,8 @@ public sealed class MntBookings
     readonly Dictionary<int, MntMachine> machines;
     readonly Dictionary<int, MntTask> tasks;
     readonly Dictionary<int, DateTime> completedOn;
-    readonly Dictionary<DateTime, List<MntPlan>> byDate = new();
+    readonly Dictionary<DateTime, List<(MntPlan Plan, int Day)>> byDate = new();
+    readonly Dictionary<DateTime, List<MntOneOffJob>> oneOffs = new();
     readonly Dictionary<int, List<MntPlan>> byMachine = new();
 
     public MntBookings(Dictionary<int, MntMachine> machines, Dictionary<int, MntTask> tasks, Dictionary<int, DateTime> completedOn)
@@ -308,8 +435,12 @@ public sealed class MntBookings
     {
         if (p.IsOpen)
         {
-            if (!byDate.TryGetValue(p.PlannedDate, out var day)) byDate[p.PlannedDate] = day = new();
-            day.Add(p);
+            var dates = MntJobDays.Dates(p);
+            for (var i = 0; i < dates.Count; i++)
+            {
+                if (!byDate.TryGetValue(dates[i], out var day)) byDate[dates[i]] = day = new();
+                day.Add((p, i));
+            }
         }
         if (p.IsOpen || p.Status == "Done")
         {
@@ -320,33 +451,63 @@ public sealed class MntBookings
 
     public void Remove(MntPlan p)
     {
-        if (byDate.TryGetValue(p.PlannedDate, out var day)) day.Remove(p);
+        foreach (var d in MntJobDays.Dates(p))
+            if (byDate.TryGetValue(d, out var day)) day.RemoveAll(x => ReferenceEquals(x.Plan, p));
         if (byMachine.TryGetValue(p.MachineId, out var list)) list.Remove(p);
     }
 
-    public IEnumerable<MntPlan> On(DateTime date, int? ignorePlanId = null) =>
-        byDate.TryGetValue(date, out var day) ? day.Where(p => ignorePlanId == null || p.PlanId != ignorePlanId) : Enumerable.Empty<MntPlan>();
+    // Planned one-off jobs take labour (and their machine) on each of their days
+    public void Add(MntOneOffJob j)
+    {
+        if (j.Status != "Planned") return;
+        foreach (var d in MntJobDays.Dates(j))
+        {
+            if (!oneOffs.TryGetValue(d, out var list)) oneOffs[d] = list = new();
+            list.Add(j);
+        }
+    }
 
-    public HashSet<int> MachinesDown(DateTime date, int? ignorePlanId = null) =>
-        On(date, ignorePlanId).Select(p => p.MachineId).ToHashSet();
+    // Planned jobs on a day, with which of their days it is (0 = first)
+    public IEnumerable<(MntPlan Plan, int Day)> Entries(DateTime date, int? ignorePlanId = null) =>
+        byDate.TryGetValue(date, out var day) ? day.Where(x => ignorePlanId == null || x.Plan.PlanId != ignorePlanId) : Enumerable.Empty<(MntPlan, int)>();
 
-    // Dates of other jobs on a machine (open: planned date; done: completed date)
+    public IEnumerable<MntPlan> On(DateTime date, int? ignorePlanId = null) => Entries(date, ignorePlanId).Select(x => x.Plan).Distinct();
+
+    public IEnumerable<MntOneOffJob> OneOffsOn(DateTime date) =>
+        oneOffs.TryGetValue(date, out var list) ? list : Enumerable.Empty<MntOneOffJob>();
+
+    public HashSet<int> MachinesDown(DateTime date, int? ignorePlanId = null)
+    {
+        var down = On(date, ignorePlanId).Select(p => p.MachineId).ToHashSet();
+        foreach (var j in OneOffsOn(date)) if (j.MachineId != null) down.Add(j.MachineId.Value);
+        return down;
+    }
+
+    // Dates of other jobs on a machine (open: every planned day; done: completed date)
     public IEnumerable<DateTime> JobDates(int machineId, int? ignorePlanId = null) =>
         byMachine.TryGetValue(machineId, out var list)
             ? list.Where(p => ignorePlanId == null || p.PlanId != ignorePlanId)
-                  .Select(p => p.Status == "Done" && completedOn.TryGetValue(p.PlanId, out var c) ? c : p.PlannedDate)
+                  .SelectMany(p => p.Status == "Done" && completedOn.TryGetValue(p.PlanId, out var c) ? new List<DateTime> { c } : MntJobDays.Dates(p))
             : Enumerable.Empty<DateTime>();
 
-    // Mech / Elec hours booked on a day, for machines on a site (null = every site)
+    // Mech / Elec hours booked on a day, for machines on a site (null = every site): each job's hours
+    // for that day of it, plus one-off jobs (no machine = any site)
     public (decimal Mech, decimal Elec) Load(DateTime date, string? site, int? ignorePlanId = null)
     {
         decimal m = 0, e = 0;
-        foreach (var p in On(date, ignorePlanId))
+        foreach (var (p, i) in Entries(date, ignorePlanId))
         {
             if (site != null && machines.TryGetValue(p.MachineId, out var mc) && !MntLabour.SameSite(mc.Site, site)) continue;
             if (!tasks.TryGetValue(p.TaskId, out var t)) continue;
-            m += t.MechHours;
-            e += t.ElecHours;
+            var day = MntJobDays.Day(t, i);
+            m += day.MechHours;
+            e += day.ElecHours;
+        }
+        foreach (var j in OneOffsOn(date))
+        {
+            if (site != null && j.MachineId != null && machines.TryGetValue(j.MachineId.Value, out var mc) && !MntLabour.SameSite(mc.Site, site)) continue;
+            m += j.MechHours;
+            e += j.ElecHours;
         }
         return (m, e);
     }
@@ -418,6 +579,12 @@ public sealed class MntRuleResolver
         var who = from.Count == 0 ? "default" : string.Join(", ", from.Select(ScopeName).Distinct());
         return $"{who} = {MntDates.MaskText(mask)} only";
     }
+
+    // The machine may come down that day at all: an allowed day with no blackout (a multi-day job's
+    // later days go on the next such day; Check then applies the rest of the rules)
+    public bool MayBeDown(MntMachine m, DateTime date) =>
+        (AllowedDays(m, date).Mask & MntDates.DayBit(date)) != 0
+        && !Matching(m).Any(r => r.RuleKind == "Blackout" && InRange(r, date));
 
     public MntRuleCheck Check(MntMachine m, DateTime date, int? ignorePlanId = null)
     {
@@ -495,6 +662,7 @@ public sealed class MntRuleResolver
 // Multi-skilled people form a shared pool that covers whichever trade is short.
 // People in: everyone with planned-work hours that day, plus one per addition (overtime, contractor,
 // cover) for someone not already counted — checked against a task's crew size (MechPeople/ElecPeople).
+// Apprentices are counted (Apprentices: rostered and not off, or on overtime) but add no hours or heads.
 // ============================================================
 
 public sealed class MntTradeCap
@@ -514,6 +682,7 @@ public sealed class MntDayCap
     public MntTradeCap Mech  { get; } = new();
     public MntTradeCap Elec  { get; } = new();
     public MntTradeCap Multi { get; } = new();
+    public int         Apprentices { get; set; }   // in that day, not in the labour pool
 
     public MntTradeCap For(string trade) => trade switch { "Elec" => Elec, "Multi" => Multi, _ => Mech };
 
@@ -653,7 +822,8 @@ public sealed class MntLabour
             if (Counts(abs)) absent = hours;
             else tentative = hours;
         }
-        var available = Math.Round((rostered - absent) * p.MaintenanceAllocationPct / 100m, 2);
+        // Apprentices are never available for planned work: they don't count as labour
+        var available = p.IsApprentice ? 0 : Math.Round((rostered - absent) * p.MaintenanceAllocationPct / 100m, 2);
         return new MntPersonDay(rostered, shift, abs, absent, tentative, available);
     }
 
@@ -669,6 +839,11 @@ public sealed class MntLabour
         {
             if (!SameSite(p.Site, site) || (personFilter != null && !personFilter(p))) continue;
             var pd = PersonDay(p, d);
+            if (p.IsApprentice)
+            {
+                if (pd.Rostered - pd.AbsentHours > 0 && inToday.Add(p.PersonId)) cap.Apprentices++;
+                continue;
+            }
             var t = cap.For(p.Trade);
             t.Rostered += pd.Rostered;
             t.Absent += pd.AbsentHours;
@@ -686,6 +861,12 @@ public sealed class MntLabour
             var person = a.PersonId != null && byId.TryGetValue(a.PersonId.Value, out var pp) ? pp : null;
             if (!SameSite(a.Site ?? person?.Site, site)) continue;
             if (personFilter != null && person != null && !personFilter(person)) continue;
+            if (person?.IsApprentice == true)
+            {
+                // An apprentice's overtime: counted as in that day, but still not labour
+                if (a.Hours > 0 && inToday.Add(person.PersonId)) cap.Apprentices++;
+                continue;
+            }
             cap.For(a.Trade).Additions += a.Hours;
             // A contractor/cover entry, or overtime by someone not otherwise in, is one more person
             if (a.Hours > 0 && (person == null || inToday.Add(person.PersonId))) cap.For(a.Trade).People++;
@@ -702,6 +883,7 @@ public sealed class MntLabour
 public sealed class MntSlotResult
 {
     public DateTime? Date { get; set; }
+    public string? ExtraDates { get; set; }   // a multi-day job's later days (MntPlan.ExtraDates)
     public Dictionary<string, int> Rejected { get; } = new();
 
     // Add another search's rejected days (e.g. before and after the due date)
@@ -722,21 +904,62 @@ public sealed class MntSlotResult
     }
 }
 
+// A job placed from a start date: its dates, and the first rule / labour problem on any of its days
+public sealed record MntJobAt(List<DateTime> Dates, string? RuleProblem, string? LabourProblem)
+{
+    public string? ExtraDates => MntJobDays.Extra(Dates.Skip(1));
+}
+
 public static class MntSlots
 {
-    public static string? LabourProblem(MntWorld w, MntMachine m, MntTask t, DateTime d, int? ignorePlanId = null)
+    // Labour for one day of a task on a date: crew size first, then hours against what's free
+    public static string? LabourProblem(MntWorld w, MntMachine m, MntTask t, DateTime d, int? ignorePlanId = null, int day = 0)
     {
-        if (t.MechHours <= 0 && t.ElecHours <= 0) return null;
+        var td = MntJobDays.Day(t, day);
+        if (td.MechHours <= 0 && td.ElecHours <= 0) return null;
         var cap = w.Labour.Day(d, m.Site);
-        var crew = cap.CrewShort(t.MechPeople, t.ElecPeople);
+        var crew = cap.CrewShort(td.MechPeople, td.ElecPeople);
         if (crew.Count > 0) return $"too few people ({string.Join("+", crew)})";
         var (bm, be) = w.Bookings.Load(d, m.Site, ignorePlanId);
-        var shortBy = cap.Shortfall(bm + t.MechHours, be + t.ElecHours);
+        var shortBy = cap.Shortfall(bm + td.MechHours, be + td.ElecHours);
         if (shortBy <= 0) return null;
         var trades = new List<string>();
-        if (t.MechHours > 0 && bm + t.MechHours > cap.Mech.Capacity) trades.Add("Mech");
-        if (t.ElecHours > 0 && be + t.ElecHours > cap.Elec.Capacity) trades.Add("Elec");
+        if (td.MechHours > 0 && bm + td.MechHours > cap.Mech.Capacity) trades.Add("Mech");
+        if (td.ElecHours > 0 && be + td.ElecHours > cap.Elec.Capacity) trades.Add("Elec");
         return $"labour short ({(trades.Count == 0 ? "Mech/Elec" : string.Join("+", trades))})";
+    }
+
+    // The job starting on `start`: day 1 on that date, each later day on the next date (within a week)
+    // the machine may come down — so a Friday oven day takes its twister day on Monday when weekends
+    // aren't allowed. Every day must then pass the full rules and have its own labour.
+    public static MntJobAt At(MntWorld w, MntMachine m, MntTask t, DateTime start, int? ignorePlanId = null)
+    {
+        var days = MntJobDays.Days(t);
+        var dates = new List<DateTime>();
+        string? rule = null, labour = null;
+        string Why(int i, string reason)
+        {
+            var key = reason.StartsWith("min gap") ? "min gap" : reason;
+            return days.Count < 2 ? key : $"{MntJobDays.DayLabel(t, i)}: {key}";
+        }
+
+        for (var i = 0; i < days.Count; i++)
+        {
+            var d = start.Date;
+            if (i > 0)
+            {
+                d = Enumerable.Range(1, 7).Select(k => dates[i - 1].AddDays(k)).FirstOrDefault(x => w.RuleResolver.MayBeDown(m, x));
+                if (d == default) { rule ??= Why(i, "no allowed day within a week"); break; }
+            }
+            dates.Add(d);
+            if (rule == null)
+            {
+                var check = w.RuleResolver.Check(m, d, ignorePlanId);
+                if (!check.Ok) rule = Why(i, check.Reasons[0]);
+            }
+            labour ??= LabourProblem(w, m, t, d, ignorePlanId, i) is { } problem ? Why(i, problem) : null;
+        }
+        return new MntJobAt(dates, rule, labour);
     }
 
     public static MntSlotResult Find(MntWorld w, MntMachine m, MntTask t, DateTime from, DateTime to, int? ignorePlanId = null)
@@ -744,20 +967,15 @@ public static class MntSlots
         var result = new MntSlotResult();
         for (var d = from.Date; d <= to.Date; d = d.AddDays(1))
         {
-            var rules = w.RuleResolver.Check(m, d, ignorePlanId);
-            if (!rules.Ok)
+            var at = At(w, m, t, d, ignorePlanId);
+            var problem = at.RuleProblem ?? at.LabourProblem;
+            if (problem != null)
             {
-                var key = rules.Reasons[0].StartsWith("min gap") ? "min gap" : rules.Reasons[0];
-                result.Rejected[key] = result.Rejected.GetValueOrDefault(key) + 1;
-                continue;
-            }
-            var labour = LabourProblem(w, m, t, d, ignorePlanId);
-            if (labour != null)
-            {
-                result.Rejected[labour] = result.Rejected.GetValueOrDefault(labour) + 1;
+                result.Rejected[problem] = result.Rejected.GetValueOrDefault(problem) + 1;
                 continue;
             }
             result.Date = d;
+            result.ExtraDates = at.ExtraDates;
             return result;
         }
         return result;

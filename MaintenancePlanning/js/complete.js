@@ -91,7 +91,13 @@ const completeModule = (() => {
 
           <h3>2. Hours and date</h3>
           <div class="form-grid">
-            ${usesHours ? `<label>Run hours at completion
+            ${usesHours && d.machine.hoursSource === "ScadaShift" ? `<label>Hours since last maintenance (SCADA)
+              <input name="hoursAtCompletion" type="number" step="0.1" min="0" inputmode="decimal" value="${d.currentHours ?? ""}" />
+              <small>For the record. Reset the counter in SCADA as usual – the hours here restart from 0 when you complete.</small></label>`
+            : usesHours && d.machine.hoursResetOnService ? `<label>Hours on the meter before the service
+              <input name="hoursAtCompletion" type="number" step="0.1" min="0" inputmode="decimal" value="${d.currentHours ?? ""}" />
+              <small>For the record. This meter shows hours since service, so the hours restart from 0 when you complete.</small></label>`
+            : usesHours ? `<label>Run hours at completion
               <input name="hoursAtCompletion" type="number" step="0.1" min="0" inputmode="decimal" value="${d.currentHours ?? ""}" />
               <small>${d.currentHours != null ? `From ${d.machine.hoursSource === "Scada" ? "SCADA" : "the last meter reading"}, ${fmt.dateTime(d.readingAt)}` : "No reading – enter the meter hours"}</small></label>` : ""}
             <label>Completed on <input name="completedDate" type="date" value="${today}" max="${today}" /></label>

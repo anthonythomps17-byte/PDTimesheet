@@ -43,6 +43,7 @@ public class MntMachine
     public string  HoursSource    { get; set; } = "None";   // Scada / Manual / None
     public string? ScadaKey       { get; set; }             // column in SCADA_LIVE.dbo.TOTAL_RUN_HOURS
     public bool    Active         { get; set; } = true;
+    public bool    HoursResetOnService { get; set; }        // manual meter shows hours since service: back to 0 when a service is done
 }
 
 public class MntRule
@@ -87,6 +88,7 @@ public class MntTask
     public decimal  ElecHours       { get; set; }
     public int      MechPeople      { get; set; }              // crew needed at once (0 = don't check)
     public int      ElecPeople      { get; set; }
+    public string?  DaysJson        { get; set; }              // 2+ days: [{name, mechHours, elecHours, mechPeople, elecPeople}, …]
     public string?  ChecklistJson   { get; set; }              // ["item", "item", …]
     public bool     Active          { get; set; } = true;
 }
@@ -126,6 +128,7 @@ public class MntLabourPerson
     public string?   Site                     { get; set; }
     public int?      ShiftPatternId           { get; set; }
     public int       MaintenanceAllocationPct { get; set; } = 100;
+    public bool      IsApprentice             { get; set; }          // counted each day, but not in the labour pool
     public bool      Active                   { get; set; } = true;
     public DateTime? StartDate                { get; set; }
     public DateTime? EndDate                  { get; set; }
@@ -167,7 +170,8 @@ public class MntPlan
     public int       PlanId                { get; set; }
     public int       MachineId             { get; set; }
     public int       TaskId                { get; set; }
-    public DateTime  PlannedDate           { get; set; }
+    public DateTime  PlannedDate           { get; set; }                // the job's first day
+    public string?   ExtraDates            { get; set; }                // 2nd, 3rd… days of a multi-day task: "yyyy-MM-dd,yyyy-MM-dd"
     public string    PlannedWeek           { get; set; } = "";   // ISO yyyy-ww of the FIRST planned date
     public DateTime? DueDate               { get; set; }
     public decimal?  HoursAtPlan           { get; set; }
@@ -185,6 +189,25 @@ public class MntPlan
     public DateTime? ModifiedAt            { get; set; }
 
     public bool IsOpen => Status is "Planned" or "Missed";
+}
+
+// Work added by hand to the plan (not from the task library): PM Maintenance or Planned Work
+public class MntOneOffJob
+{
+    public int       JobId      { get; set; }
+    public string    Title      { get; set; } = "";
+    public string    Category   { get; set; } = "PM";        // PM / Planned
+    public int?      MachineId  { get; set; }                // counts as down on its days when set
+    public DateTime  StartDate  { get; set; }
+    public DateTime  EndDate    { get; set; }                // inclusive
+    public decimal   MechHours  { get; set; }                // per day
+    public decimal   ElecHours  { get; set; }                // per day
+    public string?   Notes      { get; set; }
+    public string    Status     { get; set; } = "Planned";   // Planned / Done / Cancelled
+    public string?   CreatedBy  { get; set; }
+    public DateTime  CreatedAt  { get; set; } = DateTime.UtcNow;
+    public string?   ModifiedBy { get; set; }
+    public DateTime? ModifiedAt { get; set; }
 }
 
 public class MntCompletion
@@ -364,6 +387,7 @@ public static class MntModel
             e.ToTable("MaintenancePlan", "mnt");
             e.HasKey(x => x.PlanId);
             e.Property(x => x.PlannedDate).HasColumnType("date");
+            e.Property(x => x.ExtraDates).HasMaxLength(200);
             e.Property(x => x.PlannedWeek).HasMaxLength(7).IsFixedLength();
             e.Property(x => x.DueDate).HasColumnType("date");
             e.Property(x => x.HoursAtPlan).HasPrecision(12, 2);
@@ -401,6 +425,22 @@ public static class MntModel
             e.Property(x => x.Source).HasMaxLength(20);
             e.Property(x => x.CreatedBy).HasMaxLength(200);
             e.Property(x => x.DecidedBy).HasMaxLength(200);
+        });
+
+        mb.Entity<MntOneOffJob>(e =>
+        {
+            e.ToTable("OneOffJobs", "mnt");
+            e.HasKey(x => x.JobId);
+            e.Property(x => x.Title).HasMaxLength(200).IsRequired();
+            e.Property(x => x.Category).HasMaxLength(20);
+            e.Property(x => x.StartDate).HasColumnType("date");
+            e.Property(x => x.EndDate).HasColumnType("date");
+            e.Property(x => x.MechHours).HasPrecision(6, 2);
+            e.Property(x => x.ElecHours).HasPrecision(6, 2);
+            e.Property(x => x.Notes).HasMaxLength(500);
+            e.Property(x => x.Status).HasMaxLength(20);
+            e.Property(x => x.CreatedBy).HasMaxLength(200);
+            e.Property(x => x.ModifiedBy).HasMaxLength(200);
         });
 
         mb.Entity<MntCurrentHours>(e =>

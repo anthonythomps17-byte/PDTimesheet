@@ -165,7 +165,8 @@ public static class MntDates
 
 public static class MntCodes
 {
-    public static readonly string[] HoursSources  = { "Scada", "Manual", "None" };
+    // Scada: TOTAL_RUN_HOURS running total · ScadaShift: SHIFT_REPORT hours since maintenance
+    public static readonly string[] HoursSources  = { "Scada", "ScadaShift", "Manual", "None" };
     public static readonly string[] ScopeTypes    = { "Department", "Group", "Type", "Machine" };
     public static readonly string[] RuleKinds     = { "AllowedDays", "MaxConcurrentDown", "Blackout", "MinGapDays" };
     public static readonly string[] TriggerTypes  = { "Hours", "Calendar", "HoursOrCalendar" };

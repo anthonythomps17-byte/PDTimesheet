@@ -24,7 +24,7 @@ public static partial class MntEndpoints
                 {
                     p.PersonId, p.Name, p.Trade, p.Site, p.ShiftPatternId,
                     shiftPattern = p.ShiftPatternId != null && patterns.TryGetValue(p.ShiftPatternId.Value, out var n) ? n : null,
-                    p.MaintenanceAllocationPct, p.Active,
+                    p.MaintenanceAllocationPct, p.IsApprentice, p.Active,
                     startDate = p.StartDate.HasValue ? MntDates.Ymd(p.StartDate.Value) : null,
                     endDate   = p.EndDate.HasValue ? MntDates.Ymd(p.EndDate.Value) : null
                 }));
@@ -176,7 +176,7 @@ public static partial class MntEndpoints
 
             var rows = people.Select(p => new
             {
-                p.PersonId, p.Name, p.Trade, p.Site, p.MaintenanceAllocationPct,
+                p.PersonId, p.Name, p.Trade, p.Site, p.MaintenanceAllocationPct, p.IsApprentice,
                 cells = days.Select(d =>
                 {
                     var pd = w.Labour.PersonDay(p, d);
@@ -204,6 +204,7 @@ public static partial class MntEndpoints
                     mech  = TradeTotals(cap.Mech),
                     elec  = TradeTotals(cap.Elec),
                     multi = TradeTotals(cap.Multi),
+                    apprentices = cap.Apprentices,
                     load  = new { mech = bm, elec = be },
                     shortfall = cap.Shortfall(bm, be),
                     freeMech  = cap.Free("Mech", bm, be),
@@ -275,12 +276,13 @@ public static partial class MntEndpoints
         var row = id == null ? new MntLabourPerson() : await db.MntLabourPeople.FindAsync(id.Value);
         if (row == null) return NotFound("Person");
         var lessLabour = id != null && (r.MaintenanceAllocationPct < row.MaintenanceAllocationPct || r.ShiftPatternId != row.ShiftPatternId
-                                        || !r.Active || r.EndDate != null || trade != row.Trade);
+                                        || !r.Active || r.EndDate != null || trade != row.Trade || (r.IsApprentice && !row.IsApprentice));
         row.Name = name;
         row.Trade = trade;
         row.Site = Clean(r.Site, 100);
         row.ShiftPatternId = r.ShiftPatternId;
         row.MaintenanceAllocationPct = r.MaintenanceAllocationPct;
+        row.IsApprentice = r.IsApprentice;
         row.Active = r.Active;
         row.StartDate = r.StartDate?.Date;
         row.EndDate = r.EndDate?.Date;
@@ -401,6 +403,7 @@ public class MntPersonRequest
     public string?   Site                     { get; set; }
     public int?      ShiftPatternId           { get; set; }
     public int       MaintenanceAllocationPct { get; set; } = 100;
+    public bool      IsApprentice             { get; set; }   // counted, but not in the labour pool
     public bool      Active                   { get; set; } = true;
     public DateTime? StartDate                { get; set; }
     public DateTime? EndDate                  { get; set; }

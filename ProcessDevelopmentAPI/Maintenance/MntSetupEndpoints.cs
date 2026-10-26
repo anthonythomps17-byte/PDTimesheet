@@ -18,6 +18,7 @@ public static partial class MntEndpoints
         MapHours(mnt);
         MapLabour(mnt);
         MapPlan(mnt);
+        MapOneOffs(mnt);
         MapReports(mnt);
     }
 
@@ -271,17 +272,19 @@ public static partial class MntEndpoints
         if (r.MachineGroupId != null && !await db.MntMachineGroups.AnyAsync(g => g.MachineGroupId == r.MachineGroupId && g.DepartmentId == r.DepartmentId))
             return Bad("That group isn't in the machine's department.");
         var source = MntCodes.HoursSources.FirstOrDefault(s => s.Equals(r.HoursSource ?? "", StringComparison.OrdinalIgnoreCase));
-        if (source == null) return Bad("Hours source must be Scada, Manual or None.");
+        if (source == null) return Bad("Hours source must be Scada, ScadaShift, Manual or None.");
+        var fromScada = source is "Scada" or "ScadaShift";
         var scadaKey = Clean(r.ScadaKey, 128);
         if (source == "Scada" && scadaKey == null) return Bad("Enter the machine's SCADA column (e.g. H12).");
+        if (source == "ScadaShift" && scadaKey == null) return Bad("Enter the machine's name in SCADA's shift report (e.g. PC1 or R2).");
 
         var row = id == null ? new MntMachine() : await db.MntMachines.FindAsync(id.Value);
         if (row == null) return NotFound("Machine");
         if (await db.MntMachines.AnyAsync(m => m.Code == code && m.MachineId != row.MachineId))
             return Bad($"Machine code {code} is already used.");
-        if (scadaKey != null && source == "Scada"
-            && await db.MntMachines.AnyAsync(m => m.ScadaKey == scadaKey && m.HoursSource == "Scada" && m.MachineId != row.MachineId))
-            return Bad($"SCADA column {scadaKey} is already mapped to another machine.");
+        if (scadaKey != null && fromScada
+            && await db.MntMachines.AnyAsync(m => m.ScadaKey == scadaKey && m.HoursSource == source && m.MachineId != row.MachineId))
+            return Bad($"SCADA {(source == "Scada" ? "column" : "machine")} {scadaKey} is already mapped to another machine.");
         if (id != null && row.MachineTypeId != r.MachineTypeId && await db.MntPlans.AnyAsync(p => p.MachineId == id && (p.Status == "Planned" || p.Status == "Missed")))
             return Bad("This machine has open planned jobs – complete or cancel them before changing its type.");
 
@@ -291,10 +294,16 @@ public static partial class MntEndpoints
         row.DepartmentId = r.DepartmentId;
         row.MachineGroupId = r.MachineGroupId;
         row.Site = Clean(r.Site, 100) ?? dept.Site;
+        var nowShift = source == "ScadaShift" && row.HoursSource != "ScadaShift";
         row.HoursSource = source;
-        row.ScadaKey = source == "Scada" ? scadaKey : null;
+        row.ScadaKey = fromScada ? scadaKey : null;
+        row.HoursResetOnService = source == "Manual" && r.HoursResetOnService;
         row.Active = r.Active;
         if (id == null) db.MntMachines.Add(row);
+        // Shift-report hours already count from the last maintenance, so last done is 0 hours
+        if (nowShift && id != null)
+            foreach (var s in await db.MntMachineTaskStates.Where(s => s.MachineId == id).ToListAsync())
+                s.LastDoneHours = 0;
         await db.SaveChangesAsync();
         await MntPlanner.EnsureStates(db);
         return Results.Ok(new { success = true, message = "Machine saved.", item = row });
@@ -303,7 +312,9 @@ public static partial class MntEndpoints
     static object TaskView(MntTask t) => new
     {
         t.TaskId, t.MachineTypeId, t.Name, t.Description, t.TriggerType, t.IntervalHours, t.IntervalDays,
-        t.DueThresholdPct, t.MechHours, t.ElecHours, t.MechPeople, t.ElecPeople, checklist = Checklist(t.ChecklistJson), t.Active
+        t.DueThresholdPct, t.MechHours, t.ElecHours, t.MechPeople, t.ElecPeople,
+        days = t.DaysJson != null ? MntJobDays.Days(t) : null,
+        checklist = Checklist(t.ChecklistJson), t.Active
     };
 
     public static List<string> Checklist(string? json)
@@ -329,6 +340,25 @@ public static partial class MntEndpoints
         if (r.MechPeople > 0 && r.MechHours <= 0) return Bad("Enter the Mech hours the crew needs (people × hours each).");
         if (r.ElecPeople > 0 && r.ElecHours <= 0) return Bad("Enter the Elec hours the crew needs (people × hours each).");
 
+        // Done over several days (e.g. Oven, then Twister): each day its own labour; the task's
+        // hours become the totals and its people the largest crew
+        List<MntTaskDay>? days = null;
+        if (r.Days is { Count: > 1 })
+        {
+            if (r.Days.Count > 5) return Bad("A task can run over at most 5 days.");
+            days = new();
+            foreach (var (d, i) in r.Days.Select((d, i) => (d, i)))
+            {
+                var dayName = Clean(d.Name, 40);
+                if (dayName == null) return Bad($"Name day {i + 1} (e.g. Oven, Twister).");
+                if (d.MechHours is < 0 or > 999 || d.ElecHours is < 0 or > 999) return Bad($"{dayName}: Mech and Elec hours must be between 0 and 999.");
+                if (d.MechPeople is < 0 or > 20 || d.ElecPeople is < 0 or > 20) return Bad($"{dayName}: people must be between 0 and 20.");
+                if (d.MechPeople > 0 && d.MechHours <= 0) return Bad($"{dayName}: enter the Mech hours the crew needs.");
+                if (d.ElecPeople > 0 && d.ElecHours <= 0) return Bad($"{dayName}: enter the Elec hours the crew needs.");
+                days.Add(new MntTaskDay(dayName, d.MechHours, d.ElecHours, d.MechPeople, d.ElecPeople));
+            }
+        }
+
         var row = id == null ? new MntTask() : await db.MntTasks.FindAsync(id.Value);
         if (row == null) return NotFound("Task");
         if (id != null && row.MachineTypeId != r.MachineTypeId && await db.MntPlans.AnyAsync(p => p.TaskId == id))
@@ -342,10 +372,11 @@ public static partial class MntEndpoints
         row.IntervalHours = trigger == "Calendar" ? null : r.IntervalHours;
         row.IntervalDays = trigger == "Hours" ? null : r.IntervalDays;
         row.DueThresholdPct = r.DueThresholdPct;
-        row.MechHours = r.MechHours;
-        row.ElecHours = r.ElecHours;
-        row.MechPeople = r.MechPeople;
-        row.ElecPeople = r.ElecPeople;
+        row.MechHours = days?.Sum(d => d.MechHours) ?? r.MechHours;
+        row.ElecHours = days?.Sum(d => d.ElecHours) ?? r.ElecHours;
+        row.MechPeople = days?.Max(d => d.MechPeople) ?? r.MechPeople;
+        row.ElecPeople = days?.Max(d => d.ElecPeople) ?? r.ElecPeople;
+        row.DaysJson = days != null ? MntJobDays.ToJson(days) : null;
         row.ChecklistJson = checklist.Count == 0 ? null : JsonSerializer.Serialize(checklist);
         row.Active = r.Active;
         if (id == null) db.MntTasks.Add(row);
@@ -606,6 +637,16 @@ public class MntMachineRequest
     public string? HoursSource    { get; set; }
     public string? ScadaKey       { get; set; }
     public bool    Active         { get; set; } = true;
+    public bool    HoursResetOnService { get; set; }   // manual meter only: shows hours since service
+}
+
+public class MntTaskDayRequest
+{
+    public string? Name       { get; set; }
+    public decimal MechHours  { get; set; }
+    public decimal ElecHours  { get; set; }
+    public int     MechPeople { get; set; }
+    public int     ElecPeople { get; set; }
 }
 
 public class MntMachinesFromScadaRequest
@@ -629,6 +670,7 @@ public class MntTaskRequest
     public decimal       ElecHours       { get; set; }
     public int           MechPeople      { get; set; }   // crew needed at once (0 = don't check)
     public int           ElecPeople      { get; set; }
+    public List<MntTaskDayRequest>? Days { get; set; }   // 2+ days (e.g. Oven, Twister); null or one = a one-day task
     public List<string>? Checklist       { get; set; }
     public bool          Active          { get; set; } = true;
 }

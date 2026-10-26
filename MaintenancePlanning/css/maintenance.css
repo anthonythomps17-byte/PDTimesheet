@@ -217,6 +217,7 @@ ul.plain { margin: 0; padding-left: 18px; }
 .lb-num { font-variant-numeric: tabular-nums; }
 .short-note { color: var(--red); font-weight: 800; font-size: 12px; }
 .tentative-note { color: var(--blue); font-size: 11px; border: 1px dashed #93c5fd; border-radius: 8px; padding: 1px 5px; }
+.apprentice-note { color: var(--muted); font-size: 11px; }
 .day-cards { display: grid; gap: 6px; }
 .day-empty { color: #cbd5e1; text-align: center; padding: 10px 0; }
 .plan-card {
@@ -227,6 +228,16 @@ ul.plain { margin: 0; padding-left: 18px; }
 .plan-card:hover { box-shadow: 0 4px 12px rgba(15, 23, 42, .10); }
 .plan-card.risk, .plan-card.missed { border-left-color: var(--red); }
 .plan-card.done { border-left-color: var(--green); opacity: .75; }
+.plan-card.later-day { border-left-style: dashed; background: var(--surface-soft); }
+.oneoff-card {
+  background: #faf5ff; border: 1px solid #e9d5ff; border-left: 4px solid var(--purple);
+  border-radius: 12px; padding: 7px 8px; font-size: 13px; cursor: pointer;
+}
+.oneoff-card.planned-work { background: #fffbeb; border-color: #fde68a; border-left-color: var(--amber); }
+.oneoff-card.done { opacity: .7; }
+.oneoff-card:hover { box-shadow: 0 4px 12px rgba(15, 23, 42, .10); }
+.oneoff-tag { font-size: 10px; font-weight: 900; text-transform: uppercase; color: var(--purple) !important; }
+.oneoff-card.planned-work .oneoff-tag { color: #92400e !important; }
 .pc-top { display: flex; justify-content: space-between; gap: 6px; }
 .pc-top span, .pc-meta { color: var(--muted); font-size: 11px; }
 .pc-task { margin: 2px 0; }

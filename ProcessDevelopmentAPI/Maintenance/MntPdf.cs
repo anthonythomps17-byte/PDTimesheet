@@ -135,6 +135,126 @@ public static class MntPdf
         }).GeneratePdf();
     }
 
+    // ── Engineering weekly maintenance plan (Saturday to Friday) ──────────────
+    // Laid out like the Engineering Dept. sheet: logo / title / logo band, issue details, then a
+    // grid of PM Maintenance and Planned Work by day. Logos come from Branding/ngf-logo.png and
+    // Branding/nsg-logo.png next to the API when present, otherwise they're drawn as text.
+
+    const string Band = "#29a9e1", Rule = "#000000", GridHead = "#bfbfbf";
+
+    static string? Logo(string file) =>
+        new[] { AppContext.BaseDirectory, Directory.GetCurrentDirectory() }
+            .Select(dir => Path.Combine(dir, "Branding", file))
+            .FirstOrDefault(File.Exists);
+
+    static string Ordinal(int day) => (day % 100) switch
+    {
+        11 or 12 or 13 => "th",
+        _ => (day % 10) switch { 1 => "st", 2 => "nd", 3 => "rd", _ => "th" }
+    };
+
+    public static byte[] WeekGrid(MntWeekGrid g)
+    {
+        var saturday = D(g.Saturday);
+        var pmRows = Math.Max(3, g.Pm.Max(d => d.Count));
+        var plannedRows = Math.Max(2, g.Planned.Max(d => d.Count));
+
+        return Document.Create(doc =>
+        {
+            doc.Page(page =>
+            {
+                page.Size(PageSizes.A4.Landscape());
+                page.Margin(22);
+                page.DefaultTextStyle(x => x.FontSize(9).FontColor(Ink));
+
+                page.Content().Column(col =>
+                {
+                    // Logo | Engineering Dept. / Weekly Maintenance Plan | logo
+                    col.Item().Border(1).BorderColor(Rule).Table(table =>
+                    {
+                        table.ColumnsDefinition(c => { c.RelativeColumn(1.4f); c.RelativeColumn(6); c.RelativeColumn(1.4f); });
+
+                        void LogoCell(string file, string text, string sub)
+                        {
+                            var cell = table.Cell().BorderRight(file.StartsWith("ngf") ? 1 : 0).BorderLeft(file.StartsWith("nsg") ? 1 : 0)
+                                .BorderColor(Rule).Height(62).Padding(6).AlignCenter().AlignMiddle();
+                            var path = Logo(file);
+                            if (path != null) { cell.Image(path).FitArea(); return; }
+                            cell.Column(c =>
+                            {
+                                c.Item().AlignCenter().Text(text).FontSize(24).Bold().Italic().FontColor(Band);
+                                if (sub != "") c.Item().AlignCenter().Text(sub).FontSize(8).Bold().FontColor(Band);
+                            });
+                        }
+
+                        LogoCell("ngf-logo.png", "NGF", "");
+                        table.Cell().Background(Band).Height(62).AlignCenter().AlignMiddle().Column(c =>
+                        {
+                            c.Item().AlignCenter().Text("Engineering Dept.").FontSize(24).Bold().FontColor("#404040");
+                            c.Item().AlignCenter().Text("Weekly Maintenance Plan").FontSize(13).Bold().FontColor("#ffffff");
+                        });
+                        LogoCell("nsg-logo.png", "NSG", "GROUP");
+                    });
+
+                    // Date/Time | Issued by | Week Commencing | Week No
+                    col.Item().PaddingTop(8).PaddingHorizontal(0).Border(1).BorderColor(Rule).Table(table =>
+                    {
+                        table.ColumnsDefinition(c => { c.RelativeColumn(1.5f); c.RelativeColumn(4.6f); c.RelativeColumn(2.3f); c.RelativeColumn(1.6f); });
+                        foreach (var label in new[] { "Date/Time:", "Issued by:", "Week Commencing:", "Week No:" })
+                            table.Cell().BorderBottom(1).BorderRight(label == "Week No:" ? 0 : 1).BorderColor(Rule).Padding(4).Text(label).Bold();
+                        foreach (var (value, last) in new[] { (g.IssuedAt.ToString("dd/MM/yyyy HH:mm", Gb), false), (g.IssuedBy, false),
+                                                              (saturday.ToString("dd/MM/yyyy", Gb), false), (g.WeekNo.ToString(), true) })
+                            table.Cell().BorderRight(last ? 0 : 1).BorderColor(Rule).Padding(4)
+                                .Text(value).FontSize(last ? 14 : 10);
+                    });
+
+                    if (g.FilterText != "All machines")
+                        col.Item().PaddingTop(3).Text(g.FilterText).FontSize(7.5f).FontColor(Grey);
+
+                    // Activity | Saturday 24th … Friday 30th
+                    void Grid(string activity, List<List<string>> byDay, int rows, bool header)
+                    {
+                        col.Item().PaddingTop(12).Border(1).BorderColor(Rule).Table(table =>
+                        {
+                            table.ColumnsDefinition(c =>
+                            {
+                                c.RelativeColumn(1.25f);
+                                c.RelativeColumn(1f); c.RelativeColumn(1f);           // Sat, Sun
+                                for (var i = 0; i < 5; i++) c.RelativeColumn(1.7f);   // Mon–Fri
+                            });
+
+                            if (header)
+                            {
+                                table.Cell().Background(GridHead).Border(0.75f).BorderColor(Rule).Padding(4).AlignCenter().AlignMiddle()
+                                    .Text("Activity").Bold().FontSize(10);
+                                foreach (var day in g.Days.Select(D))
+                                    table.Cell().Background(GridHead).Border(0.75f).BorderColor(Rule).Padding(4).AlignCenter().AlignMiddle().Text(t =>
+                                    {
+                                        t.Span($"{day.ToString("dddd", Gb)} {day.Day}").Bold().FontSize(10);
+                                        t.Span(Ordinal(day.Day)).Bold().FontSize(10).Superscript();
+                                    });
+                            }
+
+                            for (var r = 0; r < rows; r++)
+                            {
+                                table.Cell().Border(0.75f).BorderColor(Rule).MinHeight(30).Padding(3).AlignCenter().AlignMiddle()
+                                    .Text(activity).FontSize(8.5f);
+                                foreach (var entries in byDay)
+                                    table.Cell().Border(0.75f).BorderColor(Rule).MinHeight(30).Padding(3).AlignCenter().AlignMiddle()
+                                        .Text(r < entries.Count ? entries[r] : "").FontSize(10);
+                            }
+                        });
+                    }
+
+                    Grid("PM Maintenance", g.Pm, pmRows, header: true);
+                    Grid("Planned Work", g.Planned, plannedRows, header: false);
+                });
+
+                Footer(page);
+            });
+        }).GeneratePdf();
+    }
+
     static void JobTable(IContainer container, List<MntBoardCard> jobs, bool showDate)
     {
         container.Table(table =>
@@ -166,7 +286,7 @@ public static class MntPdf
                 if (showDate) Cell().Text(Day(c.PlannedDate));
                 Cell().Text(c.Machine).Bold();
                 Cell().Text(c.Type);
-                Cell().Text(c.Task);
+                Cell().Text(c.DayName != null ? $"{c.Task} – {c.DayName} ({c.Day + 1}/{c.DayCount})" : c.Task);
                 Cell().AlignRight().Text(H(c.MechHours));
                 Cell().AlignRight().Text(H(c.ElecHours));
                 Cell().Text(c.DueDate != null ? Day(c.DueDate) : "–");

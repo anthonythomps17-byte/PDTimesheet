@@ -49,7 +49,7 @@ const labourModule = (() => {
       cell.shift && !off ? `${cell.shift} ${fmt.hours(cell.rostered)} h` : "Not rostered",
       cell.absenceType ? `${TYPE_LABEL[cell.absenceType] || cell.absenceType}${cell.tentative ? " (requested)" : ""}${half ? ` – ${cell.portion}` : ""}${cell.openEnded ? " – still off" : ""}` : "",
       cell.additions ? `+${fmt.hours(cell.additions)} h extra` : "",
-      `${fmt.hours(cell.available)} h for planned work`
+      person.isApprentice ? "Apprentice – not in the labour pool" : `${fmt.hours(cell.available)} h for planned work`
     ].filter(Boolean).join("\n");
     return `
       <td class="lab-cell ${off ? "off" : ""} ${absClass(cell)} ${cell.openEnded ? "open-ended" : ""} ${cell.date === data.today ? "today" : ""}"
@@ -70,7 +70,8 @@ const labourModule = (() => {
       ${row("Elec available / planned", x => `${fmt.hours(x.elec.capacity)} / ${fmt.hours(x.load.elec)}`,
             x => x.shortfall > 0 && x.load.elec > x.elec.capacity ? "short" : "")}
       ${t.some(x => x.multi.capacity > 0) ? row("Multi-skilled cover", x => fmt.hours(x.multi.capacity)) : ""}
-      ${row("Short by", x => x.shortfall > 0 ? fmt.hours(x.shortfall) : "", x => x.shortfall > 0 ? "short" : "")}`;
+      ${row("Short by", x => x.shortfall > 0 ? fmt.hours(x.shortfall) : "", x => x.shortfall > 0 ? "short" : "")}
+      ${data.people.some(p => p.isApprentice) ? row("Apprentices in (not labour)", x => x.apprentices || "") : ""}`;
   }
 
   function render() {
@@ -83,13 +84,17 @@ const labourModule = (() => {
       ? `${fmt.day(from)} – ${fmt.day(to)}`
       : new Date(`${from}T00:00:00`).toLocaleDateString("en-GB", { month: "long", year: "numeric" });
 
-    const body = trades.map(([trade, name]) => {
-      const people = data.people.filter(p => p.trade === trade);
+    // Labour by trade, then apprentices on their own (shown and counted, but not in the pool)
+    const groups = [
+      ...trades.map(([trade, name]) => [name, data.people.filter(p => p.trade === trade && !p.isApprentice)]),
+      ["Apprentices – not in the labour pool", data.people.filter(p => p.isApprentice)]
+    ];
+    const body = groups.map(([name, people]) => {
       if (!people.length) return "";
       return `<tr class="lab-group"><th colspan="${days.length + 1}">${name}</th></tr>` +
         people.map(p => `
-          <tr>
-            <th class="lab-person">${escapeHtml(p.name)}<small>${p.maintenanceAllocationPct}% planned work${p.site ? ` · ${escapeHtml(p.site)}` : ""}</small></th>
+          <tr class="${p.isApprentice ? "apprentice" : ""}">
+            <th class="lab-person">${escapeHtml(p.name)}<small>${p.isApprentice ? `${escapeHtml(p.trade)} apprentice` : `${p.maintenanceAllocationPct}% planned work`}${p.site ? ` · ${escapeHtml(p.site)}` : ""}</small></th>
             ${p.cells.map(c => cellHtml(p, c)).join("")}
           </tr>`).join("");
     }).join("");

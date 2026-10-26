@@ -23,6 +23,27 @@ const setupModule = (() => {
         break;
       case "checkbox":
         return `<label class="check-line ${f.span ? "span-2" : ""}" data-field="${f.name}"><input type="checkbox" ${attrs} ${value ? "checked" : ""} /> <span>${escapeHtml(f.label)}</span></label>`;
+      case "days": {
+        // One row per day of a multi-day task (rows past the chosen number of days are hidden)
+        const days = value || [];
+        const num = (n, v, step, max) => `<input name="${n}" type="number" min="0" ${max ? `max="${max}"` : ""} step="${step}" value="${v ?? 0}" />`;
+        return `<div class="span-2 days-editor" data-field="${f.name}">
+          <span class="field-label">${escapeHtml(f.label)}</span>
+          <table class="mnt-table compact">
+            <thead><tr><th>Day</th><th>Name</th><th>Mech h</th><th>Mech people</th><th>Elec h</th><th>Elec people</th></tr></thead>
+            <tbody>${[0, 1, 2, 3, 4].map(i => `
+              <tr data-day-row="${i}">
+                <td>${i + 1}</td>
+                <td><input name="dayName_${i}" maxlength="40" value="${escapeHtml(days[i]?.name || "")}" placeholder="${["e.g. Oven", "e.g. Twister", "", "", ""][i]}" /></td>
+                <td>${num(`dayMech_${i}`, days[i]?.mechHours, 0.25)}</td>
+                <td>${num(`dayMechPeople_${i}`, days[i]?.mechPeople, 1, 20)}</td>
+                <td>${num(`dayElec_${i}`, days[i]?.elecHours, 0.25)}</td>
+                <td>${num(`dayElecPeople_${i}`, days[i]?.elecPeople, 1, 20)}</td>
+              </tr>`).join("")}</tbody>
+          </table>
+          ${f.hint ? `<small>${escapeHtml(f.hint)}</small>` : ""}
+        </div>`;
+      }
       case "textarea":
         input = `<textarea ${attrs} rows="${f.rows || 4}">${escapeHtml(value ?? "")}</textarea>`;
         break;
@@ -69,7 +90,11 @@ const setupModule = (() => {
       columns: [
         ["Code", r => `<strong>${escapeHtml(r.code)}</strong>`], ["Name", r => escapeHtml(r.name)],
         ["Type", r => escapeHtml(mntMeta.typeName(r.machineTypeId))], ["Department / group", r => escapeHtml([deptName(r.departmentId), mntMeta.groupName(r.machineGroupId)].filter(Boolean).join(" / "))],
-        ["Site", r => escapeHtml(r.site || "")], ["Hours from", r => escapeHtml(r.hoursSource === "Scada" ? `SCADA ${r.scadaKey}` : r.hoursSource)], ["Active", r => yes(r.active)]
+        ["Site", r => escapeHtml(r.site || "")],
+        ["Hours from", r => escapeHtml(r.hoursSource === "Scada" ? `SCADA ${r.scadaKey}`
+          : r.hoursSource === "ScadaShift" ? `SCADA shift report ${r.scadaKey}`
+          : r.hoursSource === "Manual" && r.hoursResetOnService ? "Manual (since service)" : r.hoursSource)],
+        ["Active", r => yes(r.active)]
       ],
       fields: () => [
         { name: "code", label: "Code", maxlength: 50 },
@@ -78,8 +103,9 @@ const setupModule = (() => {
         { name: "departmentId", label: "Department", type: "select", options: () => meta.departments.map(d => [d.departmentId, d.name]) },
         { name: "machineGroupId", label: "Group", type: "select", blank: "— none —", options: () => meta.groups.map(g => [g.machineGroupId, `${g.name} (${deptName(g.departmentId)})`]) },
         { name: "site", label: "Site", maxlength: 100, hint: "Blank = the department's site" },
-        { name: "hoursSource", label: "Run hours from", type: "select", options: () => [["Scada", "SCADA"], ["Manual", "Manual meter readings"], ["None", "None (calendar tasks only)"]] },
-        { name: "scadaKey", label: "SCADA column", maxlength: 128, hint: "Column in TOTAL_RUN_HOURS, e.g. H12", show: f => f.hoursSource === "Scada" },
+        { name: "hoursSource", label: "Run hours from", type: "select", options: () => [["Scada", "SCADA (TOTAL_RUN_HOURS)"], ["ScadaShift", "SCADA shift report (hours since maintenance)"], ["Manual", "Manual meter readings"], ["None", "None (calendar tasks only)"]] },
+        { name: "scadaKey", label: "SCADA name", maxlength: 128, hint: "TOTAL_RUN_HOURS: the column, e.g. H12. Shift report: the MACHINE, e.g. PC1, T1A or R2", show: f => f.hoursSource === "Scada" || f.hoursSource === "ScadaShift" },
+        { name: "hoursResetOnService", label: "Meter shows hours since service (back to 0 at each service)", type: "checkbox", span: true, show: f => f.hoursSource === "Manual" },
         { name: "active", label: "Active", type: "checkbox" }
       ],
       blank: { active: true, hoursSource: "Scada" },
@@ -92,6 +118,7 @@ const setupModule = (() => {
         ["Machine type", r => escapeHtml(mntMeta.typeName(r.machineTypeId))],
         ["Interval", r => escapeHtml(r.triggerType === "Hours" ? `${fmt.hours(r.intervalHours, 0)} h` : r.triggerType === "Calendar" ? `${r.intervalDays} days` : `${fmt.hours(r.intervalHours, 0)} h or ${r.intervalDays} days`)],
         ["Plan from", r => `${r.dueThresholdPct}%`],
+        ["Days", r => r.days ? escapeHtml(r.days.map(d => d.name).join(" → ")) : "1"],
         ["Mech", r => labour(r.mechHours, r.mechPeople)], ["Elec", r => labour(r.elecHours, r.elecPeople)],
         ["Checklist", r => `${r.checklist.length} item${r.checklist.length === 1 ? "" : "s"}`], ["Active", r => yes(r.active)]
       ],
@@ -103,24 +130,44 @@ const setupModule = (() => {
         { name: "dueThresholdPct", label: "Start planning at (% of interval)", type: "number", min: 1, max: 100, step: 1 },
         { name: "intervalHours", label: "Every (run hours)", type: "number", min: 1, step: 1, show: f => f.triggerType !== "Calendar" },
         { name: "intervalDays", label: "Every (days)", type: "number", min: 1, step: 1, show: f => f.triggerType !== "Hours" },
-        { name: "mechHours", label: "Mech hours", type: "number", min: 0, step: 0.25, hint: "Total person-hours, e.g. 2 people × 4 h = 8" },
-        { name: "mechPeople", label: "Mech people needed at once", type: "number", min: 0, max: 20, step: 1, hint: "0 = don't check" },
-        { name: "elecHours", label: "Elec hours", type: "number", min: 0, step: 0.25, hint: "Total person-hours" },
-        { name: "elecPeople", label: "Elec people needed at once", type: "number", min: 0, max: 20, step: 1, hint: "Multi-skilled people count for either trade" },
+        { name: "dayCount", label: "Done over", type: "select", options: () => [[1, "1 day"], [2, "2 days (e.g. Oven, then Twister)"], [3, "3 days"], [4, "4 days"], [5, "5 days"]] },
+        { name: "mechHours", label: "Mech hours", type: "number", min: 0, step: 0.25, hint: "Total person-hours, e.g. 2 people × 4 h = 8", show: f => Number(f.dayCount) <= 1 },
+        { name: "mechPeople", label: "Mech people needed at once", type: "number", min: 0, max: 20, step: 1, hint: "0 = don't check", show: f => Number(f.dayCount) <= 1 },
+        { name: "elecHours", label: "Elec hours", type: "number", min: 0, step: 0.25, hint: "Total person-hours", show: f => Number(f.dayCount) <= 1 },
+        { name: "elecPeople", label: "Elec people needed at once", type: "number", min: 0, max: 20, step: 1, hint: "Multi-skilled people count for either trade", show: f => Number(f.dayCount) <= 1 },
+        { name: "days", label: "Days – each planned on the next day the machine is allowed down", type: "days", show: f => Number(f.dayCount) > 1,
+          hint: "Hours are person-hours for that day; people = crew needed at once (0 = don't check). The weekly plan shows e.g. \"PC5 Oven Maintenance\"." },
         { name: "checklistText", label: "Checklist (one item per line)", type: "textarea", rows: 5, span: true },
         { name: "active", label: "Active", type: "checkbox" }
       ],
-      blank: { active: true, triggerType: "Hours", dueThresholdPct: 90, mechHours: 0, elecHours: 0, mechPeople: 0, elecPeople: 0 },
-      prepare: r => ({ ...r, checklistText: (r.checklist || []).join("\n") }),
-      toBody: f => ({ ...f, machineTypeId: Number(f.machineTypeId), mechHours: f.mechHours ?? 0, elecHours: f.elecHours ?? 0,
-                      mechPeople: f.mechPeople ?? 0, elecPeople: f.elecPeople ?? 0,
-                      checklist: (f.checklistText || "").split("\n").map(x => x.trim()).filter(Boolean) })
+      blank: { active: true, triggerType: "Hours", dueThresholdPct: 90, mechHours: 0, elecHours: 0, mechPeople: 0, elecPeople: 0, dayCount: 1 },
+      prepare: r => ({ ...r, dayCount: r.days ? r.days.length : 1, checklistText: (r.checklist || []).join("\n") }),
+      // Show a row for each chosen day and hide the rest
+      sync: (dlg, f) => dlg.querySelectorAll("[data-day-row]").forEach(row =>
+        row.classList.toggle("hidden", Number(row.dataset.dayRow) >= Number(f.dayCount))),
+      toBody: f => {
+        const n = Number(f.dayCount) || 1;
+        const days = n > 1
+          ? Array.from({ length: n }, (_, i) => ({
+              name: f[`dayName_${i}`], mechHours: f[`dayMech_${i}`] ?? 0, elecHours: f[`dayElec_${i}`] ?? 0,
+              mechPeople: f[`dayMechPeople_${i}`] ?? 0, elecPeople: f[`dayElecPeople_${i}`] ?? 0 }))
+          : null;
+        return {
+          name: f.name, machineTypeId: Number(f.machineTypeId), description: f.description, triggerType: f.triggerType,
+          dueThresholdPct: f.dueThresholdPct, intervalHours: f.intervalHours, intervalDays: f.intervalDays,
+          mechHours: f.mechHours ?? 0, elecHours: f.elecHours ?? 0, mechPeople: f.mechPeople ?? 0, elecPeople: f.elecPeople ?? 0,
+          days, active: f.active,
+          checklist: (f.checklistText || "").split("\n").map(x => x.trim()).filter(Boolean)
+        };
+      }
     },
     people: {
       label: "People", one: "person", path: "/labour/people", id: "personId", title: r => r.name,
       columns: [
-        ["Name", r => `<strong>${escapeHtml(r.name)}</strong>`], ["Trade", r => escapeHtml(r.trade)], ["Site", r => escapeHtml(r.site || "")],
-        ["Shift pattern", r => escapeHtml(r.shiftPattern || "— none —")], ["Planned work", r => `${r.maintenanceAllocationPct}%`],
+        ["Name", r => `<strong>${escapeHtml(r.name)}</strong>`],
+        ["Trade", r => escapeHtml(r.trade) + (r.isApprentice ? ` <span class="muted">apprentice</span>` : "")], ["Site", r => escapeHtml(r.site || "")],
+        ["Shift pattern", r => escapeHtml(r.shiftPattern || "— none —")],
+        ["Planned work", r => r.isApprentice ? `<span class="muted">not labour</span>` : `${r.maintenanceAllocationPct}%`],
         ["Dates", r => r.startDate || r.endDate ? `${fmt.day(r.startDate)} – ${fmt.day(r.endDate)}` : ""], ["Active", r => yes(r.active)]
       ],
       fields: () => [
@@ -128,7 +175,8 @@ const setupModule = (() => {
         { name: "trade", label: "Trade", type: "select", options: () => [["Mech", "Mech"], ["Elec", "Elec"], ["Multi", "Multi-skilled"]] },
         { name: "site", label: "Site", maxlength: 100 },
         { name: "shiftPatternId", label: "Shift pattern", type: "select", blank: "— none —", options: () => patterns.map(p => [p.shiftPatternId, `${p.name} (${fmt.hours(p.weeklyHours)} h/wk)`]) },
-        { name: "maintenanceAllocationPct", label: "Time for planned maintenance (%)", type: "number", min: 0, max: 100, step: 5, hint: "The rest is breakdown cover." },
+        { name: "isApprentice", label: "Apprentice – counted each day, but not in the labour pool (the planner never relies on them)", type: "checkbox", span: true },
+        { name: "maintenanceAllocationPct", label: "Time for planned maintenance (%)", type: "number", min: 0, max: 100, step: 5, hint: "The rest is breakdown cover.", show: f => !f.isApprentice },
         { name: "startDate", label: "Start date", type: "date" },
         { name: "endDate", label: "Leaving date", type: "date" },
         { name: "active", label: "Active", type: "checkbox" }
@@ -275,8 +323,9 @@ const setupModule = (() => {
     const sync = () => {
       const f = readForm(dlg);
       fields.filter(x => x.show).forEach(x => dlg.querySelector(`[data-field="${x.name}"]`).classList.toggle("hidden", !x.show(f)));
+      e.sync?.(dlg, f);
     };
-    dlg.querySelectorAll("select").forEach(s => s.addEventListener("change", sync));
+    dlg.querySelectorAll("select, input[type=checkbox]").forEach(s => s.addEventListener("change", sync));
     sync();
   }
 

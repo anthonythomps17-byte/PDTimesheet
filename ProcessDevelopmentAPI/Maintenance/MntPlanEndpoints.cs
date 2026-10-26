@@ -180,7 +180,7 @@ public static partial class MntEndpoints
             return Results.Ok(new
             {
                 plan = PlanView(plan),
-                machine = new { m.MachineId, m.Code, m.Name, m.HoursSource, type = w.TypeName(m.MachineTypeId), department = w.DeptName(m.DepartmentId) },
+                machine = new { m.MachineId, m.Code, m.Name, m.HoursSource, m.HoursResetOnService, type = w.TypeName(m.MachineTypeId), department = w.DeptName(m.DepartmentId) },
                 task = TaskView(t),
                 currentHours = h.Current, readingAt = h.ReadingAt,
                 plannedWeekEnds = MntDates.Ymd(weekEnd),
@@ -222,15 +222,14 @@ public static partial class MntEndpoints
                 var w = await MntWorld.Load(db, today, false, today, date.AddDays(7));
                 var m = w.Machines[plan.MachineId];
                 var t = w.Tasks[plan.TaskId];
-                var rules = w.RuleResolver.Check(m, date, plan.PlanId);
-                if (!rules.Ok) return Bad($"{MntDates.Short(date)} is blocked: {string.Join("; ", rules.Reasons)}.");
-                var labour = MntSlots.LabourProblem(w, m, t, date, plan.PlanId);
-                if (labour != null && !r.Force)
+                var at = MntSlots.At(w, m, t, date, plan.PlanId);
+                if (at.RuleProblem != null) return Bad($"{MntDates.Short(date)} is blocked: {at.RuleProblem}.");
+                if (at.LabourProblem != null && !r.Force)
                     return Results.Json(new { success = false, needsConfirm = true,
-                        message = $"{MntDates.Short(date)}: {labour}. Book it anyway?" }, statusCode: 409);
+                        message = $"{MntDates.Short(date)}: {at.LabourProblem}. Book it anyway?" }, statusCode: 409);
 
                 var reason = code != null ? MntCodes.DelayText(code) + (notes != null ? $": {notes}" : "") : notes!;
-                var moved = await MntPlanner.Reschedule(db, id, date, reason, outOfWeek ? code : null, MntAuth.Name(user), "User");
+                var moved = await MntPlanner.Reschedule(db, id, date, at.ExtraDates, reason, outOfWeek ? code : null, MntAuth.Name(user), "User");
                 return Results.Ok(new { success = true, message = $"{m.Code} {t.Name} moved to {MntDates.Short(date)}.", plan = PlanView(moved) });
             });
         });
@@ -283,7 +282,22 @@ public static partial class MntEndpoints
             if (state.LastDoneDate == null || date >= state.LastDoneDate)
             {
                 state.LastDoneDate = date;
-                if (r.HoursAtCompletion != null && machine?.HoursSource != "None") state.LastDoneHours = r.HoursAtCompletion;
+                if (machine?.HoursSource == "ScadaShift")
+                    // SCADA's hours-since-maintenance goes back to 0 when the service is recorded in SCADA
+                    state.LastDoneHours = 0;
+                else if (machine is { HoursSource: "Manual", HoursResetOnService: true })
+                {
+                    // Hours-since-service meter: it goes back to 0 now, so the next reading counts from 0
+                    state.LastDoneHours = 0;
+                    db.MntManualHourReadings.Add(new MntManualHourReading
+                    {
+                        MachineId = machine.MachineId,
+                        ReadingDate = date == today ? DateTime.Now : date.AddDays(1).AddSeconds(-1),
+                        Hours = 0,
+                        EnteredBy = $"Service completed ({by})"
+                    });
+                }
+                else if (r.HoursAtCompletion != null && machine?.HoursSource != "None") state.LastDoneHours = r.HoursAtCompletion;
             }
             // A move still waiting for approval no longer applies
             foreach (var c in await db.MntPlanChanges.Where(c => c.PlanId == id && c.Status == "Pending").ToListAsync())
@@ -393,17 +407,16 @@ public static partial class MntEndpoints
                 var date = change.ToDate.Value < today ? today : change.ToDate.Value;
                 var w = await MntWorld.Load(db, today, false, today, date.AddDays(7));
                 var m = w.Machines[plan.MachineId];
-                var rules = w.RuleResolver.Check(m, date, plan.PlanId);
-                if (!rules.Ok)
-                    return Bad($"{MntDates.Short(date)} is no longer allowed: {string.Join("; ", rules.Reasons)}. Reject this and move the job on the board.");
+                var at = MntSlots.At(w, m, w.Tasks[plan.TaskId], date, plan.PlanId);
+                if (at.RuleProblem != null)
+                    return Bad($"{MntDates.Short(date)} is no longer allowed: {at.RuleProblem}. Reject this and move the job on the board.");
                 // Labour may have changed since the move was proposed
-                var labour = MntSlots.LabourProblem(w, m, w.Tasks[plan.TaskId], date, plan.PlanId);
-                if (labour != null && force != true)
+                if (at.LabourProblem != null && force != true)
                     return Results.Json(new { success = false, needsConfirm = true,
-                        message = $"{MntDates.Short(date)} is now {labour}. Move it there anyway?" }, statusCode: 409);
+                        message = $"{MntDates.Short(date)} is now {at.LabourProblem}. Move it there anyway?" }, statusCode: 409);
 
                 var by = MntAuth.Name(user);
-                var moved = await MntPlanner.Reschedule(db, plan.PlanId, date, change.Reason ?? "Approved plan change",
+                var moved = await MntPlanner.Reschedule(db, plan.PlanId, date, at.ExtraDates, change.Reason ?? "Approved plan change",
                     date > MntDates.WeekSunday(plan.PlannedWeek) ? "LabourAbsence" : null, by, "Absence", labourShort: true);
                 change.Status = "Approved";   // Reschedule marked it superseded; this is the one that won
                 change.DecidedBy = by;
@@ -429,7 +442,8 @@ public static partial class MntEndpoints
 
     static object PlanView(MntPlan p) => new
     {
-        p.PlanId, p.MachineId, p.TaskId, plannedDate = MntDates.Ymd(p.PlannedDate), p.PlannedWeek,
+        p.PlanId, p.MachineId, p.TaskId, plannedDate = MntDates.Ymd(p.PlannedDate),
+        dates = MntJobDays.Dates(p).Select(MntDates.Ymd).ToList(), p.PlannedWeek,
         dueDate = p.DueDate.HasValue ? MntDates.Ymd(p.DueDate.Value) : null, p.HoursAtPlan, p.Status, p.AtRisk, p.LabourShort,
         p.BlockedReason, p.RescheduledFromPlanId, p.RescheduleReason, p.DelayReasonCode,
         delayReason = MntCodes.DelayText(p.DelayReasonCode), p.DelayNotes, p.CreatedBy, p.CreatedAt
