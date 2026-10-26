@@ -482,6 +482,7 @@ public static partial class MntEndpoints
         {
             "AllowedDays"       => $"{scope} = {MntDates.MaskText(r.DaysMask ?? 0)} only",
             "MaxConcurrentDown" => $"max {r.IntValue} down at once in {scope}",
+            "MaxPerWeek"        => $"max {r.IntValue} machine{(r.IntValue == 1 ? "" : "s")} a week in {scope} (Sat–Fri)",
             "Blackout"          => $"no maintenance in {scope}",
             "MinGapDays"        => r.ScopeType == "Machine"
                                        ? $"at least {r.IntValue} days between jobs on {scope}"
@@ -521,6 +522,7 @@ public static partial class MntEndpoints
         {
             case "AllowedDays" when r.DaysMask is not (>= 1 and <= 127): return Bad("Tick at least one allowed day.");
             case "MaxConcurrentDown" when r.IntValue is not (>= 1 and <= 999): return Bad("Enter how many machines may be down at once (1 or more).");
+            case "MaxPerWeek" when r.IntValue is not (>= 1 and <= 999): return Bad("Enter how many machines may be done in a week (1 or more).");
             case "MinGapDays" when r.IntValue is not (>= 1 and <= 365): return Bad("Enter the minimum gap in days (1 to 365).");
             case "Blackout" when r.DateFrom == null || r.DateTo == null: return Bad("A blackout needs a from and a to date.");
         }
@@ -533,7 +535,7 @@ public static partial class MntEndpoints
         row.ScopeId = r.ScopeId;
         row.RuleKind = kind;
         row.DaysMask = kind == "AllowedDays" ? r.DaysMask : null;
-        row.IntValue = kind is "MaxConcurrentDown" or "MinGapDays" ? r.IntValue : null;
+        row.IntValue = kind is "MaxConcurrentDown" or "MaxPerWeek" or "MinGapDays" ? r.IntValue : null;
         row.DateFrom = r.DateFrom?.Date;
         row.DateTo = r.DateTo?.Date;
         row.Active = r.Active;

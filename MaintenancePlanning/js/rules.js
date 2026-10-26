@@ -9,6 +9,7 @@ const rulesModule = (() => {
   const KIND = {
     AllowedDays: "Allowed days",
     MaxConcurrentDown: "Max machines down",
+    MaxPerWeek: "Max machines per week",
     Blackout: "Blackout",
     MinGapDays: "Minimum gap"
   };
@@ -122,6 +123,8 @@ const rulesModule = (() => {
               `<label class="check-line"><input type="checkbox" data-bit="${bit}" ${((rule.daysMask ?? 0) & bit) ? "checked" : ""} /> ${d}</label>`).join("")}</div>
           </div>
           <label data-k="MaxConcurrentDown">Machines down at once (max) <input name="maxDown" type="number" min="1" max="999" value="${rule.ruleKind === "MaxConcurrentDown" ? rule.intValue ?? "" : ""}" /></label>
+          <label data-k="MaxPerWeek">Machines serviced in one week (max) <input name="maxWeek" type="number" min="1" max="999" value="${rule.ruleKind === "MaxPerWeek" ? rule.intValue ?? "" : ""}" />
+            <small>Week = Saturday to Friday, e.g. 1 for Primary Coating lines, 2 for 4sp machines.</small></label>
           <label data-k="MinGapDays">Days between jobs on a machine (min) <input name="minGap" type="number" min="1" max="365" value="${rule.ruleKind === "MinGapDays" ? rule.intValue ?? "" : ""}" /></label>
           <label>From <input name="dateFrom" type="date" value="${escapeHtml(rule.dateFrom || "")}" /></label>
           <label>To <input name="dateTo" type="date" value="${escapeHtml(rule.dateTo || "")}" /></label>
@@ -139,7 +142,7 @@ const rulesModule = (() => {
             const body = {
               name: f.name, scopeType: f.scopeType, scopeId: Number(f.scopeId), ruleKind: f.ruleKind,
               daysMask: f.ruleKind === "AllowedDays" ? mask : null,
-              intValue: f.ruleKind === "MaxConcurrentDown" ? f.maxDown : f.ruleKind === "MinGapDays" ? f.minGap : null,
+              intValue: { MaxConcurrentDown: f.maxDown, MaxPerWeek: f.maxWeek, MinGapDays: f.minGap }[f.ruleKind] ?? null,
               dateFrom: f.dateFrom, dateTo: f.dateTo, active: f.active
             };
             const res = editing ? await api.mntPut(`/rules/${rule.ruleId}`, body) : await api.mntPost("/rules", body);

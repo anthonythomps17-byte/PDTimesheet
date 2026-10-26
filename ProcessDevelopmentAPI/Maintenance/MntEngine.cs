@@ -483,6 +483,19 @@ public sealed class MntBookings
         return down;
     }
 
+    // Machines with a job between from and to (open: any of its planned days; done: its completed date)
+    public HashSet<int> MachinesWithJobs(DateTime from, DateTime to, int? ignorePlanId = null)
+    {
+        var ids = new HashSet<int>();
+        foreach (var (machineId, list) in byMachine)
+            if (list.Any(p => (ignorePlanId == null || p.PlanId != ignorePlanId)
+                              && (p.Status == "Done" && completedOn.TryGetValue(p.PlanId, out var c)
+                                    ? c >= from && c <= to
+                                    : MntJobDays.Dates(p).Any(d => d >= from && d <= to))))
+                ids.Add(machineId);
+        return ids;
+    }
+
     // Dates of other jobs on a machine (open: every planned day; done: completed date)
     public IEnumerable<DateTime> JobDates(int machineId, int? ignorePlanId = null) =>
         byMachine.TryGetValue(machineId, out var list)
@@ -519,6 +532,8 @@ public sealed class MntBookings
 //                      level a dated (temporary) rule beats an undated one; several rules there
 //                      add their days together. No AllowedDays rule = the default days setting.
 //   MaxConcurrentDown: every matching rule must hold.
+//   MaxPerWeek:        every matching rule must hold: machines in scope with a job (planned, or done)
+//                      in the same Saturday–Friday week, this one included, may not exceed it.
 //   Blackout:          any matching blackout blocks the date.
 //   MinGapDays:        the largest matching gap; same-day jobs on one machine are allowed (one stop).
 // ============================================================
@@ -609,6 +624,20 @@ public sealed class MntRuleResolver
                 var already = down.Count(id => w.Machines.TryGetValue(id, out var other) && InScope(r, other));
                 if (already + 1 > r.IntValue)
                     reasons.Add($"max {r.IntValue} down in {ScopeName(r)} ({already} already planned)");
+            }
+        }
+
+        var weeklyRules = matching.Where(r => r.RuleKind == "MaxPerWeek" && r.IntValue != null).ToList();
+        if (weeklyRules.Count > 0)
+        {
+            var saturday = MntReports.Saturday(date);
+            var inWeek = w.Bookings.MachinesWithJobs(saturday, saturday.AddDays(6), ignorePlanId);
+            inWeek.Remove(m.MachineId);
+            foreach (var r in weeklyRules)
+            {
+                var already = inWeek.Count(id => w.Machines.TryGetValue(id, out var other) && InScope(r, other));
+                if (already + 1 > r.IntValue)
+                    reasons.Add($"max {r.IntValue} a week in {ScopeName(r)} ({already} already w/c {MntDates.Short(saturday)})");
             }
         }
 
