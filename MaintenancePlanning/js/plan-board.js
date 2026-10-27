@@ -51,7 +51,7 @@ const planBoardModule = (() => {
       <div class="oneoff-card ${j.category === "Planned" ? "planned-work" : ""} ${j.status.toLowerCase()}" data-oneoff="${j.jobId}" tabindex="0">
         <div class="pc-top"><span class="oneoff-tag">${j.category === "Planned" ? "Planned work" : "PM"}</span><span>${escapeHtml(trades)}</span></div>
         <div class="pc-task">${escapeHtml(j.title)}</div>
-        ${j.machine || j.status === "Done" ? `<div class="pc-meta">${escapeHtml(j.machine || "")}${j.status === "Done" ? `${j.machine ? " · " : ""}Done` : ""}</div>` : ""}
+        ${j.machine || j.contractor || j.status === "Done" ? `<div class="pc-meta">${escapeHtml([j.contractor, j.machine, j.status === "Done" ? "Done" : ""].filter(Boolean).join(" · "))}</div>` : ""}
       </div>`;
   }
 
@@ -71,6 +71,8 @@ const planBoardModule = (() => {
             ${labourBar("Elec", d.loadElec, d.capElec + (d.capMulti || 0), d.shortfall > 0 && d.loadElec > d.capElec)}
             ${d.shortfall > 0 ? `<div class="short-note">Short ${fmt.hours(d.shortfall)} h</div>` : ""}
             ${d.tentative > 0 ? `<div class="tentative-note">${fmt.hours(d.tentative)} h requested holiday</div>` : ""}
+            ${(board.extras || []).filter(x => x.date === d.date).map(x => `<div class="extra-note" title="${escapeHtml(`${x.type} hours – added to the ${x.trade} labour available`)}">+ ${escapeHtml(x.type)}${x.name ? ` ${escapeHtml(x.name)}` : ""} · ${escapeHtml(x.trade)} ${fmt.hours(x.hours)} h</div>`).join("")}
+            ${(d.cover || []).length > 1 ? `<div class="cover-note" title="Heads in on each shift: M Mech, E Elec, Mu multi-skilled (D days, A afternoons, N nights). A crew must come from one shift.">${escapeHtml(coverText(d.cover))}</div>` : ""}
             ${d.apprentices > 0 ? `<div class="apprentice-note" title="Apprentices in – not counted as labour">+ ${d.apprentices} apprentice${d.apprentices === 1 ? "" : "s"}</div>` : ""}
           </div>
           <div class="day-cards">${cards.map(c => cardHtml(c, canDrag(c))).join("") + oneOffs.map(oneOffHtml).join("") || `<div class="day-empty">—</div>`}</div>
@@ -100,6 +102,7 @@ const planBoardModule = (() => {
           </div>
           <div class="tool-group">
             ${manager ? `<button type="button" class="primary-btn" id="planRun">Run planner</button>` : ""}
+            ${manager ? `<button type="button" class="secondary-btn" id="planAddTask" title="Put a machine's task on the plan by hand, e.g. SC1–SC4">Plan a job</button>` : ""}
             ${manager ? `<button type="button" class="secondary-btn" id="planAddJob">Add one-off job</button>` : ""}
             <button type="button" class="secondary-btn" id="planWeekPdf" title="Engineering weekly maintenance plan, Saturday to Friday">Weekly plan (Sat–Fri)</button>
             <button type="button" class="secondary-btn" id="planPdf">Detailed plan PDF</button>
@@ -122,6 +125,7 @@ const planBoardModule = (() => {
     }));
     document.getElementById("planRun")?.addEventListener("click", runPlanner);
     document.getElementById("planAddJob")?.addEventListener("click", () => oneOffDialog(null));
+    document.getElementById("planAddTask")?.addEventListener("click", planJobDialog);
     document.getElementById("planPdf").addEventListener("click", async () => {
       try { await downloadFile(`/api/mnt/reports/plan.pdf${mntFilters.query({ week: board.week })}`, `Maintenance_Plan_${board.week}.pdf`); }
       catch (error) { showToast(error.message, "error"); }
@@ -330,6 +334,61 @@ const planBoardModule = (() => {
     });
   }
 
+  // Plan a machine's task by hand on a chosen first day (e.g. SC1–SC4 before their last-done dates are
+  // known). The rules must allow the day; short labour asks for confirmation.
+  async function planJobDialog() {
+    const meta = await mntMeta.get();
+    let tasks;
+    try { tasks = (await api.mntGet("/tasks")).filter(t => t.active); } catch (error) { showToast(error.message, "error"); return; }
+    const machines = (meta.machines || []).filter(m => m.active && tasks.some(t => t.machineTypeId === m.machineTypeId))
+      .sort((a, b) => a.code.localeCompare(b.code, "en", { numeric: true }));
+    const first = board.today >= board.monday && board.today <= board.sunday ? board.today : board.monday;
+
+    const dlg = mntModal.open({
+      title: "Plan a job",
+      body: `
+        <div class="form-grid">
+          <label>Machine <select name="machineId">${machines.map(m => `<option value="${m.machineId}">${escapeHtml(m.code)}${m.name !== m.code ? ` – ${escapeHtml(m.name)}` : ""}</option>`).join("")}</select></label>
+          <label>Task <select name="taskId"></select></label>
+          <label>Day <input name="date" type="date" min="${board.today}" value="${first}" /><small data-days-hint></small></label>
+        </div>
+        <p class="hint">The machine's rules must allow the day. When the job is completed, that date becomes its last done date and it's planned automatically after that.</p>`,
+      actions: [
+        { label: "Cancel" },
+        { label: "Plan job", kind: "primary", onClick: dlg => sendPlan(readForm(dlg), false) }
+      ]
+    });
+    const fillTasks = () => {
+      const m = machines.find(x => String(x.machineId) === dlg.querySelector("[name=machineId]").value);
+      const list = tasks.filter(t => t.machineTypeId === m?.machineTypeId);
+      dlg.querySelector("[name=taskId]").innerHTML = list.map(t => `<option value="${t.taskId}">${escapeHtml(t.name)} – ${escapeHtml(
+        t.triggerType === "Calendar" ? `every ${t.intervalDays} days` : t.triggerType === "Hours" ? `every ${fmt.hours(t.intervalHours, 0)} h` : `${fmt.hours(t.intervalHours, 0)} h or ${t.intervalDays} days`)}</option>`).join("");
+      fillHint();
+    };
+    const fillHint = () => {
+      const t = tasks.find(x => String(x.taskId) === dlg.querySelector("[name=taskId]").value);
+      dlg.querySelector("[data-days-hint]").textContent = t?.days ? `First day – ${t.days.map(d => d.name).join(", then ")} on the next allowed days` : "";
+    };
+    dlg.querySelector("[name=machineId]").addEventListener("change", fillTasks);
+    dlg.querySelector("[name=taskId]").addEventListener("change", fillHint);
+    fillTasks();
+  }
+
+  async function sendPlan(form, force) {
+    try {
+      const res = await api.mntPost("/plan/add", { machineId: Number(form.machineId), taskId: Number(form.taskId), date: form.date, force });
+      showToast(res.message, "success");
+      load();
+    } catch (error) {
+      if (error.status === 409 && error.data?.needsConfirm) {
+        mntModal.close();
+        if (await mntModal.confirm("Short of labour", error.data.message, "Book anyway", "danger")) return sendPlan(form, true);
+        return;
+      }
+      throw error;
+    }
+  }
+
   // Add or edit a one-off job: PM Maintenance or Planned Work, one or more days, optional machine,
   // Mech/Elec hours per day (they count against labour, and the machine counts as down)
   async function oneOffDialog(job) {
@@ -339,6 +398,9 @@ const planBoardModule = (() => {
     const j = job || { category: "PM", startDate: board.today >= board.monday && board.today <= board.sunday ? board.today : board.monday, mechHours: 0, elecHours: 0, status: "Planned" };
     const machines = [...(meta.machines || [])].filter(m => m.active).sort((a, b) => a.code.localeCompare(b.code, "en", { numeric: true }));
     const ro = manager ? "" : "disabled";
+    // Repeat jobs (mostly contractor work) to pick from when adding one
+    let templates = [];
+    if (!job && manager) { try { templates = await api.mntGet("/one-off/templates"); } catch { /* list not available */ } }
 
     const actions = [{ label: manager ? "Cancel" : "Close" }];
     if (manager && job) {
@@ -357,21 +419,26 @@ const planBoardModule = (() => {
       label: "Save", kind: "primary",
       onClick: async dlg => {
         const f = readForm(dlg);
-        const body = { title: f.title, category: f.category, machineId: f.machineId ? Number(f.machineId) : null,
+        const body = { title: f.title, category: f.category, contractor: f.contractor, machineId: f.machineId ? Number(f.machineId) : null,
                        startDate: f.startDate, endDate: f.endDate || f.startDate,
-                       mechHours: f.mechHours ?? 0, elecHours: f.elecHours ?? 0, notes: f.notes };
+                       mechHours: f.mechHours ?? 0, elecHours: f.elecHours ?? 0, notes: f.notes, saveToList: !!f.saveToList };
         const res = job ? await api.mntPut(`/one-off/${job.jobId}`, body) : await api.mntPost("/one-off", body);
         showToast(res.message, res.warnings?.length ? "error" : "success");
         load();
       }
     });
 
-    mntModal.open({
+    const dlg = mntModal.open({
       title: job ? (manager ? `Edit ${job.title}` : job.title) : "Add one-off job",
       wide: true,
       body: `
         <div class="form-grid">
+          ${templates.length ? `<label class="span-2">From the job list
+            <select name="templateId">${opt("", "— a new job (type it below) —", "")}${templates.map(t =>
+              opt(t.templateId, `${t.title}${t.contractor && !t.title.toLowerCase().includes(t.contractor.toLowerCase()) ? ` (${t.contractor})` : ""}`, "")).join("")}</select>
+            <small>Picks up its contractor, days, machine and labour – change anything before saving.</small></label>` : ""}
           <label class="span-2">Job <input name="title" maxlength="200" value="${escapeHtml(j.title || "")}" placeholder="e.g. Workshop Pump Repairs, PC4 Ram install" ${ro} /></label>
+          <label>Contractor (optional) <input name="contractor" maxlength="150" value="${escapeHtml(j.contractor || "")}" placeholder="e.g. Environ" ${ro} /></label>
           <label>Shows on the weekly plan as
             <select name="category" ${ro}>${opt("PM", "PM Maintenance", j.category)}${opt("Planned", "Planned Work", j.category)}</select></label>
           <label>Machine (optional)
@@ -384,10 +451,30 @@ const planBoardModule = (() => {
           <label>Elec hours per day <input name="elecHours" type="number" min="0" step="0.25" value="${j.elecHours ?? 0}" ${ro} />
             <small>Counted against labour, like planned jobs.</small></label>
           <label class="span-2">Notes <input name="notes" maxlength="500" value="${escapeHtml(j.notes || "")}" ${ro} /></label>
+          ${!job && manager ? `<label class="check-line span-2" data-save-list><input type="checkbox" name="saveToList" /> <span>Add to the job list for next time</span></label>` : ""}
         </div>
         ${job && job.status !== "Planned" ? `<p class="hint">Status: ${escapeHtml(job.status)}</p>` : ""}`,
       actions
     });
+
+    // Picking from the list fills the form (a job of N days ends N-1 days after the first day)
+    const pick = dlg.querySelector("[name=templateId]");
+    if (!pick) return;
+    const set = (name, value) => { dlg.querySelector(`[name=${name}]`).value = value ?? ""; };
+    const fillEnd = () => {
+      const t = templates.find(x => String(x.templateId) === pick.value);
+      const start = dlg.querySelector("[name=startDate]").value;
+      if (t && start) set("endDate", t.days > 1 ? addDays(start, t.days - 1) : "");
+    };
+    pick.addEventListener("change", () => {
+      const t = templates.find(x => String(x.templateId) === pick.value);
+      dlg.querySelector("[data-save-list]").classList.toggle("hidden", !!t);
+      if (!t) return;
+      set("title", t.title); set("contractor", t.contractor); set("category", t.category);
+      set("machineId", t.machineId ?? ""); set("mechHours", t.mechHours); set("elecHours", t.elecHours); set("notes", t.notes);
+      fillEnd();
+    });
+    dlg.querySelector("[name=startDate]").addEventListener("change", () => { if (pick.value) fillEnd(); });
   }
 
   // "Changes since last plan": moves waiting for approval, and what changed recently

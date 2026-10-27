@@ -537,7 +537,7 @@ public sealed class MntBookings
 //   AllowedDays:       most specific scope wins (Machine > Type > Group > Department); at that
 //                      level a dated (temporary) rule beats an undated one; several rules there
 //                      add their days together. No AllowedDays rule = the default days setting.
-//   MaxConcurrentDown: every matching rule must hold.
+//   MaxConcurrentDown: "max machines per day" – every matching rule must hold.
 //   MaxPerWeek:        every matching rule must hold: machines in scope with a job (planned, or done)
 //                      in the same Saturday–Friday week, this one included, may not exceed it.
 //   Blackout:          any matching blackout blocks the date.
@@ -636,7 +636,7 @@ public sealed class MntRuleResolver
             {
                 var already = down.Count(id => w.Machines.TryGetValue(id, out var other) && InScope(r, other));
                 if (already + 1 > r.IntValue)
-                    reasons.Add($"max {r.IntValue} down in {ScopeName(r)} ({already} already planned)");
+                    reasons.Add($"max {r.IntValue} a day in {ScopeName(r)} ({already} already that day)");
             }
         }
 
@@ -703,7 +703,8 @@ public sealed class MntRuleResolver
 //   5. − planned task hours (MntBookings)
 // Multi-skilled people form a shared pool that covers whichever trade is short.
 // People in: everyone with planned-work hours that day, plus one per addition (overtime, contractor,
-// cover) for someone not already counted — checked against a task's crew size (MechPeople/ElecPeople).
+// cover) for someone not already counted — checked against a task's crew size (MechPeople/ElecPeople),
+// which has to come from one shift (a days and an afternoons electrician are never in together).
 // Apprentices are counted (Apprentices: rostered and not off, or on overtime) but add no hours or heads.
 // ============================================================
 
@@ -716,6 +717,12 @@ public sealed class MntTradeCap
     public decimal Additions { get; set; }
     public int     People    { get; set; }   // heads in for planned work
     public decimal Capacity => Allocated + Additions;
+
+    // Heads by the shift they're on (Days, Afternoons, Nights…); AnyShift = overtime/contractor/cover
+    // heads, whose shift isn't recorded, so they can join whichever shift needs them
+    public Dictionary<string, int> ByShift { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public int AnyShift { get; set; }
+    public int On(string shift) => ByShift.TryGetValue(shift, out var n) ? n : 0;
 }
 
 public sealed class MntDayCap
@@ -745,20 +752,45 @@ public sealed class MntDayCap
         return Math.Round(own + multiLeft, 2);
     }
 
-    // Trades a job's crew can't be found for: Mech/Elec people short of the crew, less the multi-skilled
-    // in that day (each covers one gap). Empty = the crew is there. Jobs share people through the day,
-    // so this is per job; the hours check covers the day's total load.
+    // Trades a job's crew can't be found for. The crew has to be in together, so it must come from one
+    // shift (plus anyone on overtime/cover): Mech/Elec people short of the crew on that shift, less the
+    // multi-skilled on it (each covers one gap). Empty = some shift has the crew. Jobs share people
+    // through the day, so this is per job; the hours check covers the day's total load.
     public List<string> CrewShort(int mechPeople, int elecPeople)
     {
-        var gapM = Math.Max(0, mechPeople - Mech.People);
-        var gapE = Math.Max(0, elecPeople - Elec.People);
-        if (gapM + gapE <= Multi.People) return new();
+        if (mechPeople <= 0 && elecPeople <= 0) return new();
+        var shifts = Mech.ByShift.Keys.Concat(Elec.ByShift.Keys).Concat(Multi.ByShift.Keys)
+            .Distinct(StringComparer.OrdinalIgnoreCase).DefaultIfEmpty("").ToList();
+        (int M, int E)? best = null;
+        foreach (var s in shifts)
+        {
+            var gapM = Math.Max(0, mechPeople - Mech.On(s) - Mech.AnyShift);
+            var gapE = Math.Max(0, elecPeople - Elec.On(s) - Elec.AnyShift);
+            if (gapM + gapE <= Multi.On(s) + Multi.AnyShift) return new();
+            if (best == null || gapM + gapE < best.Value.M + best.Value.E) best = (gapM, gapE);
+        }
         var trades = new List<string>();
-        if (gapM > 0) trades.Add("Mech");
-        if (gapE > 0) trades.Add("Elec");
+        if (best!.Value.M > 0) trades.Add("Mech");
+        if (best.Value.E > 0) trades.Add("Elec");
         return trades;
     }
+
+    // Who's in on each shift (Days first, then Afternoons, Nights, anything else), for the Labour page
+    // and Plan board; overtime/cover heads are listed as "Extra"
+    public List<MntShiftCover> Cover()
+    {
+        static int Order(string s) => s.ToLowerInvariant() switch { "days" => 0, "afternoons" => 1, "nights" => 2, _ => 3 };
+        var rows = Mech.ByShift.Keys.Concat(Elec.ByShift.Keys).Concat(Multi.ByShift.Keys)
+            .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(Order).ThenBy(s => s)
+            .Select(s => new MntShiftCover(s, Mech.On(s), Elec.On(s), Multi.On(s)))
+            .ToList();
+        if (Mech.AnyShift + Elec.AnyShift + Multi.AnyShift > 0)
+            rows.Add(new MntShiftCover("Extra", Mech.AnyShift, Elec.AnyShift, Multi.AnyShift));
+        return rows;
+    }
 }
+
+public sealed record MntShiftCover(string Shift, int Mech, int Elec, int Multi);
 
 // TentativeHours: a requested holiday's hours, shown but not deducted
 public sealed record MntPersonDay(decimal Rostered, string? Shift, MntLabourAbsence? Absence, decimal AbsentHours,
@@ -894,6 +926,8 @@ public sealed class MntLabour
             if (pd.Available > 0)
             {
                 t.People++;
+                var shift = pd.Shift ?? "On";
+                t.ByShift[shift] = t.On(shift) + 1;
                 inToday.Add(p.PersonId);
             }
         }
@@ -911,7 +945,11 @@ public sealed class MntLabour
             }
             cap.For(a.Trade).Additions += a.Hours;
             // A contractor/cover entry, or overtime by someone not otherwise in, is one more person
-            if (a.Hours > 0 && (person == null || inToday.Add(person.PersonId))) cap.For(a.Trade).People++;
+            if (a.Hours > 0 && (person == null || inToday.Add(person.PersonId)))
+            {
+                cap.For(a.Trade).People++;
+                cap.For(a.Trade).AnyShift++;
+            }
         }
         if (personFilter == null) cache[key] = cap;
         return cap;

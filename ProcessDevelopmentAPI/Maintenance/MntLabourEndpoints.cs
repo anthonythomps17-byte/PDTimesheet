@@ -205,6 +205,7 @@ public static partial class MntEndpoints
                     elec  = TradeTotals(cap.Elec),
                     multi = TradeTotals(cap.Multi),
                     apprentices = cap.Apprentices,
+                    cover = cap.Cover(),
                     load  = new { mech = bm, elec = be },
                     shortfall = cap.Shortfall(bm, be),
                     freeMech  = cap.Free("Mech", bm, be),

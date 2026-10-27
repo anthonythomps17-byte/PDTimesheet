@@ -183,11 +183,38 @@ const setupModule = (() => {
       ],
       blank: { active: true, trade: "Mech", maintenanceAllocationPct: 100 },
       toBody: f => ({ ...f, shiftPatternId: f.shiftPatternId ? Number(f.shiftPatternId) : null, maintenanceAllocationPct: f.maintenanceAllocationPct ?? 100 })
+    },
+    // Repeat jobs (mostly contractor work) picked from when adding a one-off job on the Plan board
+    jobs: {
+      label: "Job list", one: "job", path: "/one-off/templates", listPath: "/one-off/templates?all=true", id: "templateId", title: r => r.title,
+      columns: [
+        ["Job", r => `<strong>${escapeHtml(r.title)}</strong>${r.notes ? `<small>${escapeHtml(r.notes)}</small>` : ""}`],
+        ["Contractor", r => escapeHtml(r.contractor || "")],
+        ["Weekly plan", r => r.category === "Planned" ? "Planned Work" : "PM Maintenance"],
+        ["Machine", r => escapeHtml(r.machineId ? (meta.machines.find(m => m.machineId === r.machineId)?.code || "") : "")],
+        ["Days", r => r.days],
+        ["Labour / day", r => [r.mechHours > 0 ? `Mech ${fmt.hours(r.mechHours)} h` : "", r.elecHours > 0 ? `Elec ${fmt.hours(r.elecHours)} h` : ""].filter(Boolean).join(" · ") || "<span class=\"muted\">–</span>"],
+        ["Active", r => yes(r.active)]
+      ],
+      fields: () => [
+        { name: "title", label: "Job", maxlength: 200, span: true, hint: "e.g. Environ – RTO Heat recovery system" },
+        { name: "contractor", label: "Contractor", maxlength: 150 },
+        { name: "category", label: "Shows on the weekly plan as", type: "select", options: () => [["Planned", "Planned Work"], ["PM", "PM Maintenance"]] },
+        { name: "machineId", label: "Machine (optional)", type: "select", blank: "— none —",
+          options: () => meta.machines.filter(m => m.active).map(m => [m.machineId, m.code]) },
+        { name: "days", label: "Days it takes", type: "number", min: 1, max: 60, step: 1 },
+        { name: "mechHours", label: "Mech hours per day", type: "number", min: 0, step: 0.25 },
+        { name: "elecHours", label: "Elec hours per day", type: "number", min: 0, step: 0.25 },
+        { name: "notes", label: "Notes", maxlength: 500, span: true },
+        { name: "active", label: "Active (shown in the list)", type: "checkbox" }
+      ],
+      blank: { active: true, category: "Planned", days: 1, mechHours: 0, elecHours: 0 },
+      toBody: f => ({ ...f, machineId: f.machineId ? Number(f.machineId) : null, days: f.days ?? 1, mechHours: f.mechHours ?? 0, elecHours: f.elecHours ?? 0 })
     }
   };
 
   const TABS = [
-    ["machines", "Machines"], ["tasks", "Task library"], ["departments", "Departments"], ["groups", "Groups"],
+    ["machines", "Machines"], ["tasks", "Task library"], ["jobs", "Job list"], ["departments", "Departments"], ["groups", "Groups"],
     ["types", "Machine types"], ["people", "People"], ["patterns", "Shift patterns"], ["settings", "Settings"]
   ];
 
@@ -211,7 +238,7 @@ const setupModule = (() => {
 
   async function renderEntity(e) {
     const manager = mntMeta.isManager();
-    const rows = await api.mntGet(e.path);
+    const rows = await api.mntGet(e.listPath || e.path);
     if (e === entities.people) patterns = await api.mntGet("/labour/shift-patterns");
     const body = document.getElementById("setupBody");
     body.innerHTML = `

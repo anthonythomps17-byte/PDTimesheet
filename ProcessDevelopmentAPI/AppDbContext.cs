@@ -61,6 +61,7 @@ public class AppDbContext : DbContext
     public DbSet<MntPlanChange> MntPlanChanges { get; set; }
     public DbSet<MntOneOffJob> MntOneOffJobs { get; set; }
     public DbSet<MntIssuedWeek> MntIssuedWeeks { get; set; }
+    public DbSet<MntJobTemplate> MntJobTemplates { get; set; }
     public DbSet<MntCurrentHours> MntCurrentHours { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)

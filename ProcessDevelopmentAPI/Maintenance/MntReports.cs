@@ -16,7 +16,10 @@ using Microsoft.EntityFrameworkCore;
 // ============================================================
 
 public sealed record MntBoardDay(string Date, decimal CapMech, decimal CapElec, decimal CapMulti, decimal LoadMech, decimal LoadElec,
-    decimal Shortfall, decimal FreeMech, decimal FreeElec, decimal Tentative, int Apprentices, bool Issued);
+    decimal Shortfall, decimal FreeMech, decimal FreeElec, decimal Tentative, int Apprentices, bool Issued, List<MntShiftCover> Cover);
+
+// Extra time on a day: overtime, contractor or cover hours added on the Labour page (they add to labour)
+public sealed record MntExtraCard(string Date, string Type, string Trade, decimal Hours, string? Name);
 
 // An issued (frozen) Saturday–Friday week touching the board
 public sealed record MntIssuedView(string WeekStart, string WeekEnd, string? IssuedBy, DateTime IssuedAt);
@@ -30,11 +33,11 @@ public sealed record MntBoardCard(int PlanId, int MachineId, string Machine, str
 
 // A one-off job on one day of the board
 public sealed record MntOneOffCard(int JobId, string Title, string Category, int? MachineId, string? Machine, string Date,
-    string StartDate, string EndDate, decimal MechHours, decimal ElecHours, string? Notes, string Status);
+    string StartDate, string EndDate, decimal MechHours, decimal ElecHours, string? Notes, string Status, string? Contractor);
 
 public sealed record MntBoard(string Week, string Monday, string Sunday, string Today, string FilterText,
     List<MntBoardDay> Days, List<MntBoardCard> Cards, List<MntBoardCard> Backlog, int PendingChanges, List<MntOneOffCard> OneOffs,
-    List<MntIssuedView> Issued);
+    List<MntIssuedView> Issued, List<MntExtraCard> Extras);
 
 // The Engineering weekly maintenance plan (Saturday to Friday): each day's PM Maintenance entries
 // (planned jobs, one line per day of a job, then one-off PM jobs) and Planned Work entries
@@ -113,7 +116,7 @@ public static class MntReports
             var (bm, be) = w.Bookings.Load(d, site);
             return new MntBoardDay(MntDates.Ymd(d), cap.Mech.Capacity, cap.Elec.Capacity, cap.Multi.Capacity, bm, be,
                 cap.Shortfall(bm, be), cap.Free("Mech", bm, be), cap.Free("Elec", bm, be),
-                cap.Mech.Tentative + cap.Elec.Tentative + cap.Multi.Tentative, cap.Apprentices, w.IsFrozen(d));
+                cap.Mech.Tentative + cap.Elec.Tentative + cap.Multi.Tentative, cap.Apprentices, w.IsFrozen(d), cap.Cover());
         }).ToList();
 
         // The Board's Monday–Sunday touches two Saturday–Friday weeks
@@ -122,9 +125,20 @@ public static class MntReports
             .Select(s => new MntIssuedView(MntDates.Ymd(s), MntDates.Ymd(s.AddDays(6)), w.Issued[s].IssuedBy, w.Issued[s].IssuedAt))
             .ToList();
 
+        // Overtime / contractor / cover time on each day (for the site in the filter)
+        var names = w.Labour.People.ToDictionary(p => p.PersonId, p => p.Name);
+        var personSite = w.Labour.People.ToDictionary(p => p.PersonId, p => p.Site);
+        var extras = w.Labour.Additions
+            .Where(a => a.Date >= monday && a.Date <= sunday && a.Hours > 0
+                        && MntLabour.SameSite(a.Site ?? (a.PersonId != null ? personSite.GetValueOrDefault(a.PersonId.Value) : null), site))
+            .OrderBy(a => a.Date).ThenBy(a => a.AdditionType)
+            .Select(a => new MntExtraCard(MntDates.Ymd(a.Date), a.AdditionType, a.Trade, a.Hours,
+                a.Name ?? (a.PersonId != null ? names.GetValueOrDefault(a.PersonId.Value) : null)))
+            .ToList();
+
         var pending = await db.MntPlanChanges.CountAsync(c => c.Status == "Pending");
         return new MntBoard(MntDates.IsoWeek(monday), MntDates.Ymd(monday), MntDates.Ymd(sunday), MntDates.Ymd(today),
-            f.Describe(w), dayRows, cards, backlog, pending, oneOffs, issued);
+            f.Describe(w), dayRows, cards, backlog, pending, oneOffs, issued, extras);
     }
 
     // Saturday on or before a date (the Engineering week runs Saturday to Friday)
@@ -160,7 +174,8 @@ public static class MntReports
         foreach (var j in w.OneOffs.Where(j => j.MachineId == null || (w.Machines.TryGetValue(j.MachineId.Value, out var m) && f.Machine(m)))
                                    .OrderBy(j => j.Title))
             foreach (var d in MntJobDays.Dates(j).Where(d => d >= saturday && d <= friday))
-                (j.Category == "Planned" ? planned : pm)[(d - saturday).Days].Add(j.Title);
+                (j.Category == "Planned" ? planned : pm)[(d - saturday).Days].Add(
+                    j.Contractor != null && !j.Title.Contains(j.Contractor, StringComparison.OrdinalIgnoreCase) ? $"{j.Title} ({j.Contractor})" : j.Title);
 
         // Issued: who issued it and when; otherwise a draft by whoever downloads it
         var issued = w.Issued.TryGetValue(saturday, out var iw) ? iw : null;
@@ -174,7 +189,7 @@ public static class MntReports
         w.OneOffs
             .SelectMany(j => MntJobDays.Dates(j).Where(d => d >= from && d <= to).Select(d => new MntOneOffCard(
                 j.JobId, j.Title, j.Category, j.MachineId, j.MachineId != null ? w.MachineCode(j.MachineId.Value) : null, MntDates.Ymd(d),
-                MntDates.Ymd(j.StartDate), MntDates.Ymd(j.EndDate), j.MechHours, j.ElecHours, j.Notes, j.Status)))
+                MntDates.Ymd(j.StartDate), MntDates.Ymd(j.EndDate), j.MechHours, j.ElecHours, j.Notes, j.Status, j.Contractor)))
             .OrderBy(c => c.Date).ThenBy(c => c.Category).ThenBy(c => c.Title)
             .ToList();
 

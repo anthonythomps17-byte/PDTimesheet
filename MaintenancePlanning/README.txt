@@ -63,6 +63,12 @@ JOBS OVER SEVERAL DAYS, ONE-OFF JOBS, THE WEEKLY PLAN
   day, no blackout), and every day must pass the rules and have its labour.
   The machine counts as down on every day; it's completed once. On the Plan
   board each day has a card - drag the first day; the rest follow.
+- Plan board > Plan a job: put a machine's task on a chosen day by hand (e.g.
+  SC1-SC4 before their last-done dates are known). The rules must allow the
+  day; short labour asks first. Completing it sets the last-done date.
+- Setup > Job list: repeat jobs (mostly contractor work) with contractor, days,
+  machine and labour. Add one-off job > "From the job list" fills them in;
+  "Add to the job list for next time" saves a new one.
 - Plan board > Add one-off job: work that isn't in the task library
   ("Workshop Pump Repairs", "Environ - RTO Heat recovery system") as PM
   Maintenance or Planned Work, over one or more days, with an optional machine
@@ -89,7 +95,10 @@ HOW THE PLANNER DECIDES
   (rostered, not off, with planned-work time; each overtime/contractor/cover
   entry counts as one more). Multi-skilled people fill either trade's gap.
   Jobs share people through the day, so this is checked per job; the hours
-  check covers the day's total.
+  check covers the day's total. The crew must come from one shift (a Days and
+  an Afternoons electrician are never in together); overtime/contractor/cover
+  entries can join any shift. The Labour page shows each person's shift (D/A/N)
+  and a "Shift cover" row; the Plan board shows the same per day.
 - Allowed days: the most specific rule wins (Machine > Type > Group >
   Department); a dated rule beats an undated one at the same level. Every max-
   down rule must hold; any blackout blocks. Several jobs on one machine on the

@@ -8,7 +8,7 @@ const rulesModule = (() => {
 
   const KIND = {
     AllowedDays: "Allowed days",
-    MaxConcurrentDown: "Max machines down",
+    MaxConcurrentDown: "Max machines per day",
     MaxPerWeek: "Max machines per week",
     Blackout: "Blackout",
     MinGapDays: "Minimum gap",
@@ -123,7 +123,8 @@ const rulesModule = (() => {
             <div class="day-ticks">${DAY_BITS.map(([d, bit]) =>
               `<label class="check-line"><input type="checkbox" data-bit="${bit}" ${((rule.daysMask ?? 0) & bit) ? "checked" : ""} /> ${d}</label>`).join("")}</div>
           </div>
-          <label data-k="MaxConcurrentDown">Machines down at once (max) <input name="maxDown" type="number" min="1" max="999" value="${rule.ruleKind === "MaxConcurrentDown" ? rule.intValue ?? "" : ""}" /></label>
+          <label data-k="MaxConcurrentDown">Machines in maintenance on one day (max) <input name="maxDown" type="number" min="1" max="999" value="${rule.ruleKind === "MaxConcurrentDown" ? rule.intValue ?? "" : ""}" />
+            <small>e.g. 1 = never two PC lines down on the same day. A job over several days counts on each of them.</small></label>
           <label data-k="MaxPerWeek">Machines serviced in one week (max) <input name="maxWeek" type="number" min="1" max="999" value="${rule.ruleKind === "MaxPerWeek" ? rule.intValue ?? "" : ""}" />
             <small>Week = Saturday to Friday, e.g. 1 for Primary Coating lines, 2 for 4sp machines.</small></label>
           <label data-k="DoTogetherDays">Window (days) <input name="together" type="number" min="1" max="90" value="${rule.ruleKind === "DoTogetherDays" ? rule.intValue ?? "" : ""}" />

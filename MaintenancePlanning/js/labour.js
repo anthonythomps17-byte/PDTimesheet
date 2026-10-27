@@ -55,7 +55,7 @@ const labourModule = (() => {
       <td class="lab-cell ${off ? "off" : ""} ${absClass(cell)} ${cell.openEnded ? "open-ended" : ""} ${cell.date === data.today ? "today" : ""}"
           data-person="${person.personId}" data-date="${cell.date}" ${cell.absenceId ? `data-absence="${cell.absenceId}"` : ""} title="${escapeHtml(title)}">
         ${cell.absenceType && !off ? `<span class="lab-tag">${TYPE_TAG[cell.absenceType] || ""}${cell.tentative ? "?" : ""}</span>` : ""}
-        <span class="lab-hours">${off ? "–" : fmt.hours(cell.rostered)}${half ? "<sup>½</sup>" : ""}</span>
+        <span class="lab-hours">${!off && shiftCode(cell.shift) ? `<span class="lab-shift shift-${shiftCode(cell.shift)}">${shiftCode(cell.shift)}</span>` : ""}${off ? "–" : fmt.hours(cell.rostered)}${half ? "<sup>½</sup>" : ""}</span>
         ${cell.additions ? `<span class="lab-extra">+${fmt.hours(cell.additions)}</span>` : ""}
       </td>`;
   }
@@ -71,6 +71,7 @@ const labourModule = (() => {
             x => x.shortfall > 0 && x.load.elec > x.elec.capacity ? "short" : "")}
       ${t.some(x => x.multi.capacity > 0) ? row("Multi-skilled cover", x => fmt.hours(x.multi.capacity)) : ""}
       ${row("Short by", x => x.shortfall > 0 ? fmt.hours(x.shortfall) : "", x => x.shortfall > 0 ? "short" : "")}
+      ${t.some(x => (x.cover || []).length > 1) ? row("Shift cover (heads)", x => `<small class="cover-cell">${coverLines(x.cover).map(escapeHtml).join("<br>")}</small>`) : ""}
       ${data.people.some(p => p.isApprentice) ? row("Apprentices in (not labour)", x => x.apprentices || "") : ""}`;
   }
 
@@ -314,41 +315,90 @@ const labourModule = (() => {
     });
   }
 
+  // Overtime, cover or contractor time. A contractor is either extra hands for our planned jobs (adds to
+  // labour, as overtime does) or a specialist doing their own job – that goes on the plan as a one-off
+  // job (Planned Work, with the contractor's name) and adds no labour.
   async function extraDialog() {
     const today = ymd(new Date());
+    const meta = await mntMeta.get();
+    let templates = [];
+    try { templates = await api.mntGet("/one-off/templates"); } catch { /* list not available */ }
+    const machines = (meta.machines || []).filter(m => m.active).sort((a, b) => a.code.localeCompare(b.code, "en", { numeric: true }));
     const dlg = mntModal.open({
-      title: "Add overtime / contractor hours",
+      title: "Add overtime / contractor time",
+      wide: true,
       body: `
         <div class="form-grid">
           <label>Type <select name="additionType"><option>Overtime</option><option>Contractor</option><option>Cover</option></select></label>
-          <label>Person <select name="personId"><option value="">— contractor / someone else —</option>${await peopleOptions(null)}</select></label>
-          <label data-name>Name <input name="name" maxlength="150" placeholder="e.g. ABC Electrical" /></label>
+          <label data-purpose>Here for
+            <select name="purpose">
+              <option value="job">Their own specialist job – put it on the plan</option>
+              <option value="labour">Extra hands for our planned jobs</option>
+            </select></label>
+          ${templates.length ? `<label class="span-2" data-job>From the job list
+            <select name="templateId"><option value="">— a new job (type it below) —</option>${templates.map(t =>
+              `<option value="${t.templateId}">${escapeHtml(t.title)}${t.contractor && !t.title.toLowerCase().includes(t.contractor.toLowerCase()) ? ` (${escapeHtml(t.contractor)})` : ""}</option>`).join("")}</select></label>` : ""}
+          <label class="span-2" data-job>Job <input name="title" maxlength="200" placeholder="e.g. RTO Heat recovery system" /></label>
+          <label data-person>Person <select name="personId"><option value="">— contractor / someone else —</option>${await peopleOptions(null)}</select></label>
+          <label data-name>Contractor / name <input name="name" maxlength="150" placeholder="e.g. Environ" /></label>
+          <label data-job>Shows on the weekly plan as <select name="category"><option value="Planned">Planned Work</option><option value="PM">PM Maintenance</option></select></label>
+          <label data-job>Machine (optional) <select name="machineId"><option value="">— none —</option>${machines.map(m => `<option value="${m.machineId}">${escapeHtml(m.code)}</option>`).join("")}</select></label>
           <label data-trade>Trade <select name="trade"><option>Mech</option><option>Elec</option><option>Multi</option></select></label>
           <label>From <input name="date" type="date" value="${today}" /></label>
           <label>To (optional) <input name="dateTo" type="date" /></label>
-          <label>Hours per day <input name="hours" type="number" min="0.5" max="200" step="0.5" /></label>
-        </div>`,
+          <label data-hours>Hours per day <input name="hours" type="number" min="0.5" max="200" step="0.5" /></label>
+          <label class="check-line span-2" data-job data-save-list><input type="checkbox" name="saveToList" /> <span>Add to the job list for next time</span></label>
+        </div>
+        <p class="hint" data-job>A specialist's own job shows on the Plan board and weekly plan, and doesn't add to our labour. Edit it on the Plan board to add any of our hours it needs.</p>`,
       actions: [
         { label: "Cancel" },
         {
           label: "Add", kind: "primary",
           onClick: async dlg => {
             const f = readForm(dlg);
-            const res = await api.mntPost("/labour/additions", {
-              ...f, personId: f.personId ? Number(f.personId) : null, trade: f.personId ? null : f.trade, site: mntFilters.current().site || null
-            });
-            showToast(res.message, "success");
+            if (f.additionType === "Contractor" && f.purpose === "job") {
+              const res = await api.mntPost("/one-off", {
+                title: f.title || f.name, contractor: f.name, category: f.category, machineId: f.machineId ? Number(f.machineId) : null,
+                startDate: f.date, endDate: f.dateTo || f.date, mechHours: 0, elecHours: 0, saveToList: !!f.saveToList && !f.templateId
+              });
+              showToast(`${res.message} It's on the Plan board.`, "success");
+            } else {
+              const res = await api.mntPost("/labour/additions", {
+                additionType: f.additionType, personId: f.personId ? Number(f.personId) : null, name: f.name,
+                trade: f.personId ? null : f.trade, date: f.date, dateTo: f.dateTo, hours: f.hours, site: mntFilters.current().site || null
+              });
+              showToast(res.message, "success");
+            }
             load();
           }
         }
       ]
     });
+    const show = (sel, on) => dlg.querySelectorAll(sel).forEach(el => el.classList.toggle("hidden", !on));
     const sync = () => {
-      const person = !!readForm(dlg).personId;
-      dlg.querySelector("[data-name]").classList.toggle("hidden", person);
-      dlg.querySelector("[data-trade]").classList.toggle("hidden", person);
+      const f = readForm(dlg);
+      const job = f.additionType === "Contractor" && f.purpose === "job";
+      const person = !job && !!f.personId;
+      show("[data-purpose]", f.additionType === "Contractor");
+      show("[data-job]", job);
+      show("[data-person]", !job);
+      show("[data-name]", !person);
+      show("[data-trade]", !job && !person);
+      show("[data-hours]", !job);
+      if (job) show("[data-save-list]", !f.templateId);
     };
-    dlg.querySelector("[name=personId]").addEventListener("change", sync);
+    // Picking from the job list fills the job (a job of N days ends N-1 days after the first day)
+    dlg.querySelector("[name=templateId]")?.addEventListener("change", e => {
+      const t = templates.find(x => String(x.templateId) === e.target.value);
+      if (t) {
+        const set = (name, value) => { dlg.querySelector(`[name=${name}]`).value = value ?? ""; };
+        set("title", t.title); set("name", t.contractor); set("category", t.category); set("machineId", t.machineId ?? "");
+        const start = dlg.querySelector("[name=date]").value;
+        if (start) set("dateTo", t.days > 1 ? addDays(start, t.days - 1) : "");
+      }
+      sync();
+    });
+    dlg.querySelectorAll("select").forEach(s => s.addEventListener("change", sync));
     sync();
   }
 

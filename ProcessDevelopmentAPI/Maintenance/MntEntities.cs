@@ -191,6 +191,23 @@ public class MntPlan
     public bool IsOpen => Status is "Planned" or "Missed";
 }
 
+// A repeat job kept on a list (mostly contractor work) to pick from when adding a one-off job
+public class MntJobTemplate
+{
+    public int      TemplateId { get; set; }
+    public string   Title      { get; set; } = "";
+    public string   Category   { get; set; } = "Planned";   // PM / Planned
+    public string?  Contractor { get; set; }
+    public int?     MachineId  { get; set; }
+    public int      Days       { get; set; } = 1;
+    public decimal  MechHours  { get; set; }                // per day
+    public decimal  ElecHours  { get; set; }                // per day
+    public string?  Notes      { get; set; }
+    public bool     Active     { get; set; } = true;
+    public string?  CreatedBy  { get; set; }
+    public DateTime CreatedAt  { get; set; } = DateTime.UtcNow;
+}
+
 // An Engineering week (Saturday–Friday) whose weekly plan has been issued: nothing in it changes automatically
 public class MntIssuedWeek
 {
@@ -205,6 +222,7 @@ public class MntOneOffJob
     public int       JobId      { get; set; }
     public string    Title      { get; set; } = "";
     public string    Category   { get; set; } = "PM";        // PM / Planned
+    public string?   Contractor { get; set; }                // who's doing it, when it's contract work
     public int?      MachineId  { get; set; }                // counts as down on its days when set
     public DateTime  StartDate  { get; set; }
     public DateTime  EndDate    { get; set; }                // inclusive
@@ -435,6 +453,19 @@ public static class MntModel
             e.Property(x => x.DecidedBy).HasMaxLength(200);
         });
 
+        mb.Entity<MntJobTemplate>(e =>
+        {
+            e.ToTable("JobTemplates", "mnt");
+            e.HasKey(x => x.TemplateId);
+            e.Property(x => x.Title).HasMaxLength(200).IsRequired();
+            e.Property(x => x.Category).HasMaxLength(20);
+            e.Property(x => x.Contractor).HasMaxLength(150);
+            e.Property(x => x.MechHours).HasPrecision(6, 2);
+            e.Property(x => x.ElecHours).HasPrecision(6, 2);
+            e.Property(x => x.Notes).HasMaxLength(500);
+            e.Property(x => x.CreatedBy).HasMaxLength(200);
+        });
+
         mb.Entity<MntIssuedWeek>(e =>
         {
             e.ToTable("IssuedWeeks", "mnt");
@@ -449,6 +480,7 @@ public static class MntModel
             e.HasKey(x => x.JobId);
             e.Property(x => x.Title).HasMaxLength(200).IsRequired();
             e.Property(x => x.Category).HasMaxLength(20);
+            e.Property(x => x.Contractor).HasMaxLength(150);
             e.Property(x => x.StartDate).HasColumnType("date");
             e.Property(x => x.EndDate).HasColumnType("date");
             e.Property(x => x.MechHours).HasPrecision(6, 2);

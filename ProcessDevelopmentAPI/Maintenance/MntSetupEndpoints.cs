@@ -481,7 +481,7 @@ public static partial class MntEndpoints
         var text = r.RuleKind switch
         {
             "AllowedDays"       => $"{scope} = {MntDates.MaskText(r.DaysMask ?? 0)} only",
-            "MaxConcurrentDown" => $"max {r.IntValue} down at once in {scope}",
+            "MaxConcurrentDown" => $"max {r.IntValue} machine{(r.IntValue == 1 ? "" : "s")} a day in {scope}",
             "MaxPerWeek"        => $"max {r.IntValue} machine{(r.IntValue == 1 ? "" : "s")} a week in {scope} (Sat–Fri)",
             "DoTogetherDays"    => $"tasks due within {r.IntValue} days of each other on one stop ({scope})",
             "Blackout"          => $"no maintenance in {scope}",
@@ -522,7 +522,7 @@ public static partial class MntEndpoints
         switch (kind)
         {
             case "AllowedDays" when r.DaysMask is not (>= 1 and <= 127): return Bad("Tick at least one allowed day.");
-            case "MaxConcurrentDown" when r.IntValue is not (>= 1 and <= 999): return Bad("Enter how many machines may be down at once (1 or more).");
+            case "MaxConcurrentDown" when r.IntValue is not (>= 1 and <= 999): return Bad("Enter how many machines may be in maintenance on one day (1 or more).");
             case "MaxPerWeek" when r.IntValue is not (>= 1 and <= 999): return Bad("Enter how many machines may be done in a week (1 or more).");
             case "DoTogetherDays" when r.IntValue is not (>= 1 and <= 90): return Bad("Enter the window in days (1 to 90).");
             case "MinGapDays" when r.IntValue is not (>= 1 and <= 365): return Bad("Enter the minimum gap in days (1 to 365).");

@@ -269,6 +269,26 @@ function readForm(el) {
   return out;
 }
 
+// Shift letters: Days D, Afternoons A, Nights N (other names: their first letter; a plain "On" day: none)
+function shiftCode(shift) {
+  const s = String(shift || "").toLowerCase();
+  if (!s || s === "on" || s === "off") return "";
+  return { days: "D", afternoons: "A", nights: "N" }[s] || s[0].toUpperCase();
+}
+
+// Who's in on each shift, e.g. ["D: M1 E1", "A: E1"] (Mech, Elec, Multi-skilled; Extra = overtime/cover)
+function coverLines(cover) {
+  return (cover || []).map(c => {
+    const label = c.shift === "Extra" ? "Extra" : shiftCode(c.shift) || "In";
+    const heads = [c.mech ? `M${c.mech}` : "", c.elec ? `E${c.elec}` : "", c.multi ? `Mu${c.multi}` : ""].filter(Boolean).join(" ");
+    return `${label}: ${heads}`;
+  });
+}
+
+function coverText(cover) {
+  return coverLines(cover).join(" · ");
+}
+
 // Toast listing jobs an absence (or labour change) affected, with a link to the plan board
 function showImpacts(impacts) {
   if (!impacts?.length) return;

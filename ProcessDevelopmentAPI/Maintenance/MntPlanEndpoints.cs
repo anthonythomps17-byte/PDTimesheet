@@ -123,6 +123,63 @@ public static partial class MntEndpoints
             return Results.Ok(await MntReports.Board(db, monday, f));
         });
 
+        // ── Plan a job by hand ───────────────────────────────────────────────
+        // A machine × task on a chosen first day (e.g. SC1–SC4 before their last-done dates are known):
+        // the rules must allow it; short labour needs confirming. Its later days follow as usual.
+        mnt.MapPost("/plan/add", async (MntAddPlanRequest r, ClaimsPrincipal user, AppDbContext db) =>
+        {
+            if (!MntAuth.IsManager(user)) return MntAuth.Forbidden("plan jobs");
+            if (r.Date == null) return Bad("Choose the day.");
+            var date = r.Date.Value.Date;
+            var today = DateTime.Today;
+            if (date < today) return Bad("Jobs can't be planned in the past.");
+
+            return await MntPlanner.Exclusive(async () =>
+            {
+                await MntPlanner.EnsureStates(db);
+                var w = await MntWorld.Load(db, today, true, today, date.AddDays(14));
+                if (!w.Machines.TryGetValue(r.MachineId, out var m) || !m.Active) return Bad("Choose the machine.");
+                if (!w.Tasks.TryGetValue(r.TaskId, out var t) || !t.Active) return Bad("Choose the task.");
+                if (t.MachineTypeId != m.MachineTypeId) return Bad($"{t.Name} isn't a task for {m.Code}'s machine type.");
+                var open = w.OpenPlan(m.MachineId, t.TaskId);
+                if (open != null) return Bad($"{m.Code} {t.Name} is already planned for {MntDates.Short(open.PlannedDate)} – move that job instead.");
+
+                var at = MntSlots.At(w, m, t, date);
+                if (at.RuleProblem != null) return Bad($"{MntDates.Short(date)} is blocked: {at.RuleProblem}.");
+                if (at.LabourProblem != null && !r.Force)
+                    return Results.Json(new { success = false, needsConfirm = true,
+                        message = $"{MntDates.Short(date)}: {at.LabourProblem}. Book it anyway?" }, statusCode: 409);
+
+                var state = w.States.FirstOrDefault(s => s.MachineId == m.MachineId && s.TaskId == t.TaskId);
+                var due = state != null ? MntDue.Compute(t, state, w.HoursFor(m.MachineId), today, w.Settings) : null;
+                var by = MntAuth.Name(user);
+                var plan = new MntPlan
+                {
+                    MachineId     = m.MachineId,
+                    TaskId        = t.TaskId,
+                    PlannedDate   = date,
+                    ExtraDates    = at.ExtraDates,
+                    PlannedWeek   = MntDates.IsoWeek(date),
+                    DueDate       = due?.DueDate ?? date,
+                    HoursAtPlan   = due?.CurrentHours,
+                    Status        = "Planned",
+                    AtRisk        = due?.DueDate != null && date > due.DueDate,
+                    LabourShort   = at.LabourProblem != null,
+                    BlockedReason = $"Planned by hand ({by})",
+                    CreatedBy     = by
+                };
+                db.MntPlans.Add(plan);
+                await db.SaveChangesAsync();
+                db.MntPlanChanges.Add(new MntPlanChange
+                {
+                    PlanId = plan.PlanId, ChangeType = "Created", ToDate = plan.PlannedDate, Reason = "Planned by hand",
+                    Status = "Applied", Source = "User", CreatedBy = by
+                });
+                await db.SaveChangesAsync();
+                return Results.Ok(new { success = true, message = $"{m.Code} {t.Name} planned for {MntDates.Short(date)}.", plan = PlanView(plan) });
+            });
+        });
+
         // ── Issue / unissue a week (Saturday–Friday) ─────────────────────────
         // An issued week is frozen: the planner doesn't book into it and absences only propose moves.
 
@@ -482,6 +539,14 @@ public static partial class MntEndpoints
 public class MntBaselineRequest { public int MachineId { get; set; } public int TaskId { get; set; } public DateTime? LastDoneDate { get; set; } public decimal? LastDoneHours { get; set; } }
 
 public class MntIssueRequest { public DateTime? Date { get; set; } }   // any day in the Saturday–Friday week
+
+public class MntAddPlanRequest
+{
+    public int       MachineId { get; set; }
+    public int       TaskId    { get; set; }
+    public DateTime? Date      { get; set; }   // first day
+    public bool      Force     { get; set; }   // book even if labour is short
+}
 
 public class MntRescheduleRequest
 {
