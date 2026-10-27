@@ -81,9 +81,6 @@ const api = {
       body: JSON.stringify({ username, password })
     }),
 
-  // ── Run hours (read-only, from SCADA) ─────────────────────────────────────
-  runHoursLatest: () => apiRequest("/api/maintenance/run-hours/latest"),
-
   // ── Maintenance planning (/api/mnt) ───────────────────────────────────────
   mntMeta: () => apiRequest("/api/mnt/meta"),
   mntGet:  path => apiRequest(`/api/mnt${path}`),

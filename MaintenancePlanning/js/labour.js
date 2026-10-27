@@ -1,12 +1,15 @@
-// Labour: people × days grid of rostered hours from shift patterns. Managers click a cell (or
-// drag across a row) to add an absence, click an absence to edit it, and add overtime or
-// contractor hours. The footer shows available hours per trade against the planned load,
-// red where short. Saving an absence lists any jobs it left short or at risk.
+// Labour: one table per period. At the top, per trade per day, the hours needed for planned jobs
+// against the hours available for planned work, and what's left (spare or short). Below it, who's
+// in: each person's shift and hours, absences, overtime and contractors. Managers click a person's
+// day (or drag across a row) to add an absence, click an absence to change it, and add overtime or
+// contractor hours. The same table sits under the Plan board for the board's week. Saving an
+// absence lists any jobs it left short or at risk.
 const labourModule = (() => {
   let view = "week";
   let anchor = null;     // first day shown
   let data = null;
   let drag = null;       // { personId, from, to }
+  let after = () => load();   // what to reload after a change: this page or the Plan board
 
   const TYPE_LABEL = { Holiday: "Holiday", Sickness: "Sickness", Training: "Training", OtherWork: "Other work", Other: "Other", Unavailable: "Unavailable" };
   const TYPE_TAG   = { Holiday: "Hol", Sickness: "Sick", Training: "Trn", OtherWork: "Work", Other: "Oth", Unavailable: "Off" };
@@ -42,7 +45,7 @@ const labourModule = (() => {
     return { Holiday: "abs-holiday", Sickness: "abs-sickness", Training: "abs-training" }[cell.absenceType] || "abs-other";
   }
 
-  function cellHtml(person, cell) {
+  function cellHtml(d, person, cell) {
     const off = cell.rostered === 0;
     const half = cell.absenceType && (cell.portion === "AM" || cell.portion === "PM" || cell.portion === "Hours");
     const title = [
@@ -52,53 +55,152 @@ const labourModule = (() => {
       person.isApprentice ? "Apprentice – not in the labour pool" : `${fmt.hours(cell.available)} h for planned work`
     ].filter(Boolean).join("\n");
     return `
-      <td class="lab-cell ${off ? "off" : ""} ${absClass(cell)} ${cell.openEnded ? "open-ended" : ""} ${cell.date === data.today ? "today" : ""}"
+      <td class="lab-cell ${off ? "off" : ""} ${absClass(cell)} ${cell.openEnded ? "open-ended" : ""} ${cell.date === d.today ? "today" : ""}"
           data-person="${person.personId}" data-date="${cell.date}" ${cell.absenceId ? `data-absence="${cell.absenceId}"` : ""} title="${escapeHtml(title)}">
         ${cell.absenceType && !off ? `<span class="lab-tag">${TYPE_TAG[cell.absenceType] || ""}${cell.tentative ? "?" : ""}</span>` : ""}
-        <span class="lab-hours">${!off && shiftCode(cell.shift) ? `<span class="lab-shift shift-${shiftCode(cell.shift)}">${shiftCode(cell.shift)}</span>` : ""}${off ? "–" : fmt.hours(cell.rostered)}${half ? "<sup>½</sup>" : ""}</span>
+        ${cell.absenceType && !off && !half && !cell.tentative ? "" /* off all day: the tag says it */ :
+          `<span class="lab-hours">${!off && shiftCode(cell.shift) ? `<span class="lab-shift shift-${shiftCode(cell.shift)}">${shiftCode(cell.shift)}</span>` : ""}${off ? "–" : fmt.hours(cell.rostered)}${half ? "<sup>½</sup>" : ""}</span>`}
         ${cell.additions ? `<span class="lab-extra">+${fmt.hours(cell.additions)}</span>` : ""}
       </td>`;
   }
 
-  function footer() {
-    const t = data.totals;
-    const row = (label, fn, cls = () => "") =>
-      `<tr class="lab-total"><th>${label}</th>${t.map(x => `<td class="${cls(x)}">${fn(x)}</td>`).join("")}</tr>`;
+  // How a trade's available hours are made up, for the cell's tooltip
+  function availTitle(x) {
+    return [`Rostered ${fmt.hours(x.rostered)} h`, x.absent > 0 ? `off ${fmt.hours(x.absent)} h` : "",
+            `planned-work share ${fmt.hours(x.allocated)} h (the rest is breakdown cover)`,
+            x.additions > 0 ? `+ ${fmt.hours(x.additions)} h overtime / contractors` : "",
+            x.tentative > 0 ? `${fmt.hours(x.tentative)} h requested holiday not taken off yet` : ""]
+      .filter(Boolean).join("\n") + `\n= ${fmt.hours(x.capacity)} h available`;
+  }
+
+  // Needed vs available per trade per day, under the day's result. Compact (month view) drops the
+  // words so the columns stay narrow.
+  function summaryRows(d, compact) {
+    const t = d.totals;
+    const cols = d.days.length + 1;
+    const row = (label, cells, cls = "") => `<tr class="lab-sum ${cls}"><th>${label}</th>${cells.join("")}</tr>`;
+    const h = n => compact ? fmt.hours(n) : `${fmt.hours(n)} h`;
+
+    const trade = (key, name) =>
+      `<tr class="lab-group"><th colspan="${cols}">${name}</th></tr>` +
+      row("Needed <small>for planned jobs</small>", t.map(x => `<td>${x.load[key] > 0 ? h(x.load[key]) : `<span class="muted">–</span>`}</td>`)) +
+      row("Available <small>for planned work</small>", t.map(x => {
+        const c = x[key];
+        const notes = compact ? "" : [
+          c.absent > 0 ? `<small class="lab-off">${fmt.hours(c.absent)} h off</small>` : "",
+          c.additions > 0 ? `<small class="lab-plus">+${fmt.hours(c.additions)} h extra</small>` : ""].join("");
+        if (c.capacity <= 0 && c.rostered <= 0) return `<td><span class="muted">–</span></td>`;
+        return `<td title="${escapeHtml(availTitle(c))}">${h(c.capacity)}${notes}</td>`;
+      })) +
+      row("Spare / short", t.map(x => {
+        const left = x[key].capacity - x.load[key];
+        if (left >= 0) return `<td>${x[key].capacity > 0 || x.load[key] > 0 ? `<span class="bal ok">+${h(left)}</span>` : ""}</td>`;
+        // Over this trade's own hours: red unless the multi-skilled pool makes it up
+        const covered = x.shortfall <= 0;
+        return `<td><span class="bal ${covered ? "covered" : "short"}" title="${covered ? "Multi-skilled cover makes up the difference" : "Not enough hours"}">−${h(-left)}${covered && !compact ? " · multi" : ""}</span></td>`;
+      }));
+
     return `
-      ${row("Mech available / planned", x => `${fmt.hours(x.mech.capacity)} / ${fmt.hours(x.load.mech)}`,
-            x => x.shortfall > 0 && x.load.mech > x.mech.capacity ? "short" : "")}
-      ${row("Elec available / planned", x => `${fmt.hours(x.elec.capacity)} / ${fmt.hours(x.load.elec)}`,
-            x => x.shortfall > 0 && x.load.elec > x.elec.capacity ? "short" : "")}
-      ${t.some(x => x.multi.capacity > 0) ? row("Multi-skilled cover", x => fmt.hours(x.multi.capacity)) : ""}
-      ${row("Short by", x => x.shortfall > 0 ? fmt.hours(x.shortfall) : "", x => x.shortfall > 0 ? "short" : "")}
-      ${t.some(x => (x.cover || []).length > 1) ? row("Shift cover (heads)", x => `<small class="cover-cell">${coverLines(x.cover).map(escapeHtml).join("<br>")}</small>`) : ""}
-      ${data.people.some(p => p.isApprentice) ? row("Apprentices in (not labour)", x => x.apprentices || "") : ""}`;
+      ${row("Day", t.map(x => {
+        if (x.shortfall > 0) return `<td><span class="bal short">${compact ? `−${fmt.hours(x.shortfall)}` : `Short ${fmt.hours(x.shortfall)} h`}</span></td>`;
+        return `<td>${x.load.mech + x.load.elec > 0 ? `<span class="bal ok">${compact ? "✓" : "✓ Covered"}</span>` : `<span class="muted">${compact ? "" : "No jobs"}</span>`}</td>`;
+      }), "overall")}
+      ${trade("mech", "Mechanical")}
+      ${trade("elec", "Electrical")}
+      ${t.some(x => x.multi.capacity > 0) ? `<tr class="lab-group"><th colspan="${cols}">Multi-skilled</th></tr>` +
+        row("Available <small>covers either trade</small>", t.map(x => `<td title="${escapeHtml(availTitle(x.multi))}">${x.multi.capacity > 0 ? h(x.multi.capacity) : `<span class="muted">–</span>`}</td>`)) : ""}`;
+  }
+
+  // Who's in: people by trade, apprentices (counted, not labour), overtime/contractors who aren't
+  // on the people list, and heads per shift where there's more than one shift
+  function peopleRows(d) {
+    const cols = d.days.length + 1;
+    const trades = [["Mech", "Mechanical"], ["Elec", "Electrical"], ["Multi", "Multi-skilled"]];
+    const groups = [
+      ...trades.map(([trade, name]) => [name, d.people.filter(p => p.trade === trade && !p.isApprentice)]),
+      ["Apprentices – not counted as labour", d.people.filter(p => p.isApprentice)]
+    ];
+    const people = groups.map(([name, list]) => !list.length ? "" :
+      `<tr class="lab-sub"><th colspan="${cols}">${name}</th></tr>` +
+      list.map(p => `
+        <tr class="${p.isApprentice ? "apprentice" : ""}">
+          <th class="lab-person">${escapeHtml(p.name)}<small>${p.isApprentice ? `${escapeHtml(p.trade)} apprentice` : `${p.maintenanceAllocationPct}% planned work`}${p.site ? ` · ${escapeHtml(p.site)}` : ""}</small></th>
+          ${p.cells.map(c => cellHtml(d, p, c)).join("")}
+        </tr>`).join("")).join("");
+
+    const others = (d.additions || []).filter(a => !a.personId && d.days.includes(a.date));
+    const t = d.totals;
+    return `
+      <tr class="lab-group"><th colspan="${cols}">Who's in</th></tr>
+      ${people || `<tr><td colspan="${cols}" class="empty">No people yet – add them on Setup → People.</td></tr>`}
+      ${others.length ? `<tr class="lab-sum"><th>Overtime / contractors</th>${d.days.map(day =>
+        `<td class="lab-names">${others.filter(a => a.date === day).map(a =>
+          `<span class="lab-plus" title="${escapeHtml(`${a.additionType} – ${a.trade}`)}">${escapeHtml(a.name || a.additionType)} ${fmt.hours(a.hours)} h</span>`).join("")}</td>`).join("")}</tr>` : ""}
+      ${t.some(x => (x.cover || []).length > 1) ? `<tr class="lab-sum"><th>Heads per shift <small>M mech · E elec · Mu multi</small></th>${t.map(x =>
+        `<td><small class="cover-cell">${coverLines(x.cover).map(escapeHtml).join("<br>")}</small></td>`).join("")}</tr>` : ""}`;
+  }
+
+  function table(d, compact) {
+    return `
+      <table class="lab-grid ${d.isManager ? "editable" : ""} ${compact ? "compact" : ""}">
+        <thead><tr><th></th>${d.days.map(day => {
+          const dt = new Date(`${day}T00:00:00`);
+          const weekend = dt.getDay() === 0 || dt.getDay() === 6;
+          return `<th class="${day === d.today ? "today" : ""} ${weekend ? "weekend" : ""}">
+            ${dt.toLocaleDateString("en-GB", { weekday: "short" })}<br>${dt.getDate()}</th>`;
+        }).join("")}</tr></thead>
+        <tbody>${summaryRows(d, compact)}${peopleRows(d)}</tbody>
+      </table>`;
+  }
+
+  function legend(d) {
+    return `
+      <div class="legend">
+        <span class="lg bal ok">+ spare</span><span class="lg bal short">− short</span>
+        <span><span class="lab-shift shift-D">D</span>days <span class="lab-shift shift-A">A</span>afternoons</span>
+        <span class="lg abs-holiday">Holiday</span><span class="lg abs-requested">Requested</span>
+        <span class="lg abs-sickness">Sick</span><span class="lg abs-training">Training</span><span class="lg abs-other">Other</span>
+        <span class="lg lg-extra">+ Overtime</span>
+        <span class="muted small">${d.includeRequestedHolidays ? "Requested holidays are taken off." : "Requested holidays aren't taken off until approved."}</span>
+      </div>`;
+  }
+
+  function stillOffHtml(d) {
+    const stillOff = d.absences.filter(a => a.openEnded);
+    if (!stillOff.length) return "";
+    return `<div class="still-off">
+      ${stillOff.map(a => `
+        <div class="still-off-item">
+          <span><strong>${escapeHtml(a.person)}</strong> ${d.isManager ? escapeHtml(TYPE_LABEL[a.absenceType] || a.absenceType).toLowerCase() : "unavailable"}
+            since ${fmt.day(a.startDate)} – still off, planned back ${fmt.day(addDays(a.lastDayOff, 1))}</span>
+          ${d.isManager ? `<button type="button" class="primary-btn small" data-returned="${a.absenceId}">Returned</button>` : ""}
+        </div>`).join("")}
+    </div>`;
+  }
+
+  function managerButtons(d) {
+    return d.isManager ? `<div class="tool-group">
+      <button type="button" class="secondary-btn" data-add-extra>Add overtime / contractor</button>
+      <button type="button" class="primary-btn" data-add-absence>Add absence</button>
+    </div>` : "";
+  }
+
+  // Buttons and clicks shared by the Labour page and the Plan board panel; done reloads whichever it is
+  function wire(el, d, done) {
+    const open = fn => (...args) => { after = done; return fn(...args); };
+    el.querySelector("[data-add-absence]")?.addEventListener("click", open(() => absenceDialog({})));
+    el.querySelector("[data-add-extra]")?.addEventListener("click", open(() => extraDialog()));
+    el.querySelectorAll("[data-returned]").forEach(b => b.addEventListener("click",
+      open(() => returnedDialog(d.absences.find(a => a.absenceId === Number(b.dataset.returned))))));
+    if (d.isManager) wireGrid(el.querySelector(".lab-grid"), d, open);
   }
 
   function render() {
     const manager = data.isManager;
     const [from, to] = range();
-    const days = data.days;
-    const trades = [["Mech", "Mechanical"], ["Elec", "Electrical"], ["Multi", "Multi-skilled"]];
-    const stillOff = data.absences.filter(a => a.openEnded);
     const label = view === "week"
       ? `${fmt.day(from)} – ${fmt.day(to)}`
       : new Date(`${from}T00:00:00`).toLocaleDateString("en-GB", { month: "long", year: "numeric" });
-
-    // Labour by trade, then apprentices on their own (shown and counted, but not in the pool)
-    const groups = [
-      ...trades.map(([trade, name]) => [name, data.people.filter(p => p.trade === trade && !p.isApprentice)]),
-      ["Apprentices – not in the labour pool", data.people.filter(p => p.isApprentice)]
-    ];
-    const body = groups.map(([name, people]) => {
-      if (!people.length) return "";
-      return `<tr class="lab-group"><th colspan="${days.length + 1}">${name}</th></tr>` +
-        people.map(p => `
-          <tr class="${p.isApprentice ? "apprentice" : ""}">
-            <th class="lab-person">${escapeHtml(p.name)}<small>${p.isApprentice ? `${escapeHtml(p.trade)} apprentice` : `${p.maintenanceAllocationPct}% planned work`}${p.site ? ` · ${escapeHtml(p.site)}` : ""}</small></th>
-            ${p.cells.map(c => cellHtml(p, c)).join("")}
-          </tr>`).join("");
-    }).join("");
 
     host().innerHTML = `
       <div class="card">
@@ -113,42 +215,15 @@ const labourModule = (() => {
               <button type="button" class="${view === "month" ? "active" : ""}" data-view="month">Month</button>
             </span>
           </div>
-          ${manager ? `<div class="tool-group">
-            <button type="button" class="secondary-btn" id="labAddExtra">Add overtime / contractor</button>
-            <button type="button" class="primary-btn" id="labAddAbsence">Add absence</button>
-          </div>` : ""}
+          ${managerButtons(data)}
         </div>
         <div id="labourFilters"></div>
-
-        ${stillOff.length ? `<div class="still-off">
-          ${stillOff.map(a => `
-            <div class="still-off-item">
-              <span><strong>${escapeHtml(a.person)}</strong> ${manager ? escapeHtml(TYPE_LABEL[a.absenceType] || a.absenceType).toLowerCase() : "unavailable"}
-                since ${fmt.day(a.startDate)} – still off, planned back ${fmt.day(addDays(a.lastDayOff, 1))}</span>
-              ${manager ? `<button type="button" class="primary-btn small" data-returned="${a.absenceId}">Returned</button>` : ""}
-            </div>`).join("")}
-        </div>` : ""}
-
-        <div class="legend">
-          <span class="lg abs-holiday">Holiday</span><span class="lg abs-requested">Requested holiday</span>
-          <span class="lg abs-sickness">Sickness</span><span class="lg abs-training">Training</span>
-          <span class="lg abs-other">Other / other work</span><span class="lg lg-extra">+ Overtime / contractor</span>
-          ${data.includeRequestedHolidays ? `<span class="muted small">Requested holidays are deducted (setting).</span>` : `<span class="muted small">Requested holidays aren't deducted until approved.</span>`}
-        </div>
-
-        <div class="table-wrap">
-          <table class="lab-grid ${manager ? "editable" : ""}">
-            <thead><tr><th></th>${days.map(d => {
-              const dt = new Date(`${d}T00:00:00`);
-              const weekend = dt.getDay() === 0 || dt.getDay() === 6;
-              return `<th class="${d === data.today ? "today" : ""} ${weekend ? "weekend" : ""}">
-                ${dt.toLocaleDateString("en-GB", { weekday: "short" })}<br>${dt.getDate()}</th>`;
-            }).join("")}</tr></thead>
-            <tbody>${body || `<tr><td colspan="${days.length + 1}" class="empty">No people yet – add them on Setup → People.</td></tr>`}</tbody>
-            <tfoot>${footer()}</tfoot>
-          </table>
-        </div>
-        ${manager ? `<p class="hint">Click a day, or drag across days, to add an absence. Click a coloured day to change it.</p>` : ""}
+        ${stillOffHtml(data)}
+        ${legend(data)}
+        <div class="table-wrap">${table(data, view === "month")}</div>
+        <p class="hint">Needed = hours booked on planned jobs that day. Available = rostered hours less absences, times each person's
+          planned-work share (the rest is kept for breakdowns), plus overtime and contractors. Hover a figure for how it's made up.
+          ${manager ? "Click a person's day, or drag across days, to add an absence; click a coloured day to change it." : ""}</p>
         ${manager && data.additions.length ? `
           <h3 class="card-title">Extra hours in this period</h3>
           <table class="mnt-table compact"><tbody>
@@ -164,9 +239,6 @@ const labourModule = (() => {
     }));
     host().querySelectorAll("[data-view]").forEach(b => b.addEventListener("click", () => setView(b.dataset.view)));
     mntFilters.render(document.getElementById("labourFilters"), load, ["site", "trade"]);
-    document.getElementById("labAddAbsence")?.addEventListener("click", () => absenceDialog({}));
-    document.getElementById("labAddExtra")?.addEventListener("click", () => extraDialog());
-    host().querySelectorAll("[data-returned]").forEach(b => b.addEventListener("click", () => returnedDialog(Number(b.dataset.returned))));
     host().querySelectorAll("[data-del-extra]").forEach(b => b.addEventListener("click", async () => {
       try {
         const res = await api.mntDel(`/labour/additions/${b.dataset.delExtra}`);
@@ -175,17 +247,40 @@ const labourModule = (() => {
         load();
       } catch (error) { showToast(error.message, "error"); }
     }));
-    if (manager) wireGrid();
+    wire(host(), data, load);
   }
 
-  // Click a cell, or press and drag along one person's row, to pick days
-  function wireGrid() {
-    const grid = host().querySelector(".lab-grid");
+  // Under the Plan board: the same table for the board's days, so the week's jobs and the people to
+  // do them are on one page. Changes made here reload the Plan board.
+  async function panel(el, from, to, done) {
+    try {
+      const d = await api.mntGet(`/labour/capacity${mntFilters.query({ from, to }, ["site", "trade"])}`);
+      el.innerHTML = `
+        <div class="page-tools">
+          <h2 class="card-title">Labour – needed vs available</h2>
+          ${managerButtons(d)}
+        </div>
+        ${stillOffHtml(d)}
+        ${legend(d)}
+        <div class="table-wrap">${table(d, false)}</div>
+        <p class="hint">Needed = hours booked on the jobs above. Available = rostered hours less absences, times the planned-work share,
+          plus overtime and contractors – hover a figure for how it's made up.
+          ${d.isManager ? "Click a person's day to add or change an absence. The Labour page has the month view." : ""}</p>`;
+      wire(el, d, done);
+    } catch (error) {
+      el.innerHTML = `<p class="error-text">Could not load labour: ${escapeHtml(error.message)}</p>`;
+    }
+  }
+
+  // Click a cell, or press and drag along one person's row, to pick days. open() remembers which
+  // view to reload once the dialog saves.
+  function wireGrid(grid, d, open) {
     const paint = () => grid.querySelectorAll(".lab-cell").forEach(td => {
       const on = drag && Number(td.dataset.person) === drag.personId &&
         td.dataset.date >= (drag.from < drag.to ? drag.from : drag.to) && td.dataset.date <= (drag.from < drag.to ? drag.to : drag.from);
       td.classList.toggle("selecting", !!on);
     });
+    const edit = open(a => absenceDialog(a));
 
     grid.addEventListener("mousedown", e => {
       const td = e.target.closest(".lab-cell");
@@ -202,15 +297,15 @@ const labourModule = (() => {
     });
     const finish = () => {
       if (!drag) return;
-      const d = drag;
+      const x = drag;
       drag = null;
       paint();
-      const [a, b] = d.from < d.to ? [d.from, d.to] : [d.to, d.from];
-      if (a === b && d.absenceId) {
-        const abs = data.absences.find(x => x.absenceId === Number(d.absenceId));
-        if (abs) return absenceDialog(abs);
+      const [a, b] = x.from < x.to ? [x.from, x.to] : [x.to, x.from];
+      if (a === b && x.absenceId) {
+        const abs = d.absences.find(y => y.absenceId === Number(x.absenceId));
+        if (abs) return edit(abs);
       }
-      absenceDialog({ personId: d.personId, startDate: a, endDate: b });
+      edit({ personId: x.personId, startDate: a, endDate: b });
     };
     grid.addEventListener("mouseup", finish);
     grid.addEventListener("mouseleave", () => { if (drag) finish(); });
@@ -219,8 +314,8 @@ const labourModule = (() => {
     grid.addEventListener("keydown", e => {
       const td = e.target.closest(".lab-cell");
       if (!td || e.key !== "Enter") return;
-      const abs = td.dataset.absence && data.absences.find(x => x.absenceId === Number(td.dataset.absence));
-      absenceDialog(abs || { personId: Number(td.dataset.person), startDate: td.dataset.date, endDate: td.dataset.date });
+      const abs = td.dataset.absence && d.absences.find(x => x.absenceId === Number(td.dataset.absence));
+      edit(abs || { personId: Number(td.dataset.person), startDate: td.dataset.date, endDate: td.dataset.date });
     });
   }
 
@@ -254,7 +349,7 @@ const labourModule = (() => {
       actions: [
         { label: "Cancel" },
         ...(editing ? [{ label: "Delete", kind: "danger", onClick: () => deleteAbsence(a) }] : []),
-        ...(editing && a.openEnded ? [{ label: "Returned…", onClick: () => { setTimeout(() => returnedDialog(a.absenceId)); } }] : []),
+        ...(editing && a.openEnded ? [{ label: "Returned…", onClick: () => { setTimeout(() => returnedDialog(a)); } }] : []),
         { label: "Save", kind: "primary", onClick: dlg => saveAbsence(a, dlg) }
       ]
     });
@@ -286,17 +381,17 @@ const labourModule = (() => {
       : await api.mntPost("/labour/absences", body);
     showToast(res.message, res.impacts?.length ? "error" : "success");
     showImpacts(res.impacts);
-    load();
+    after();
   }
 
   async function deleteAbsence(a) {
     const res = await api.mntDel(`/labour/absences/${a.absenceId}`);
     showToast(res.message, "success");
-    load();
+    after();
   }
 
-  function returnedDialog(absenceId) {
-    const a = data.absences.find(x => x.absenceId === absenceId);
+  function returnedDialog(a) {
+    const absenceId = a.absenceId;
     mntModal.open({
       title: `${a?.person || "Absence"} – returned`,
       body: `<div class="form-grid"><label>First day back <input name="returnDate" type="date" value="${ymd(new Date())}" /></label></div>`,
@@ -308,7 +403,7 @@ const labourModule = (() => {
             const res = await api.mntPut(`/labour/absences/${absenceId}/return`, readForm(dlg));
             showToast(res.message, "success");
             showImpacts(res.impacts);
-            load();
+            after();
           }
         }
       ]
@@ -369,7 +464,7 @@ const labourModule = (() => {
               });
               showToast(res.message, "success");
             }
-            load();
+            after();
           }
         }
       ]
@@ -415,5 +510,5 @@ const labourModule = (() => {
     }
   }
 
-  return { load };
+  return { load, panel };
 })();

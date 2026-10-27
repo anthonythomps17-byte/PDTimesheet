@@ -20,6 +20,9 @@ public static partial class MntEndpoints
             await MntPlanner.EnsureStates(db);
             var today = DateTime.Today;
             var w = await MntWorld.Load(db, today, true, today.AddDays(-7), today.AddDays(400));
+            // Hours each SCADA machine ran over the last 7 days, beside the longer run rate the due dates use
+            var lastWeek = await MntHoursReader.Load(db, w.Machines.Values.Where(m => m.HoursSource is "Scada" or "ScadaShift"),
+                new MntSettings { RunRateDays = 7 }, today);
 
             var rows = new List<object>();
             foreach (var (m, t, s) in w.ActivePairs())
@@ -63,6 +66,7 @@ public static partial class MntEndpoints
                     lastDoneDate = s.LastDoneDate.HasValue ? MntDates.Ymd(s.LastDoneDate.Value) : null,
                     s.LastDoneHours,
                     due.CurrentHours, due.RatePerDay, due.HoursUsed, due.PctUsed,
+                    last7Days = lastWeek.TryGetValue(m.MachineId, out var wk) && wk.RatePerDay is { } r7 ? Math.Round(r7 * 7, 1) : (decimal?)null,
                     hoursDue = due.HoursDue.HasValue ? MntDates.Ymd(due.HoursDue.Value) : null,
                     calendarDue = due.CalendarDue.HasValue ? MntDates.Ymd(due.CalendarDue.Value) : null,
                     dueDate = due.DueDate.HasValue ? MntDates.Ymd(due.DueDate.Value) : null,

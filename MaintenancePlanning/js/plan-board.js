@@ -2,7 +2,8 @@
 // over several days, e.g. Oven then Twister). Managers drag a job's first-day card to another
 // day to reschedule it (a reason is required; its later days follow); days the machine's rules
 // don't allow are greyed while dragging. One-off jobs (PM Maintenance / Planned Work) are added
-// and edited here too. Each day shows Mech/Elec labour planned against capacity.
+// and edited here too. Each day says whether its labour is covered; the labour panel under the
+// board (labourModule.panel) shows the hours needed against those available, and who's in.
 const planBoardModule = (() => {
   let week = null;
   let board = null;
@@ -16,14 +17,13 @@ const planBoardModule = (() => {
     load();
   }
 
-  function labourBar(label, load, cap, short) {
-    const pct = cap > 0 ? Math.min(100, (load / cap) * 100) : (load > 0 ? 100 : 0);
-    return `
-      <div class="labour-bar ${short ? "short" : ""}" title="${label}: ${fmt.hours(load)} h planned of ${fmt.hours(cap)} h">
-        <span class="lb-label">${label}</span>
-        <span class="lb-track"><span style="width:${pct}%"></span></span>
-        <span class="lb-num">${fmt.hours(load)}/${fmt.hours(cap)}</span>
-      </div>`;
+  // The day's labour at a glance; the panel under the board has the detail
+  function labourChip(d) {
+    const title = `Mech ${fmt.hours(d.loadMech)} of ${fmt.hours(d.capMech)} h · Elec ${fmt.hours(d.loadElec)} of ${fmt.hours(d.capElec)} h` +
+      `${d.capMulti ? ` · multi-skilled ${fmt.hours(d.capMulti)} h` : ""} – see Labour below`;
+    if (d.shortfall > 0) return `<button type="button" class="lab-chip short" data-to-labour title="${escapeHtml(title)}">Short ${fmt.hours(d.shortfall)} h</button>`;
+    if (d.loadMech + d.loadElec > 0) return `<button type="button" class="lab-chip ok" data-to-labour title="${escapeHtml(title)}">✓ Labour</button>`;
+    return "";
   }
 
   function cardHtml(c, draggable) {
@@ -67,13 +67,7 @@ const planBoardModule = (() => {
         <div class="day-col ${d.date === today ? "today" : ""} ${past ? "past" : ""} ${d.issued ? "issued" : ""}" data-date="${d.date}">
           <div class="day-head">
             <strong>${fmt.day(d.date)}${d.issued ? ` <span class="issued-tag" title="This week's plan has been issued – the planner won't change it">🔒 Issued</span>` : ""}</strong>
-            ${labourBar("Mech", d.loadMech, d.capMech + (d.capMulti || 0), d.shortfall > 0 && d.loadMech > d.capMech)}
-            ${labourBar("Elec", d.loadElec, d.capElec + (d.capMulti || 0), d.shortfall > 0 && d.loadElec > d.capElec)}
-            ${d.shortfall > 0 ? `<div class="short-note">Short ${fmt.hours(d.shortfall)} h</div>` : ""}
-            ${d.tentative > 0 ? `<div class="tentative-note">${fmt.hours(d.tentative)} h requested holiday</div>` : ""}
-            ${(board.extras || []).filter(x => x.date === d.date).map(x => `<div class="extra-note" title="${escapeHtml(`${x.type} hours – added to the ${x.trade} labour available`)}">+ ${escapeHtml(x.type)}${x.name ? ` ${escapeHtml(x.name)}` : ""} · ${escapeHtml(x.trade)} ${fmt.hours(x.hours)} h</div>`).join("")}
-            ${(d.cover || []).length > 1 ? `<div class="cover-note" title="Heads in on each shift: M Mech, E Elec, Mu multi-skilled (D days, A afternoons, N nights). A crew must come from one shift.">${escapeHtml(coverText(d.cover))}</div>` : ""}
-            ${d.apprentices > 0 ? `<div class="apprentice-note" title="Apprentices in – not counted as labour">+ ${d.apprentices} apprentice${d.apprentices === 1 ? "" : "s"}</div>` : ""}
+            ${labourChip(d)}
           </div>
           <div class="day-cards">${cards.map(c => cardHtml(c, canDrag(c))).join("") + oneOffs.map(oneOffHtml).join("") || `<div class="day-empty">—</div>`}</div>
         </div>`;
@@ -117,8 +111,9 @@ const planBoardModule = (() => {
             <div class="backlog-cards">${board.backlog.map(c => cardHtml(c, canDrag(c))).join("")}</div>
           </div>` : ""}
         <div class="board">${columns}</div>
-        <p class="hint">${manager ? "Drag a job to another day to reschedule it (a multi-day job by its first day – the rest follow). Grey days aren't allowed for that machine (hover for why). " : ""}Bars show planned hours, one-off jobs included, against available Mech/Elec hours (multi-skilled cover included).</p>
-      </div>`;
+        <p class="hint">${manager ? "Drag a job to another day to reschedule it (a multi-day job by its first day – the rest follow). Grey days aren't allowed for that machine (hover for why). " : ""}Each day shows whether there's enough labour for its jobs; the hours and who's in are below.</p>
+      </div>
+      <div class="card" id="planLabour"><p class="muted">Loading labour…</p></div>`;
 
     host().querySelectorAll("[data-w]").forEach(b => b.addEventListener("click", () => {
       if (b.dataset.w === "0") { week = null; load(); } else shiftWeek(Number(b.dataset.w));
@@ -154,6 +149,9 @@ const planBoardModule = (() => {
     });
     mntFilters.render(document.getElementById("planFilters"), load);
     wireCards();
+    const labour = document.getElementById("planLabour");
+    host().querySelectorAll("[data-to-labour]").forEach(b => b.addEventListener("click", () => labour.scrollIntoView({ behavior: "smooth" })));
+    labourModule.panel(labour, board.days[0].date, board.days[board.days.length - 1].date, load);
   }
 
   function findCard(id, day = 0) {

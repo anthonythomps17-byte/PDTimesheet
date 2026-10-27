@@ -12,6 +12,7 @@ function initialiseAuth() {
     appShell.classList.remove("hidden");
     signedInUser.textContent =
       user?.fullName || user?.FullName || user?.username || user?.Username || "Signed in";
+    navigateTo("home");
   }
 
   function showLogin() {

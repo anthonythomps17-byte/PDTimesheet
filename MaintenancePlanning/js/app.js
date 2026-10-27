@@ -1,5 +1,5 @@
 const pageModules = {
-  runHours:    runHoursModule,
+  home:        homeModule,
   due:         dueModule,
   plan:        planBoardModule,
   complete:    completeModule,
@@ -13,11 +13,7 @@ const pageModules = {
 const pageMeta = {
   home: {
     title: "Home",
-    subtitle: "Maintenance and planning overview."
-  },
-  runHours: {
-    title: "Run Hours",
-    subtitle: "Machine run hours from SCADA, updated hourly."
+    subtitle: "What's going on this week: jobs, what needs attention and who's in."
   },
   due: {
     title: "Due list",

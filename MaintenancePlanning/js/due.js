@@ -35,6 +35,12 @@ const dueModule = (() => {
     return `<div class="pct-cell"><div class="pct-bar"><span class="${cls}" style="width:${pct / 1.2}%"></span></div>${fmt.pct(r.pctUsed)}</div>`;
   }
 
+  // Hours run over the last 7 days (SCADA machines): shows a machine that's stood idle
+  function lastWeek(r) {
+    if (r.last7Days == null) return `<span class="muted">—</span>`;
+    return `${fmt.hours(r.last7Days, 0)} h${r.last7Days === 0 ? `<small>not running</small>` : ""}`;
+  }
+
   function renderRows() {
     const search = (document.getElementById("dueSearch")?.value || "").trim().toLowerCase();
     const shown = rows
@@ -49,12 +55,13 @@ const dueModule = (() => {
         <td><strong>${escapeHtml(r.machine)}</strong><small>${escapeHtml(r.type)} · ${escapeHtml(r.group || r.department)}</small></td>
         <td>${escapeHtml(r.task)}<small>${escapeHtml(trigger(r))} · M ${fmt.hours(r.mechHours)} h / E ${fmt.hours(r.elecHours)} h</small></td>
         <td>${pctBar(r)}${r.hoursUsed != null ? `<small>${fmt.hours(r.hoursUsed, 0)} h used${r.ratePerDay ? ` · ${fmt.hours(r.ratePerDay)} h/day` : ""}</small>` : ""}</td>
+        <td>${lastWeek(r)}</td>
         <td>${dueText(r)}</td>
         <td>${planText(r)}</td>
         <td class="due-notes">${r.issues.length ? `<span class="text-red">${escapeHtml(r.issues.join("; "))}</span>` : ""}
             ${r.blocked ? `<small>blocked: ${escapeHtml(r.blocked)}</small>` : ""}</td>
         <td>${manager ? `<button type="button" class="secondary-btn small" data-baseline="${r.machineId}:${r.taskId}">Last done</button>` : ""}</td>
-      </tr>`).join("") || `<tr><td colspan="8" class="empty">Nothing to show.</td></tr>`;
+      </tr>`).join("") || `<tr><td colspan="9" class="empty">Nothing to show.</td></tr>`;
 
     document.querySelectorAll("#dueRows [data-week]").forEach(b =>
       b.addEventListener("click", () => navigateTo("plan", { week: b.dataset.week })));
@@ -114,13 +121,14 @@ const dueModule = (() => {
         <div class="table-wrap">
           <table class="mnt-table">
             <thead><tr>
-              <th>Status</th><th>Machine</th><th>Task</th><th>Interval used</th><th>Projected due</th>
+              <th>Status</th><th>Machine</th><th>Task</th><th>Interval used</th><th>Last 7 days</th><th>Projected due</th>
               <th>Planned</th><th>Notes</th><th></th>
             </tr></thead>
             <tbody id="dueRows"></tbody>
           </table>
         </div>
-        <p class="hint">Planning starts at each task's threshold (usually 90% of the interval), or ${data.horizonDays} days before a calendar due date.</p>
+        <p class="hint">Planning starts at each task's threshold (usually 90% of the interval), or ${data.horizonDays} days before a calendar due date.
+          "Last 7 days" is the hours the machine ran this past week, from SCADA.</p>
       </div>`;
 
     mntFilters.render(document.getElementById("dueFilters"), load);
