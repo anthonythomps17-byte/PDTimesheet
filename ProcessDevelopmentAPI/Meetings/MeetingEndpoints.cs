@@ -154,16 +154,8 @@ public static class MeetingEndpoints
         return (path, error);
     }
 
-    // An action's owner: a PD user, or a name for someone outside PD
-    static async Task<(int? UserId, string? External, string? Error)> Owner(AppDbContext db, int? userId, string? externalName)
-    {
-        if (userId != null)
-        {
-            if (!await db.Users.AnyAsync(u => u.UserId == userId && u.IsActive)) return (null, null, "That owner wasn't found.");
-            return (userId, null, null);
-        }
-        return (null, Clean(externalName, 200), null);
-    }
+    static Task<(int? UserId, string? External, string? Error)> Owner(AppDbContext db, int? userId, string? externalName) =>
+        MeetingOps.Owner(db, userId, externalName);
 
     static string OwnerText(Dictionary<int, string> names, int? userId, string? external) =>
         userId != null ? names.GetValueOrDefault(userId.Value, "Unknown") : external ?? "no owner";
@@ -227,30 +219,9 @@ public static class MeetingEndpoints
 
         meetings.MapPost("", async (MeetingCreateRequest r, ClaimsPrincipal user, AppDbContext db, FeatureService features) =>
         {
-            var me = FeatureAuth.UserId(user)!.Value;
-            var title = Clean(r.Title, 200);
-            if (title == null) return Bad("Give the meeting a title.");
-            if (r.MeetingDate == null) return Bad("Enter the meeting date.");
-            if (r.ProjectId != null)
-            {
-                var project = await db.Projects.AsNoTracking().FirstOrDefaultAsync(p => p.ProjectId == r.ProjectId);
-                if (project == null) return Bad("That project wasn't found.");
-            }
-            if (r.PhaseId != null && (r.ProjectId == null || !await db.ProjectPhases.AnyAsync(p => p.ProjectPhaseId == r.PhaseId && p.ProjectId == r.ProjectId)))
-                return Bad("That phase isn't on the chosen project.");
-
-            var m = new Meeting
-            {
-                ProjectId = r.ProjectId, PhaseId = r.PhaseId, Title = title,
-                MeetingDate = r.MeetingDate.Value, Location = Clean(r.Location, 200),
-                CreatedById = me, Status = MeetingCodes.Draft
-            };
-            db.Meetings.Add(m);
-            await db.SaveChangesAsync();
-            // Whoever sets it up is usually there
-            db.MeetingAttendees.Add(new MeetingAttendee { MeetingId = m.Id, UserId = me, Attendance = MeetingCodes.Attended });
-            await db.SaveChangesAsync();
-            return Results.Ok(new { success = true, message = "Draft meeting created.", m.Id, detail = await Detail(db, features, m, user) });
+            var (m, error) = await MeetingOps.Create(db, FeatureAuth.UserId(user)!.Value, r.ProjectId, r.PhaseId, r.Title, r.MeetingDate, r.Location);
+            if (error != null) return Bad(error);
+            return Results.Ok(new { success = true, message = "Draft meeting created.", m!.Id, detail = await Detail(db, features, m, user) });
         });
 
         meetings.MapGet("/{id:int}", async (int id, ClaimsPrincipal user, AppDbContext db, FeatureService features) =>
@@ -275,26 +246,9 @@ public static class MeetingEndpoints
             if (r.PhaseId != null && (m.ProjectId == null || !await db.ProjectPhases.AnyAsync(p => p.ProjectPhaseId == r.PhaseId && p.ProjectId == m.ProjectId)))
                 return Bad("That phase isn't on this meeting's project.");
 
-            var attendees = new List<MeetingAttendee>();
-            var seen = new HashSet<string>();
-            foreach (var a in r.Attendees)
-            {
-                var attendance = string.Equals(a.Attendance, MeetingCodes.Apologies, StringComparison.OrdinalIgnoreCase) ? MeetingCodes.Apologies : MeetingCodes.Attended;
-                if (a.UserId != null)
-                {
-                    if (!seen.Add($"u{a.UserId}")) continue;
-                    if (!await db.Users.AnyAsync(u => u.UserId == a.UserId)) return Bad("One of the attendees wasn't found.");
-                    attendees.Add(new MeetingAttendee { UserId = a.UserId, Attendance = attendance });
-                    continue;
-                }
-                var name = Clean(a.ExternalName, 200);
-                if (name == null) continue;
-                var email = Clean(a.ExternalEmail, 250);
-                if (email != null && (!email.Contains('@') || email.Contains(' '))) return Bad($"{name}'s email doesn't look right.");
-                if (!seen.Add($"x{name.ToLowerInvariant()}")) continue;
-                attendees.Add(new MeetingAttendee { ExternalName = name, ExternalEmail = email, Attendance = attendance });
-            }
-            var decisions = r.Decisions.Select(d => Clean(d, 1000)).Where(d => d != null).Select(d => d!).ToList();
+            var (attendees, attendeeError) = await MeetingOps.CheckAttendees(db, r.Attendees);
+            if (attendeeError != null) return Bad(attendeeError);
+            var decisions = MeetingOps.CleanDecisions(r.Decisions);
 
             var revised = m.Status == MeetingCodes.Issued;
             if (revised)
@@ -314,11 +268,7 @@ public static class MeetingEndpoints
             m.Minutes = string.IsNullOrWhiteSpace(r.Minutes) ? null : r.Minutes.TrimEnd();
             m.UpdatedAt = DateTime.UtcNow;
 
-            db.MeetingAttendees.RemoveRange(db.MeetingAttendees.Where(a => a.MeetingId == m.Id));
-            db.MeetingDecisions.RemoveRange(db.MeetingDecisions.Where(d => d.MeetingId == m.Id));
-            for (var i = 0; i < attendees.Count; i++) { attendees[i].MeetingId = m.Id; attendees[i].SortOrder = i; }
-            db.MeetingAttendees.AddRange(attendees);
-            db.MeetingDecisions.AddRange(decisions.Select((d, i) => new MeetingDecision { MeetingId = m.Id, Text = d, SortOrder = i }));
+            MeetingOps.ReplaceContent(db, m, attendees!, decisions);
             await db.SaveChangesAsync();
 
             string? pdfError = null;
@@ -334,28 +284,14 @@ public static class MeetingEndpoints
         // ── Actions (Tasks rows) ─────────────────────────────────────────────
         meetings.MapPost("/{id:int}/actions", async (int id, MeetingActionRequest r, ClaimsPrincipal user, AppDbContext db, FeatureService features) =>
         {
-            var me = FeatureAuth.UserId(user)!.Value;
             var m = await db.Meetings.FindAsync(id);
             if (m == null) return NotFound();
             if (!await CanEdit(db, m, user)) return CantEdit();
 
-            var text = Clean(r.Text, 200);
-            if (text == null) return Bad("Describe the action.");
-            var (ownerId, external, error) = await Owner(db, r.OwnerUserId, r.ExternalOwnerName);
+            var (task, error) = await MeetingOps.AddAction(db, m, FeatureAuth.UserId(user)!.Value, r.Text,
+                r.OwnerUserId, r.ExternalOwnerName, r.DueDate, r.EstHours);
             if (error != null) return Bad(error);
-            if (r.EstHours != null && (r.EstHours <= 0 || r.EstHours >= 1000)) return Bad("Estimated hours must be more than 0 and under 1000.");
-
-            var task = new TaskItem
-            {
-                Title = text, ProjectId = m.ProjectId, PhaseId = m.PhaseId,
-                AssigneeId = ownerId, ExternalOwnerName = external,
-                CreatedById = me, Source = TaskCodes.Meeting, MeetingId = m.Id,
-                DueDate = r.DueDate?.Date, EstHours = r.EstHours,
-                IsDraft = m.Status == MeetingCodes.Draft
-            };
-            db.Tasks.Add(task);
-            await db.SaveChangesAsync();
-            return Results.Ok(new { success = true, message = "Action added.", task.Id, detail = await Detail(db, features, m, user) });
+            return Results.Ok(new { success = true, message = "Action added.", task!.Id, detail = await Detail(db, features, m, user) });
         });
 
         meetings.MapPut("/{id:int}/actions/{taskId:int}", async (int id, int taskId, MeetingActionRequest r, ClaimsPrincipal user,

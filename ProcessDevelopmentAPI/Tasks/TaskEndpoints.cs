@@ -48,21 +48,18 @@ public static class TaskEndpoints
     static IResult Bad(string message) => Results.BadRequest(new { success = false, message });
     static IResult NotFound() => Results.NotFound(new { success = false, message = "Task not found." });
     static IResult CantEdit() => Results.Json(new { success = false, message = "You can only change tasks you own, created or were assigned." }, statusCode: 403);
-    static string? Clean(string? s, int max) =>
-        string.IsNullOrWhiteSpace(s) ? null : (s.Trim().Length > max ? s.Trim()[..max] : s.Trim());
+    static IResult Failed(string error, bool notFound) => notFound ? NotFound() : Results.Json(new { success = false, message = error }, statusCode: 403);
+    static string? Clean(string? s, int max) => TaskOps.Clean(s, max);
     static string Ymd(DateTime d) => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-    static string DayText(DateTime d) => d.ToString("ddd dd/MM", Uk);
 
     // Europe/London: the API runs on PC5, whose clock is UK time
     static DateTime Today => DateTime.Today;
 
-    static bool CanEdit(TaskItem t, int me, bool manager) =>
-        manager || t.AssigneeId == me || t.CreatedById == me || t.AssignedById == me;
+    static bool CanEdit(TaskItem t, int me, bool manager) => TaskOps.CanEdit(t, me, manager);
+    static bool IsOpenProject(Project p) => TaskOps.IsOpenProject(p);
 
-    static bool IsOpenProject(Project p) => p.IsActive && p.Status != "Complete" && p.Status != "Inactive";
-
-    static void SystemComment(AppDbContext db, TaskItem t, int me, string text) =>
-        db.TaskComments.Add(new TaskComment { TaskId = t.Id, UserId = me, Text = text, IsSystem = true, CreatedAt = DateTime.UtcNow });
+    static async Task<TaskView> View(AppDbContext db, TaskItem task, ClaimsPrincipal user) =>
+        (await Views(db, new List<TaskItem> { task }, FeatureAuth.UserId(user)!.Value, FeatureAuth.IsManagerOrAdmin(user)))[0];
 
     // Names, hours and counts for a batch of tasks: a handful of queries however many tasks there are
     public static async Task<List<TaskView>> Views(AppDbContext db, List<TaskItem> tasks, int me, bool manager)
@@ -130,32 +127,7 @@ public static class TaskEndpoints
         }).ToList();
     }
 
-    // Project and phase for a task: the project must exist (open, unless it's the one the task
-    // already has) and the phase must belong to it.
-    static async Task<string?> CheckProjectAndPhase(AppDbContext db, int? projectId, int? phaseId, int? currentProjectId)
-    {
-        if (projectId != null)
-        {
-            var project = await db.Projects.AsNoTracking().FirstOrDefaultAsync(p => p.ProjectId == projectId);
-            if (project == null) return "That project wasn't found.";
-            if (!IsOpenProject(project) && projectId != currentProjectId) return $"{project.ProjectName} is closed. Pick an open project.";
-        }
-        if (phaseId != null)
-        {
-            if (projectId == null) return "Pick a project before a phase.";
-            if (!await db.ProjectPhases.AnyAsync(p => p.ProjectPhaseId == phaseId && p.ProjectId == projectId))
-                return "That phase isn't on the chosen project.";
-        }
-        return null;
-    }
-
-    static string? CheckDue(DateTime? due) =>
-        due != null && (due.Value.Year < 2000 || due.Value.Year > 2100) ? "Enter a due date as dd/mm/yyyy." : null;
-
-    static string? CheckEst(decimal? est) =>
-        est != null && (est <= 0 || est >= 1000) ? "Estimated hours must be more than 0 and under 1000." : null;
-
-    public static void MapTasks(this WebApplication app, Func<AppDbContext, int, DateTime, Task<decimal>> allocatedHoursForWeek)
+    public static void MapTasks(this WebApplication app)
     {
         var tasks = app.MapGroup("/api/tasks").RequireAuthorization().RequireFeature(FeatureKeys.MyTasks);
 
@@ -248,62 +220,18 @@ public static class TaskEndpoints
         // ── Create ───────────────────────────────────────────────────────────
         tasks.MapPost("", async (TaskCreateRequest r, ClaimsPrincipal user, AppDbContext db) =>
         {
-            var me = FeatureAuth.UserId(user)!.Value;
-            var title = Clean(r.Title, 200);
-            if (title == null) return Bad("Give the task a title.");
-            var error = CheckDue(r.DueDate) ?? CheckEst(r.EstHours) ?? await CheckProjectAndPhase(db, r.ProjectId, r.PhaseId, null);
+            var (task, error) = await TaskOps.Create(db, FeatureAuth.UserId(user)!.Value, r.Title, r.Notes,
+                r.ProjectId, r.PhaseId, r.DueDate, r.EstHours, TaskCodes.Manual);
             if (error != null) return Bad(error);
-
-            var task = new TaskItem
-            {
-                Title = title, Notes = Clean(r.Notes, 20000),
-                ProjectId = r.ProjectId, PhaseId = r.PhaseId,
-                DueDate = r.DueDate?.Date, EstHours = r.EstHours,
-                AssigneeId = me, CreatedById = me, Source = TaskCodes.Manual
-            };
-            db.Tasks.Add(task);
-            await db.SaveChangesAsync();
-            var view = (await Views(db, new List<TaskItem> { task }, me, FeatureAuth.IsManagerOrAdmin(user)))[0];
-            return Results.Ok(new { success = true, message = "Task added.", task = view });
+            return Results.Ok(new { success = true, message = "Task added.", task = await View(db, task!, user) });
         });
 
         // "Check coater tension #coating @fri ~2h"
         tasks.MapPost("/quick", async (TaskQuickRequest r, ClaimsPrincipal user, AppDbContext db) =>
         {
-            var me = FeatureAuth.UserId(user)!.Value;
-            var parsed = QuickAddParser.Parse(r.Text, Today);
-            var title = Clean(parsed.Title, 200);
-            if (title == null) return Bad("Type what needs doing, e.g. Check coater tension #coating @fri ~2h");
-
-            var match = new ProjectMatch(ProjectMatchKind.None, null, 0);
-            if (parsed.ProjectTag != null)
-            {
-                var open = (await db.Projects.AsNoTracking().ToListAsync()).Where(IsOpenProject)
-                    .Select(p => (p.ProjectId, p.ProjectName));
-                match = ProjectMatcher.Match(parsed.ProjectTag, open);
-            }
-
-            var task = new TaskItem
-            {
-                Title = title,
-                ProjectId = match.ProjectId,
-                ProjectHint = match.Kind == ProjectMatchKind.Single ? null : Clean(parsed.ProjectTag, 100),
-                DueDate = parsed.DueDate, EstHours = parsed.EstHours,
-                AssigneeId = me, CreatedById = me, Source = TaskCodes.Manual
-            };
-            db.Tasks.Add(task);
-            await db.SaveChangesAsync();
-            var view = (await Views(db, new List<TaskItem> { task }, me, FeatureAuth.IsManagerOrAdmin(user)))[0];
-
-            var when = task.DueDate != null ? $"due {DayText(task.DueDate.Value)}" : "no due date";
-            var message = match.Kind switch
-            {
-                ProjectMatchKind.Single    => $"Added to {view.ProjectName}, {when}.",
-                ProjectMatchKind.Ambiguous => $"Added, {when}. #{parsed.ProjectTag} matched {match.Count} projects: pick one on the task.",
-                _ when parsed.ProjectTag != null => $"Added, {when}. No open project matched #{parsed.ProjectTag}: pick one on the task.",
-                _                          => $"Added, {when}."
-            };
-            return Results.Ok(new { success = true, message, task = view });
+            var (task, error, message) = await TaskOps.QuickAdd(db, FeatureAuth.UserId(user)!.Value, r.Text);
+            if (error != null) return Bad(error);
+            return Results.Ok(new { success = true, message, task = await View(db, task!, user) });
         });
 
         // ── Update ───────────────────────────────────────────────────────────
@@ -335,7 +263,7 @@ public static class TaskEndpoints
                 var projectId = Has("projectId") ? Int("projectId") : task.ProjectId;
                 var phaseId   = Has("phaseId") ? Int("phaseId") : task.PhaseId;
                 if (projectId != task.ProjectId && !Has("phaseId")) phaseId = null;   // a new project drops the old phase
-                var error = await CheckProjectAndPhase(db, projectId, phaseId, task.ProjectId);
+                var error = await TaskOps.CheckProjectAndPhase(db, projectId, phaseId, task.ProjectId);
                 if (error != null) return Bad(error);
                 if (projectId != null) task.ProjectHint = null;
                 task.ProjectId = projectId;
@@ -345,13 +273,13 @@ public static class TaskEndpoints
                 {
                     DateTime? due = IsNull("dueDate") ? null
                         : DateTime.ParseExact(f["dueDate"].GetString()!.Split('T')[0], "yyyy-MM-dd", CultureInfo.InvariantCulture);
-                    if ((error = CheckDue(due)) != null) return Bad(error);
+                    if ((error = TaskOps.CheckDue(due)) != null) return Bad(error);
                     task.DueDate = due;
                 }
                 if (Has("estHours"))
                 {
                     var est = Dec("estHours");
-                    if ((error = CheckEst(est)) != null) return Bad(error);
+                    if ((error = TaskOps.CheckEst(est)) != null) return Bad(error);
                     task.EstHours = est;
                 }
             }
@@ -369,111 +297,34 @@ public static class TaskEndpoints
         tasks.MapPost("/{id:int}/status", async (int id, TaskStatusRequest r, ClaimsPrincipal user, AppDbContext db) =>
         {
             var me = FeatureAuth.UserId(user)!.Value;
-            var task = await db.Tasks.FindAsync(id);
-            if (task == null || task.IsDraft) return NotFound();
-            if (!CanEdit(task, me, FeatureAuth.IsManagerOrAdmin(user))) return CantEdit();
-
-            var status = TaskCodes.Statuses.FirstOrDefault(s => s.Equals(r.Status ?? "", StringComparison.OrdinalIgnoreCase));
-            if (status == null) return Bad("Status must be ToDo, InProgress, Blocked, Done or Cancelled.");
-            var reason = Clean(r.Reason, 500);
-            if (status == TaskCodes.Blocked && reason == null) return Bad("Say what it's blocked by.");
-
-            var was = task.Status;
-            if (was == status && !(status == TaskCodes.Blocked && reason != task.BlockedReason))
-                return Results.Ok(new { success = true, message = "No change.", task = (await Views(db, new List<TaskItem> { task }, me, FeatureAuth.IsManagerOrAdmin(user)))[0] });
-
-            task.Status        = status;
-            task.BlockedReason = status == TaskCodes.Blocked ? reason : null;
-            task.CompletedAt   = status == TaskCodes.Done ? (was == TaskCodes.Done ? task.CompletedAt : DateTime.UtcNow) : null;
-            task.UpdatedAt     = DateTime.UtcNow;
-
-            SystemComment(db, task, me, status == TaskCodes.Blocked
-                ? $"Status: {TaskCodes.StatusText(was)} → Blocked ({reason})"
-                : $"Status: {TaskCodes.StatusText(was)} → {TaskCodes.StatusText(status)}");
-            var comment = Clean(r.Comment, 2000);
-            if (comment != null)
-                db.TaskComments.Add(new TaskComment { TaskId = task.Id, UserId = me, Text = comment, CreatedAt = DateTime.UtcNow });
-
-            await db.SaveChangesAsync();
-            var view = (await Views(db, new List<TaskItem> { task }, me, FeatureAuth.IsManagerOrAdmin(user)))[0];
-            return Results.Ok(new { success = true, message = $"Marked {TaskCodes.StatusText(status).ToLowerInvariant()}.", task = view });
+            var (task, why, notFound) = await TaskOps.Find(db, id, me, FeatureAuth.IsManagerOrAdmin(user));
+            if (task == null) return Failed(why!, notFound);
+            var (error, message) = await TaskOps.SetStatus(db, task, me, r.Status, r.Reason, r.Comment);
+            if (error != null) return Bad(error);
+            return Results.Ok(new { success = true, message, task = await View(db, task, user) });
         });
 
         tasks.MapPost("/{id:int}/comments", async (int id, TaskCommentRequest r, ClaimsPrincipal user, AppDbContext db) =>
         {
             var me = FeatureAuth.UserId(user)!.Value;
-            var task = await db.Tasks.FindAsync(id);
-            if (task == null || task.IsDraft) return NotFound();
-            if (!CanEdit(task, me, FeatureAuth.IsManagerOrAdmin(user))) return CantEdit();
-            var text = Clean(r.Text, 2000);
-            if (text == null) return Bad("Write a comment first.");
-
-            db.TaskComments.Add(new TaskComment { TaskId = id, UserId = me, Text = text, CreatedAt = DateTime.UtcNow });
-            task.UpdatedAt = DateTime.UtcNow;
-            await db.SaveChangesAsync();
-            return Results.Ok(new { success = true, message = "Comment added." });
+            var (task, why, notFound) = await TaskOps.Find(db, id, me, FeatureAuth.IsManagerOrAdmin(user));
+            if (task == null) return Failed(why!, notFound);
+            var error = await TaskOps.AddComment(db, task, me, r.Text);
+            return error != null ? Bad(error) : Results.Ok(new { success = true, message = "Comment added." });
         });
 
         // ── Log hours to the timesheet ───────────────────────────────────────
         // Adds one entry to the signed-in user's week, with the same checks as the timesheet page.
-        tasks.MapPost("/{id:int}/log-time", async (int id, TaskLogTimeRequest r, ClaimsPrincipal user, AppDbContext db) =>
+        tasks.MapPost("/{id:int}/log-time", async (int id, TaskLogTimeRequest r, ClaimsPrincipal user, AppDbContext db, [Microsoft.AspNetCore.Mvc.FromServices] AllocatedHoursForWeek allocated) =>
         {
             var me = FeatureAuth.UserId(user)!.Value;
             var task = await db.Tasks.FindAsync(id);
             if (task == null || task.IsDraft) return NotFound();
             if (task.AssigneeId != me) return Results.Json(new { success = false, message = "Only the person doing the task can log time against it." }, statusCode: 403);
 
-            var today    = Today;
-            var date     = (r.Date ?? today).Date;
-            var hours    = Math.Round(r.Hours, 2);
-            var workType = task.ProjectId != null ? "Project"
-                : TaskCodes.NonProjectWorkTypes.FirstOrDefault(w => w.Equals(r.WorkType ?? "", StringComparison.OrdinalIgnoreCase)) ?? (r.WorkType ?? "");
-            var monday   = date.AddDays(-(((int)date.DayOfWeek + 6) % 7));
-
-            var week = await db.TimesheetWeeks.FirstOrDefaultAsync(w => w.UserId == me && w.WeekStartDate == monday);
-            var dayHours = week == null ? 0m
-                : await db.TimesheetEntries.Where(e => e.TimesheetWeekId == week.TimesheetWeekId && e.EntryDate == date).SumAsync(e => (decimal?)e.Hours) ?? 0m;
-
-            var error = TimesheetRules.CheckLog(hours, date, today, workType, task.ProjectId, dayHours, week?.Submitted ?? false);
-            if (error != null) return Bad(error);
-
-            if (week == null)
-            {
-                week = new TimesheetWeek
-                {
-                    UserId = me, WeekStartDate = monday,
-                    AllocatedHours = await allocatedHoursForWeek(db, me, monday),
-                    Submitted = false, Approved = false, CreatedAt = DateTime.UtcNow
-                };
-                db.TimesheetWeeks.Add(week);
-                await db.SaveChangesAsync();
-            }
-
-            db.TimesheetEntries.Add(new TimesheetEntry
-            {
-                TimesheetWeekId = week.TimesheetWeekId,
-                EntryDate = date,
-                WorkType = workType,
-                ProjectId = task.ProjectId,
-                Hours = hours,
-                Notes = Clean(r.Notes, 1000) ?? Clean(task.Title, 1000),
-                TaskId = task.Id,
-                CreatedAt = DateTime.UtcNow
-            });
-            task.UpdatedAt = DateTime.UtcNow;
-            await db.SaveChangesAsync();
-
-            var logged = await db.TimesheetEntries.Where(e => e.TaskId == id).SumAsync(e => (decimal?)e.Hours) ?? 0m;
-            var against = task.ProjectId != null
-                ? (await db.Projects.AsNoTracking().Where(p => p.ProjectId == task.ProjectId).Select(p => p.ProjectName).FirstOrDefaultAsync())
-                : workType;
-            return Results.Ok(new
-            {
-                success = true,
-                message = $"Logged {hours:0.##}h to {against} on {DayText(date)}. You have {dayHours + hours:0.##}h on the timesheet that day.",
-                loggedHours = logged,
-                dayTotal = dayHours + hours
-            });
+            var result = await TaskOps.LogTime(db, allocated, task, me, r.Hours, r.Date, r.WorkType, r.Notes);
+            if (result.Error != null) return Bad(result.Error);
+            return Results.Ok(new { success = true, message = result.Message, loggedHours = result.LoggedHours, dayTotal = result.DayTotal });
         });
     }
 }

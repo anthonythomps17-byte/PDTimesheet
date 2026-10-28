@@ -77,6 +77,10 @@ public class AppDbContext : DbContext
     public DbSet<MeetingRevision> MeetingRevisions { get; set; }
     public DbSet<MeetingCarriedAction> MeetingCarriedActions { get; set; }
 
+    // CLAUDE ACCESS (see Mcp/McpAccess.cs)
+    public DbSet<ApiKey> ApiKeys { get; set; }
+    public DbSet<McpAuditEntry> McpAuditLog { get; set; }
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         
@@ -98,6 +102,7 @@ public class AppDbContext : DbContext
         MntModel.Configure(modelBuilder);
         TaskModel.Configure(modelBuilder);
         MeetingModel.Configure(modelBuilder);
+        McpModel.Configure(modelBuilder);
 
         // SECURITY
         modelBuilder.Entity<User>(entity =>

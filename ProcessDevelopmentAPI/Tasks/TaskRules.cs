@@ -110,7 +110,7 @@ public static partial class QuickAddParser
     }
 
     // @today, @tomorrow, @mon…@sun (the next one, today included), @dd/mm, @dd/mm/yyyy, @nodate
-    static bool TryDate(string s, DateTime today, out DateTime? due)
+    public static bool TryDate(string s, DateTime today, out DateTime? due)
     {
         due = null;
         switch (s.ToLowerInvariant())

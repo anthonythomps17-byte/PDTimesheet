@@ -62,12 +62,21 @@ builder.Services.AddHostedService<MntNightlyService>();
 // Per-user feature flags (cached 5 minutes per user; see Tasks/FeatureService.cs)
 builder.Services.AddMemoryCache();
 builder.Services.AddScoped<FeatureService>();
+// The timesheet's allocated hours for a week, for logging time from My Tasks and Claude
+builder.Services.AddSingleton<AllocatedHoursForWeek>(async (db, userId, weekStart) => (await CalculateAllocatedHours(db, userId, weekStart)).AllocatedHours);
+
+// Claude access: an MCP server at /mcp (Mcp/). Stateless, so every tool call is an ordinary request
+// whose X-PD-Key decides the user (McpAccess.UsePdKeyForMcp).
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddMcpServer().WithHttpTransport(o => o.Stateless = true)
+    .WithTools((IEnumerable<Type>)[typeof(TaskTools), typeof(MeetingTools)]);   // named, so a type elsewhere that fails to load can't stop the server
 
 var app = builder.Build();
 
 app.UseCors("AllowLocalFrontend");
 app.UseAuthentication();
 app.UseAuthorization();
+app.UsePdKeyForMcp("/mcp");
 
 app.MapControllers();
 
@@ -5270,8 +5279,10 @@ app.MapMaintenance();
 // ============================================================
 
 app.MapFeatures();
-app.MapTasks(async (db, userId, weekStart) => (await CalculateAllocatedHours(db, userId, weekStart)).AllocatedHours);
+app.MapTasks();
 app.MapMeetings();
+app.MapApiKeys();
+app.MapMcp("/mcp");
 
 app.Run();
 

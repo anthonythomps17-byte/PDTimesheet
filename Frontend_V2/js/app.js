@@ -6,7 +6,8 @@ const pageModules = {
   holidays:   holidaysModule,
   costs:      costsModule,
   projects:   projectsModule,
-  me:         meModule,
+  // My Dashboard, then the Claude access card under it (only with McpAccess)
+  me:         { load: async () => { await meModule.load(); await claudeAccessModule.load(); } },
   teamOverview: teamOverviewModule,
   overtimeAdmin: overtimeAdminModule,
   admin:      adminModule
