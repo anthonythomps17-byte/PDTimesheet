@@ -2224,6 +2224,13 @@ const adminModule = {
           </div>
         </details>
 
+        <!-- FEATURE ACCESS (admins only; see feature-admin.js) -->
+        <details class="admin-card" id="featureAdminCard" open>
+          <summary style="cursor:pointer;font-weight:900;font-size:15px;list-style:none;display:flex;justify-content:space-between;align-items:center;">Feature access <span style="color:var(--muted);font-size:12px;">▾</span></summary>
+          <p class="admin-muted" style="margin:8px 0 10px;">Switch features on per person. Anyone marked “default” follows the column’s default. Changes apply on their next page load.</p>
+          <div id="featureAdminBody"><p class="admin-muted">Loading…</p></div>
+        </details>
+
         <!-- USER MANAGEMENT -->
         <details class="admin-card" open>
           <summary style="cursor:pointer;font-weight:900;font-size:15px;list-style:none;display:flex;justify-content:space-between;align-items:center;">User Management <span style="color:var(--muted);font-size:12px;">▾</span></summary>
@@ -2412,6 +2419,9 @@ const adminModule = {
 
       // ── Standing allocations ──────────────────────────────────────────────
       await saInit();
+
+      // ── Feature access grid ───────────────────────────────────────────────
+      await featureAdmin.load();
 
     } catch (error) {
       host.innerHTML = `

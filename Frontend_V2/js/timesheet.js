@@ -204,6 +204,7 @@ function tsGetEntries() {
       const departmentRaw = row.querySelector("[data-field='departmentId']").value;
       const hours = Number(row.querySelector("[data-field='hours']").value || 0);
       const notes = row.querySelector("[data-field='notes']").value;
+      const taskRaw = row.querySelector("[data-field='taskId']")?.value;
 
       // Fallback: if the hidden projectId wasn't set by the event handler
       // (some browsers don't fire change/input on datalist pick), resolve it
@@ -221,7 +222,8 @@ function tsGetEntries() {
         projectId: projectRaw ? Number(projectRaw) : null,
         departmentId: departmentRaw ? Number(departmentRaw) : null,
         hours,
-        notes
+        notes,
+        taskId: taskRaw ? Number(taskRaw) : null
       };
     })
     .filter(e => e.entryDate && e.hours > 0);
@@ -282,6 +284,7 @@ function tsEntryRow(entry = {}, dateText) {
   const departmentId = tsPick(entry, "departmentId", "DepartmentId");
   const hours      = tsPick(entry, "hours", "Hours") || "";
   const notes      = tsPick(entry, "notes", "Notes") || "";
+  const taskId     = tsPick(entry, "taskId", "TaskId") || "";
   const isProject   = workType === "Project";
   const isTraining  = workType === "Training";
   const isOther     = workType === "Other";
@@ -330,7 +333,7 @@ function tsEntryRow(entry = {}, dateText) {
         <select data-field="departmentId" ${noProjDept ? "disabled" : ""}>${tsDepartmentOptions(departmentId)}</select>
       </td>
       <td><input data-field="hours" type="number" min="0" max="24" step="0.25" value="${hours}" /></td>
-      <td><input data-field="notes" value="${String(notes).replaceAll('"', "&quot;")}" /></td>
+      <td><input data-field="notes" value="${String(notes).replaceAll('"', "&quot;")}" /><input type="hidden" data-field="taskId" value="${taskId}" /></td>
       <td><button type="button" class="table-action-btn danger" data-action="remove-entry">Delete</button></td>
     </tr>
   `;

@@ -1,0 +1,135 @@
+using Microsoft.EntityFrameworkCore;
+
+// ============================================================
+// MY TASKS / FEATURE FLAGS — tables (see add_phase1_feature_flags_and_tasks.sql)
+// ============================================================
+
+public class Feature
+{
+    public string  Key         { get; set; } = "";
+    public string  Name        { get; set; } = "";
+    public string? Description { get; set; }
+    public bool    DefaultOn   { get; set; }
+}
+
+public class UserFeature
+{
+    public int      UserId      { get; set; }
+    public string   FeatureKey  { get; set; } = "";
+    public bool     Enabled     { get; set; }
+    public int?     ChangedById { get; set; }
+    public DateTime ChangedAt   { get; set; } = DateTime.UtcNow;
+}
+
+// projects.Tasks ("Task" would clash with System.Threading.Tasks.Task)
+public class TaskItem
+{
+    public int       Id            { get; set; }
+    public string    Title         { get; set; } = "";
+    public string?   Notes         { get; set; }
+    public int?      ProjectId     { get; set; }
+    public int?      PhaseId       { get; set; }   // projects.ProjectPhases
+    public int       AssigneeId    { get; set; }
+    public int       CreatedById   { get; set; }
+    public int?      AssignedById  { get; set; }   // Phase 5
+    public bool?     Accepted      { get; set; }   // Phase 5: null = not responded
+    public string    Source        { get; set; } = TaskCodes.Manual;
+    public int?      MeetingId     { get; set; }   // Phase 2
+    public string    Status        { get; set; } = TaskCodes.ToDo;
+    public string?   BlockedReason { get; set; }
+    public DateTime? DueDate       { get; set; }
+    public decimal?  EstHours      { get; set; }
+    public DateTime? CompletedAt   { get; set; }
+    public DateTime  CreatedAt     { get; set; } = DateTime.UtcNow;
+    public DateTime  UpdatedAt     { get; set; } = DateTime.UtcNow;
+    public bool      IsDraft       { get; set; }
+    public string?   ProjectHint   { get; set; }   // unmatched quick-add #word: the row asks for a project
+    public string?   EmailFrom     { get; set; }   // Phase 5
+    public DateTime? EmailDate     { get; set; }   // Phase 5
+    public string?   SourceFile    { get; set; }   // Phase 5
+}
+
+public class TaskComment
+{
+    public int      Id        { get; set; }
+    public int      TaskId    { get; set; }
+    public int      UserId    { get; set; }
+    public string   Text      { get; set; } = "";
+    public bool     IsSystem  { get; set; }        // status / assignment audit entries
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+public static class TaskModel
+{
+    public static void Configure(ModelBuilder mb)
+    {
+        mb.Entity<Feature>(e =>
+        {
+            e.ToTable("Features", "admin");
+            e.HasKey(x => x.Key);
+            e.Property(x => x.Key).HasMaxLength(50);
+            e.Property(x => x.Name).HasMaxLength(100).IsRequired();
+            e.Property(x => x.Description).HasMaxLength(500);
+        });
+
+        mb.Entity<UserFeature>(e =>
+        {
+            e.ToTable("UserFeatures", "admin");
+            e.HasKey(x => new { x.UserId, x.FeatureKey });
+            e.Property(x => x.FeatureKey).HasMaxLength(50);
+        });
+
+        mb.Entity<TaskItem>(e =>
+        {
+            e.ToTable("Tasks", "projects");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Title).HasMaxLength(200).IsRequired();
+            e.Property(x => x.Source).HasMaxLength(20).IsRequired();
+            e.Property(x => x.Status).HasMaxLength(20).IsRequired();
+            e.Property(x => x.BlockedReason).HasMaxLength(500);
+            e.Property(x => x.DueDate).HasColumnType("date");
+            e.Property(x => x.EstHours).HasColumnType("decimal(5,2)");
+            e.Property(x => x.ProjectHint).HasMaxLength(100);
+            e.Property(x => x.EmailFrom).HasMaxLength(300);
+            e.Property(x => x.SourceFile).HasMaxLength(500);
+            e.HasIndex(x => new { x.AssigneeId, x.Status, x.DueDate });
+            e.HasIndex(x => x.ProjectId);
+            e.HasIndex(x => x.MeetingId);
+        });
+
+        mb.Entity<TaskComment>(e =>
+        {
+            e.ToTable("TaskComments", "projects");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Text).HasMaxLength(2000).IsRequired();
+            e.HasIndex(x => x.TaskId);
+        });
+    }
+}
+
+// ── Requests ─────────────────────────────────────────────────────────────────
+
+public class FeatureUserToggleRequest   { public bool Enabled { get; set; } }
+public class FeatureDefaultRequest      { public bool DefaultOn { get; set; } public bool ClearOverrides { get; set; } }
+
+public class TaskCreateRequest
+{
+    public string?   Title    { get; set; }
+    public string?   Notes    { get; set; }
+    public int?      ProjectId { get; set; }
+    public int?      PhaseId  { get; set; }
+    public DateTime? DueDate  { get; set; }
+    public decimal?  EstHours { get; set; }
+}
+
+public class TaskQuickRequest   { public string? Text { get; set; } }
+public class TaskStatusRequest  { public string? Status { get; set; } public string? Reason { get; set; } public string? Comment { get; set; } }
+public class TaskCommentRequest { public string? Text { get; set; } }
+
+public class TaskLogTimeRequest
+{
+    public decimal   Hours    { get; set; }
+    public DateTime? Date     { get; set; }        // default today
+    public string?   WorkType { get; set; }        // tasks without a project: Admin / Training / Reporting / Other
+    public string?   Notes    { get; set; }        // default the task title
+}

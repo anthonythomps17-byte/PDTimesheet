@@ -64,6 +64,12 @@ public class AppDbContext : DbContext
     public DbSet<MntJobTemplate> MntJobTemplates { get; set; }
     public DbSet<MntCurrentHours> MntCurrentHours { get; set; }
 
+    // FEATURE FLAGS + MY TASKS (see Tasks/TaskEntities.cs)
+    public DbSet<Feature> Features { get; set; }
+    public DbSet<UserFeature> UserFeatures { get; set; }
+    public DbSet<TaskItem> Tasks { get; set; }
+    public DbSet<TaskComment> TaskComments { get; set; }
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         
@@ -83,6 +89,7 @@ public class AppDbContext : DbContext
         base.OnModelCreating(modelBuilder);
 
         MntModel.Configure(modelBuilder);
+        TaskModel.Configure(modelBuilder);
 
         // SECURITY
         modelBuilder.Entity<User>(entity =>
@@ -512,6 +519,7 @@ public class TimesheetEntry
     public decimal  Hours            { get; set; }
     public string?  Notes            { get; set; }
     public string?  SubCategory      { get; set; }
+    public int?     TaskId           { get; set; }   // projects.Tasks, when logged from My Day
     public DateTime CreatedAt        { get; set; }
 }
 

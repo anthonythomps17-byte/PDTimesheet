@@ -59,6 +59,10 @@ builder.Services.AddControllers();
 // Maintenance planning: nightly planner run (Maintenance:NightlyHour / Maintenance:NightlyEnabled)
 builder.Services.AddHostedService<MntNightlyService>();
 
+// Per-user feature flags (cached 5 minutes per user; see Tasks/FeatureService.cs)
+builder.Services.AddMemoryCache();
+builder.Services.AddScoped<FeatureService>();
+
 var app = builder.Build();
 
 app.UseCors("AllowLocalFrontend");
@@ -1195,6 +1199,7 @@ app.MapPost("/api/timesheets/save", async (SaveTimesheetRequest request, AppDbCo
             ProjectId = entry.ProjectId,
             Hours = entry.Hours,
             Notes = entry.Notes,
+            TaskId = entry.TaskId,
             CreatedAt = DateTime.UtcNow
         });
     }
@@ -1296,6 +1301,7 @@ app.MapPost("/api/timesheets/replace-week", async (ReplaceTimesheetWeekRequest r
             ProjectId = entry.ProjectId,
             Hours = entry.Hours,
             Notes = entry.Notes,
+            TaskId = entry.TaskId,
             CreatedAt = DateTime.UtcNow
         });
     }
@@ -5257,6 +5263,14 @@ app.MapGet("/api/maintenance/run-hours/latest", async (ClaimsPrincipal userClaim
 
 app.MapMaintenance();
 
+// ============================================================
+// FEATURE FLAGS (/api/me/features, /api/admin/features) and MY TASKS (/api/tasks/...)
+// — see Tasks/ and add_phase1_feature_flags_and_tasks.sql
+// ============================================================
+
+app.MapFeatures();
+app.MapTasks(async (db, userId, weekStart) => (await CalculateAllocatedHours(db, userId, weekStart)).AllocatedHours);
+
 app.Run();
 
 // Derive UK financial year (April–March) label from a date, e.g. 2026/27
@@ -6164,6 +6178,7 @@ public class SaveTimesheetEntryRequest
     public int? ProjectId { get; set; }
     public decimal Hours { get; set; }
     public string? Notes { get; set; }
+    public int? TaskId { get; set; }   // kept through a save so hours logged from My Day stay linked
 }
 
 public class DeleteTimesheetEntryRequest

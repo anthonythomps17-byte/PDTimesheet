@@ -1,4 +1,5 @@
 const pageModules = {
+  myDay:      myDayModule,
   dashboard:  dashboardModule,
   timesheets: timesheetModule,
   holidays:   holidaysModule,
@@ -43,11 +44,18 @@ async function loadManagerMessage() {
   } catch {}
 }
 
+// Start on the page named in the address (e.g. index.html#myDay), else the dashboard.
+// My Day users are moved to My Day once their features load (features.js).
+function startPage() {
+  const page = location.hash.replace(/^#/, "");
+  return pageModules[page] ? page : "dashboard";
+}
+
 document.addEventListener("DOMContentLoaded", async () => {
   initialiseAuth();
   initialiseNavigation();
+  navigateTo(startPage());
   await checkApiHealth();
-  navigateTo("dashboard");
 });
 
 document.addEventListener("pd:login", async () => {

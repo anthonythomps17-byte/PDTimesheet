@@ -1,4 +1,8 @@
 const pageMeta = {
+  myDay: {
+    title: "My Day",
+    subtitle: "Your tasks for today and this week. Finish one and log its hours to your timesheet."
+  },
   dashboard: {
     title: "Dashboard",
     subtitle: "Department overview and project/cost insights."
