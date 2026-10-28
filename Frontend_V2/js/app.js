@@ -1,5 +1,6 @@
 const pageModules = {
   myDay:      myDayModule,
+  meetings:   meetingsModule,
   dashboard:  dashboardModule,
   timesheets: timesheetModule,
   holidays:   holidaysModule,
@@ -44,10 +45,10 @@ async function loadManagerMessage() {
   } catch {}
 }
 
-// Start on the page named in the address (e.g. index.html#myDay), else the dashboard.
+// Start on the page named in the address (e.g. index.html#myDay, #meetings/12), else the dashboard.
 // My Day users are moved to My Day once their features load (features.js).
 function startPage() {
-  const page = location.hash.replace(/^#/, "");
+  const page = location.hash.replace(/^#/, "").split("/")[0];
   return pageModules[page] ? page : "dashboard";
 }
 

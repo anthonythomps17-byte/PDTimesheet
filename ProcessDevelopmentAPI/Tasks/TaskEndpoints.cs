@@ -27,10 +27,12 @@ public class TaskView
     public decimal   LoggedHours   { get; set; }
     public string    Source        { get; set; } = "";
     public string?   SourceLabel   { get; set; }   // "from meeting: X", "from Anthony"
-    public int       AssigneeId    { get; set; }
+    public int?      AssigneeId    { get; set; }
+    public string?   ExternalOwnerName { get; set; }   // meeting action owned outside PD
     public string?   AssigneeName  { get; set; }
     public string?   CreatedByName { get; set; }
     public int?      MeetingId     { get; set; }
+    public string?   MeetingTitle  { get; set; }
     public bool?     Accepted      { get; set; }
     public int       CommentCount  { get; set; }
     public DateTime? CompletedAt   { get; set; }
@@ -63,13 +65,13 @@ public static class TaskEndpoints
         db.TaskComments.Add(new TaskComment { TaskId = t.Id, UserId = me, Text = text, IsSystem = true, CreatedAt = DateTime.UtcNow });
 
     // Names, hours and counts for a batch of tasks: a handful of queries however many tasks there are
-    static async Task<List<TaskView>> Views(AppDbContext db, List<TaskItem> tasks, int me, bool manager)
+    public static async Task<List<TaskView>> Views(AppDbContext db, List<TaskItem> tasks, int me, bool manager)
     {
         if (tasks.Count == 0) return new List<TaskView>();
         var ids        = tasks.Select(t => t.Id).ToList();
         var projectIds = tasks.Where(t => t.ProjectId != null).Select(t => t.ProjectId!.Value).Distinct().ToList();
         var phaseIds   = tasks.Where(t => t.PhaseId != null).Select(t => t.PhaseId!.Value).Distinct().ToList();
-        var userIds    = tasks.SelectMany(t => new[] { t.AssigneeId, t.CreatedById, t.AssignedById ?? 0 }).Where(i => i > 0).Distinct().ToList();
+        var userIds    = tasks.SelectMany(t => new[] { t.AssigneeId ?? 0, t.CreatedById, t.AssignedById ?? 0 }).Where(i => i > 0).Distinct().ToList();
 
         var projects = await db.Projects.AsNoTracking().Where(p => projectIds.Contains(p.ProjectId))
             .ToDictionaryAsync(p => p.ProjectId, p => p.ProjectName);
@@ -83,6 +85,9 @@ public static class TaskEndpoints
         var comments = await db.TaskComments.AsNoTracking().Where(c => ids.Contains(c.TaskId) && !c.IsSystem)
             .GroupBy(c => c.TaskId).Select(g => new { g.Key, Count = g.Count() })
             .ToDictionaryAsync(g => g.Key, g => g.Count);
+        var meetingIds = tasks.Where(t => t.MeetingId != null).Select(t => t.MeetingId!.Value).Distinct().ToList();
+        var meetings = meetingIds.Count == 0 ? new Dictionary<int, string>()
+            : await db.Meetings.AsNoTracking().Where(m => meetingIds.Contains(m.Id)).ToDictionaryAsync(m => m.Id, m => m.Title);
 
         var today = Today;
         return tasks.Select(t => new TaskView
@@ -107,13 +112,15 @@ public static class TaskEndpoints
                 TaskCodes.Assigned when t.AssignedById != null => $"from {users.GetValueOrDefault(t.AssignedById.Value)}",
                 TaskCodes.Email    => string.IsNullOrWhiteSpace(t.EmailFrom) ? "from email" : $"from email: {t.EmailFrom}",
                 TaskCodes.Mcp      => "via Claude",
-                TaskCodes.Meeting  => "from meeting",
+                TaskCodes.Meeting  => t.MeetingId != null && meetings.TryGetValue(t.MeetingId.Value, out var mt) ? $"from meeting: {mt}" : "from meeting",
                 _                  => t.CreatedById != t.AssigneeId ? $"from {users.GetValueOrDefault(t.CreatedById)}" : null
             },
             AssigneeId    = t.AssigneeId,
-            AssigneeName  = users.GetValueOrDefault(t.AssigneeId),
+            AssigneeName  = t.AssigneeId != null ? users.GetValueOrDefault(t.AssigneeId.Value) : t.ExternalOwnerName,
+            ExternalOwnerName = t.ExternalOwnerName,
             CreatedByName = users.GetValueOrDefault(t.CreatedById),
             MeetingId     = t.MeetingId,
+            MeetingTitle  = t.MeetingId != null ? meetings.GetValueOrDefault(t.MeetingId.Value) : null,
             Accepted      = t.Accepted,
             CommentCount  = comments.GetValueOrDefault(t.Id),
             CompletedAt   = t.CompletedAt,

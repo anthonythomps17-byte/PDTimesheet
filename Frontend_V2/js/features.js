@@ -43,6 +43,7 @@ document.addEventListener("pd:login", async () => {
   // My Day is the landing page for anyone with My Tasks (and reloads if it was opened before sign-in)
   const active = document.querySelector(".nav-btn.active")?.dataset.page || "dashboard";
   if (active === "myDay" || (active === "dashboard" && hasFeature("MyTasks"))) navigateTo("myDay");
+  else if (active === "meetings" && !meetingsModule.shown) navigateTo("meetings");   // it said "not enabled" before sign-in
 });
 
 document.addEventListener("pd:logout", () => {

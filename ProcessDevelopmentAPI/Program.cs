@@ -5264,12 +5264,14 @@ app.MapGet("/api/maintenance/run-hours/latest", async (ClaimsPrincipal userClaim
 app.MapMaintenance();
 
 // ============================================================
-// FEATURE FLAGS (/api/me/features, /api/admin/features) and MY TASKS (/api/tasks/...)
-// — see Tasks/ and add_phase1_feature_flags_and_tasks.sql
+// FEATURE FLAGS (/api/me/features, /api/admin/features), MY TASKS (/api/tasks/...) and
+// MEETINGS (/api/meetings/...)
+// — see Tasks/, Meetings/, add_phase1_feature_flags_and_tasks.sql and add_phase2_meetings.sql
 // ============================================================
 
 app.MapFeatures();
 app.MapTasks(async (db, userId, weekStart) => (await CalculateAllocatedHours(db, userId, weekStart)).AllocatedHours);
+app.MapMeetings();
 
 app.Run();
 

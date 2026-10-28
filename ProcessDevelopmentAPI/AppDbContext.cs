@@ -70,6 +70,12 @@ public class AppDbContext : DbContext
     public DbSet<TaskItem> Tasks { get; set; }
     public DbSet<TaskComment> TaskComments { get; set; }
 
+    // MEETINGS (see Meetings/MeetingEntities.cs)
+    public DbSet<Meeting> Meetings { get; set; }
+    public DbSet<MeetingAttendee> MeetingAttendees { get; set; }
+    public DbSet<MeetingDecision> MeetingDecisions { get; set; }
+    public DbSet<MeetingRevision> MeetingRevisions { get; set; }
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         
@@ -90,6 +96,7 @@ public class AppDbContext : DbContext
 
         MntModel.Configure(modelBuilder);
         TaskModel.Configure(modelBuilder);
+        MeetingModel.Configure(modelBuilder);
 
         // SECURITY
         modelBuilder.Entity<User>(entity =>

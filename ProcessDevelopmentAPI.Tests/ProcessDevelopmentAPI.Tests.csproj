@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Unit tests for the database-free rules (Tasks/TaskRules.cs). The file is compiled in
-       directly rather than referencing ProcessDevelopmentAPI, so running the tests never
+  <!-- Unit tests for the database-free rules (Tasks/TaskRules.cs, Meetings/MeetingRules.cs), compiled in
+       directly rather than by referencing ProcessDevelopmentAPI, so running the tests never
        builds the API or touches its locked bin folder.
        Run: dotnet test ProcessDevelopmentAPI.Tests -->
 
@@ -14,6 +14,7 @@
 
   <ItemGroup>
     <Compile Include="..\ProcessDevelopmentAPI\Tasks\TaskRules.cs" Link="Linked\TaskRules.cs" />
+    <Compile Include="..\ProcessDevelopmentAPI\Meetings\MeetingRules.cs" Link="Linked\MeetingRules.cs" />
   </ItemGroup>
 
   <ItemGroup>

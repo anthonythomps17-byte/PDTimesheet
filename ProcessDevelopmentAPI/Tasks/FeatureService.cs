@@ -35,6 +35,17 @@ public class FeatureService(AppDbContext db, IMemoryCache cache)
     public async Task<bool> IsEnabledAsync(int userId, string key) =>
         (await GetEnabledAsync(userId)).Contains(key);
 
+    // Which of these users have one feature, in two queries (e.g. action owners without My Tasks)
+    public async Task<HashSet<int>> UsersWithAsync(string key, IEnumerable<int> userIds)
+    {
+        var ids = userIds.Distinct().ToList();
+        if (ids.Count == 0) return new HashSet<int>();
+        var defaultOn = await db.Features.AsNoTracking().Where(f => f.Key == key).Select(f => (bool?)f.DefaultOn).FirstOrDefaultAsync() ?? false;
+        var overrides = await db.UserFeatures.AsNoTracking().Where(u => u.FeatureKey == key && ids.Contains(u.UserId))
+            .ToDictionaryAsync(u => u.UserId, u => u.Enabled);
+        return ids.Where(id => overrides.TryGetValue(id, out var on) ? on : defaultOn).ToHashSet();
+    }
+
     public void Invalidate(int userId) => cache.Remove(CacheKey(userId));
 
     public static void InvalidateAll() => Interlocked.Increment(ref generation);

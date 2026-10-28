@@ -29,12 +29,13 @@ public class TaskItem
     public string?   Notes         { get; set; }
     public int?      ProjectId     { get; set; }
     public int?      PhaseId       { get; set; }   // projects.ProjectPhases
-    public int       AssigneeId    { get; set; }
+    public int?      AssigneeId    { get; set; }   // null: an action owned outside PD, or not yet given an owner
     public int       CreatedById   { get; set; }
     public int?      AssignedById  { get; set; }   // Phase 5
     public bool?     Accepted      { get; set; }   // Phase 5: null = not responded
     public string    Source        { get; set; } = TaskCodes.Manual;
-    public int?      MeetingId     { get; set; }   // Phase 2
+    public int?      MeetingId     { get; set; }   // set on meeting actions
+    public string?   ExternalOwnerName { get; set; }   // meeting action owned by someone outside PD
     public string    Status        { get; set; } = TaskCodes.ToDo;
     public string?   BlockedReason { get; set; }
     public DateTime? DueDate       { get; set; }
@@ -90,6 +91,7 @@ public static class TaskModel
             e.Property(x => x.DueDate).HasColumnType("date");
             e.Property(x => x.EstHours).HasColumnType("decimal(5,2)");
             e.Property(x => x.ProjectHint).HasMaxLength(100);
+            e.Property(x => x.ExternalOwnerName).HasMaxLength(200);
             e.Property(x => x.EmailFrom).HasMaxLength(300);
             e.Property(x => x.SourceFile).HasMaxLength(500);
             e.HasIndex(x => new { x.AssigneeId, x.Status, x.DueDate });

@@ -171,3 +171,6 @@ details.md-section:not([open]) > summary { border-bottom: 0; }
 .fa-cell .fa-own { display: block; font-size: 10px; color: var(--muted); }
 .fa-user-sub { display: block; font-size: 11px; color: var(--muted); }
 .fa-filter { max-width: 260px; margin: 0 0 10px; }
+
+a.md-chip { text-decoration: none; }
+a.md-chip:hover { text-decoration: underline; }

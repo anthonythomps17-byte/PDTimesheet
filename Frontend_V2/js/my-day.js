@@ -101,7 +101,10 @@ function mdRow(t) {
     ? `<span class="md-chip ${t.overdue ? "md-chip-overdue" : ""}" title="${mdUk(t.dueDate)}">${t.overdue ? "Overdue · " : ""}${mdDueText(t)}</span>` : "";
   const hours = t.estHours != null || t.loggedHours > 0
     ? `<span class="md-chip" title="Logged / estimated">${t.loggedHours > 0 ? `${mdHours(t.loggedHours)} / ` : ""}${t.estHours != null ? `${mdHours(t.estHours)} est` : "no estimate"}</span>` : "";
-  const source = t.sourceLabel ? `<span class="md-chip md-chip-source">${mdEsc(t.sourceLabel)}</span>` : "";
+  const source = !t.sourceLabel ? ""
+    : t.meetingId && hasFeature("Meetings")
+      ? `<a class="md-chip md-chip-source" href="#meetings/${t.meetingId}" title="Open the meeting">${mdEsc(t.sourceLabel)}</a>`
+      : `<span class="md-chip md-chip-source">${mdEsc(t.sourceLabel)}</span>`;
   const comments = t.commentCount ? `<span class="md-chip" title="Comments">💬 ${t.commentCount}</span>` : "";
 
   const buttons = isOpen && t.canEdit
