@@ -36,6 +36,28 @@ public static class IssueCheck
     }
 }
 
+// ── Carry-forward ────────────────────────────────────────────────────────────
+// A meeting on a project reviews every open action from that project's earlier meetings.
+
+public record CarryCandidate(int TaskId, int MeetingId, DateTime MeetingDate, string Status, bool IsDraft);
+
+public static class CarryForward
+{
+    // Earlier = an earlier date and time; two meetings at the same moment go by which was set up first
+    public static bool IsEarlier(DateTime date, int id, DateTime thanDate, int thanId) =>
+        date < thanDate || (date == thanDate && id < thanId);
+
+    // Open, published actions from earlier meetings, oldest meeting first
+    public static List<CarryCandidate> Select(IEnumerable<CarryCandidate> projectActions, DateTime meetingDate, int meetingId) =>
+        projectActions
+            .Where(a => a.MeetingId != meetingId
+                     && IsEarlier(a.MeetingDate, a.MeetingId, meetingDate, meetingId)
+                     && !a.IsDraft
+                     && TaskCodes.IsOpen(a.Status))
+            .OrderBy(a => a.MeetingDate).ThenBy(a => a.MeetingId).ThenBy(a => a.TaskId)
+            .ToList();
+}
+
 public static class MinutesNames
 {
     static readonly CultureInfo Uk = CultureInfo.GetCultureInfo("en-GB");
@@ -138,14 +160,19 @@ public static partial class MiniMarkdown
 public record MinutesPerson(string Name, string? Note);   // Note: e.g. company for someone outside PD
 public record MinutesAction(string Text, string Owner, string? Due, string Status, bool ChaseManually);
 
+// An earlier meeting's action: as it stood at issue time once issued, as it is now on a draft
+public record MinutesCarried(string Text, string Owner, string? Due, string Status, string FromMeeting, string? LatestComment);
+
 public record MinutesData(
     string? ProjectName, string Title, DateTime MeetingDate, string? Location,
     bool Issued, int Revision, DateTime? IssuedAt, string? IssuedBy,
     List<MinutesPerson> Attended, List<MinutesPerson> Apologies,
     string? Minutes, List<string> Decisions, List<MinutesAction> Actions,
-    string? AppLink)
+    string? AppLink, List<MinutesCarried>? Previous = null)
 {
     static readonly CultureInfo Uk = CultureInfo.GetCultureInfo("en-GB");
+    public List<MinutesCarried> PreviousActions => Previous ?? new List<MinutesCarried>();
+    public string PreviousHeading => Issued ? "Previous actions (status when issued)" : "Previous actions (open now)";
     public string Subject => MinutesNames.Subject(ProjectName, Title, MeetingDate);
     public string DateText => MeetingDate.TimeOfDay == TimeSpan.Zero
         ? MeetingDate.ToString("dddd d MMMM yyyy", Uk)
@@ -184,6 +211,27 @@ public static class MinutesText
         sb.Append("</table>");
         return sb.ToString();
     }
+
+    // Earlier meetings' actions: where each came from and its latest comment sit under the text
+    public static string PreviousHtml(MinutesData m)
+    {
+        var sb = new StringBuilder();
+        sb.Append("<table cellpadding=\"0\" cellspacing=\"0\" style=\"border-collapse:collapse;width:100%;max-width:760px;\">");
+        sb.Append($"<tr><th {Th}>#</th><th {Th}>Action</th><th {Th}>Owner</th><th {Th}>Due</th><th {Th}>Status</th></tr>");
+        var i = 0;
+        foreach (var a in m.PreviousActions)
+        {
+            var sub = $"From {E(a.FromMeeting)}" + (a.LatestComment != null ? $" · Latest: {E(a.LatestComment)}" : "");
+            sb.Append($"<tr><td {Td}>{++i}</td><td {Td}>{E(a.Text)}<br><span style=\"{Font}font-size:8.5pt;color:#64748b;\">{sub}</span></td>"
+                    + $"<td {Td}>{E(a.Owner)}</td><td {Td}>{E(a.Due ?? "–")}</td><td {Td}>{E(a.Status)}</td></tr>");
+        }
+        sb.Append("</table>");
+        return sb.ToString();
+    }
+
+    public static string PreviousText(MinutesData m) =>
+        Table(new[] { "#", "Action", "Owner", "Due", "Status", "From" },
+            m.PreviousActions.Select((a, i) => new[] { (i + 1).ToString(CultureInfo.InvariantCulture), a.Text, a.Owner, a.Due ?? "-", a.Status, a.FromMeeting }).ToList());
 
     public static string MinutesHtml(string? minutes)
     {
@@ -238,6 +286,9 @@ public static class MinutesText
 
         sb.Append($"<p {H2}>Actions</p>").Append(ActionsHtml(m));
 
+        if (m.PreviousActions.Count > 0)
+            sb.Append($"<p {H2}>{E(m.PreviousHeading)}</p>").Append(PreviousHtml(m));
+
         if (m.AppLink != null)
             sb.Append($"<p style=\"{Font}font-size:9pt;color:#64748b;margin:14px 0 0 0;\">Open this meeting in the PD platform: <a href=\"{E(m.AppLink)}\" style=\"color:#2563eb;\">{E(m.AppLink)}</a></p>");
         sb.Append("</div>");
@@ -290,6 +341,8 @@ public static class MinutesText
         for (var i = 0; i < m.Decisions.Count; i++) sb.AppendLine($"  {i + 1}. {m.Decisions[i]}");
 
         sb.AppendLine().AppendLine("ACTIONS").AppendLine(ActionsText(m));
+        if (m.PreviousActions.Count > 0)
+            sb.AppendLine().AppendLine(m.PreviousHeading.ToUpperInvariant()).AppendLine(PreviousText(m));
         if (m.AppLink != null) sb.AppendLine().AppendLine($"Open this meeting in the PD platform: {m.AppLink}");
         return sb.ToString().TrimEnd();
     }

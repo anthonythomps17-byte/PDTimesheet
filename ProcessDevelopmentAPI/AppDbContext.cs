@@ -75,6 +75,7 @@ public class AppDbContext : DbContext
     public DbSet<MeetingAttendee> MeetingAttendees { get; set; }
     public DbSet<MeetingDecision> MeetingDecisions { get; set; }
     public DbSet<MeetingRevision> MeetingRevisions { get; set; }
+    public DbSet<MeetingCarriedAction> MeetingCarriedActions { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

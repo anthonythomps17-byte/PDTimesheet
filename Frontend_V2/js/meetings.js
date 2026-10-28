@@ -276,6 +276,47 @@ function mtActionRow(a, issued, canEdit) {
   </tr>`;
 }
 
+// Open actions from the project's earlier meetings. On a draft they're live and can be closed,
+// re-dated, reassigned or commented on here; once issued they show as they stood at issue.
+function mtCarriedHtml() {
+  const { meeting: m, carried = [], carriedFrozen } = mtState.d;
+  const live = !carriedFrozen && m.canEdit;
+  const rows = carried.map(c => {
+    const ext = !c.ownerUserId && c.externalOwnerName;
+    const flags = [
+      c.overdue ? `<span class="mt-tag mt-tag-bad">Overdue</span>` : "",
+      c.noMyTasks ? `<span class="mt-tag mt-tag-warn">no My Tasks access — chase manually</span>` : "",
+      ext && !carriedFrozen ? `<span class="mt-tag">outside PD — chase manually</span>` : ""
+    ].join("");
+    const status = c.status === "ToDo" ? "To do" : c.status === "InProgress" ? "In progress" : c.status;
+    return `<tr data-cf-row="${c.taskId}" class="${c.overdue ? "mt-row-overdue" : ""}">
+      <td><strong>${mtEsc(c.text)}</strong>
+        <span class="mt-sub">From <a href="#meetings/${c.sourceMeetingId}">${mtEsc(c.sourceMeetingTitle)}</a> · ${mtUkDate(c.sourceMeetingDate)}</span>
+        ${c.latestComment ? `<span class="mt-sub mt-latest">Latest: ${mtEsc(c.latestComment)}</span>` : ""}
+        ${flags ? `<div class="mt-flags">${flags}</div>` : ""}</td>
+      <td>${live
+        ? `<select data-cf="owner">${mtOwnerOptions(c.ownerUserId, ext)}</select>
+           <input data-cf="external" class="${ext ? "" : "hidden"}" value="${mtEsc(c.externalOwnerName || "")}" placeholder="Name and company" maxlength="200" />`
+        : mtEsc(c.ownerName)}</td>
+      <td>${live ? `<input type="date" data-cf="due" value="${c.dueDate || ""}" />` : mtUkDate(c.dueDate) || "–"}</td>
+      <td>${mtEsc(status)}</td>
+      ${live ? `<td class="mt-cf-buttons">
+        <button type="button" class="secondary-btn" data-cf-close="${c.taskId}">Close</button>
+        <button type="button" class="secondary-btn" data-cf-comment="${c.taskId}">Comment</button></td>` : ""}
+    </tr>`;
+  }).join("");
+
+  return `<section class="card mt-section">
+    <h3>${carriedFrozen ? "Previous actions (status when issued)" : "Actions carried forward"} <span class="mt-count">${carried.length}</span></h3>
+    <p class="mt-muted">${carriedFrozen
+      ? "Open actions from this project's earlier meetings, as they stood when this meeting was issued."
+      : "Open actions from this project's earlier meetings. Changes save straight to the action and its owner's My Day."}</p>
+    ${carried.length ? `<div class="mt-scroll"><table class="mt-table mt-carried-table">
+      <thead><tr><th>Action</th><th>Owner</th><th>Due</th><th>Status</th>${live ? "<th></th>" : ""}</tr></thead>
+      <tbody>${rows}</tbody></table></div>` : `<div class="mt-muted">No open actions from earlier meetings.</div>`}
+  </section>`;
+}
+
 function mtMeetingHtml() {
   const { meeting: m, attendees, decisions, actions, revisions } = mtState.d;
   const issued = m.status === "Issued";
@@ -338,6 +379,8 @@ function mtMeetingHtml() {
         <span class="mt-dirty ${mtState.dirty ? "" : "hidden"}">Unsaved changes</span>
       </div>` : ""}
     </form>
+
+    ${m.projectId ? mtCarriedHtml() : ""}
 
     <section class="card mt-section">
       <h3>Actions <span class="mt-count">${actions.filter(a => a.status !== "Done").length} open / ${actions.length}</span></h3>
@@ -446,6 +489,31 @@ async function mtSave() {
   }
 }
 
+// Take the server's actions, carried-forward list and status, but keep what's being typed in the
+// header, attendees, minutes and decisions (they save separately, with Save draft)
+function mtMerge(detail) {
+  mtSyncForm();
+  const keep = mtState.d.meeting;
+  mtState.d.actions = detail.actions;
+  mtState.d.carried = detail.carried;
+  mtState.d.carriedFrozen = detail.carriedFrozen;
+  mtState.d.meeting = { ...detail.meeting, title: keep.title, meetingDate: keep.meetingDate, location: keep.location, phaseId: keep.phaseId, minutes: keep.minutes };
+}
+
+// One of the carried-forward rows: close, redate, reassign or comment
+async function mtCarried(taskId, body) {
+  try {
+    const res = await apiRequest(`/api/meetings/${mtState.d.meeting.id}/carried/${taskId}`, { method: "POST", body: JSON.stringify(body) });
+    mtMerge(res.detail);
+    mtRenderMeeting();
+    showToast(res.message, "success");
+    return true;
+  } catch (e) {
+    showToast(e.message, "error");
+    return false;
+  }
+}
+
 async function mtSaveAction(row) {
   const id = Number(row.dataset.action);
   const owner = row.querySelector("[data-af=owner]").value;
@@ -460,11 +528,8 @@ async function mtSaveAction(row) {
   if (owner === "ext" && !body.externalOwnerName.trim()) return;   // wait for the name
   if (body.status === "Blocked") body.status = null;
   try {
-    mtSyncForm();
-    const keep = mtState.d.meeting;
     const res = await apiRequest(`/api/meetings/${mtState.d.meeting.id}/actions/${id}`, { method: "PUT", body: JSON.stringify(body) });
-    mtState.d.actions = res.detail.actions;
-    mtState.d.meeting = { ...res.detail.meeting, title: keep.title, meetingDate: keep.meetingDate, location: keep.location, phaseId: keep.phaseId, minutes: keep.minutes };
+    mtMerge(res.detail);
     mtRenderMeeting();
   } catch (e) {
     showToast(e.message, "error");
@@ -591,6 +656,25 @@ function mtBind() {
       status.type = "hidden"; status.dataset.af = "status"; status.value = "Cancelled";
       tr.appendChild(status);
       await mtSaveAction(tr);
+    } else if (ds.cfClose) {
+      if (!confirm("Close this action as done?")) return;
+      await mtCarried(Number(ds.cfClose), { do: "close" });
+    } else if (ds.cfComment) {
+      const id = Number(ds.cfComment);
+      const c = mtState.d.carried.find(x => x.taskId === id);
+      const modal = mdModal(`
+        <h3>Comment on this action</h3>
+        <p class="mt-muted">${mtEsc(c?.text || "")}</p>
+        <form id="mtCfCommentForm" class="form-stack">
+          <textarea name="text" rows="3" maxlength="2000" required placeholder="e.g. Supplier has confirmed delivery for next week"></textarea>
+          <div class="md-actions"><button type="submit" class="primary-btn">Add comment</button><button type="button" class="secondary-btn" data-no>Cancel</button></div>
+        </form>`);
+      modal.querySelector("[data-no]").addEventListener("click", mdCloseModal);
+      modal.querySelector("#mtCfCommentForm").addEventListener("submit", async ev => {
+        ev.preventDefault();
+        const text = ev.target.elements.text.value.trim();
+        if (text && await mtCarried(id, { do: "comment", text })) mdCloseModal();
+      });
     } else if (ds.mtIssue !== undefined) {
       await mtIssue();
     } else if (ds.mtPdf !== undefined) {
@@ -636,8 +720,6 @@ function mtBind() {
     } else if (f.id === "mtActionForm") {
       const owner = f.owner.value;
       try {
-        mtSyncForm();
-        const keep = mtState.d.meeting;
         const res = await apiRequest(`/api/meetings/${mtState.d.meeting.id}/actions`, {
           method: "POST",
           body: JSON.stringify({
@@ -648,8 +730,7 @@ function mtBind() {
             estHours: f.est.value ? Number(f.est.value) : null
           })
         });
-        mtState.d.actions = res.detail.actions;
-        mtState.d.meeting = { ...res.detail.meeting, title: keep.title, meetingDate: keep.meetingDate, location: keep.location, phaseId: keep.phaseId, minutes: keep.minutes };
+        mtMerge(res.detail);
         mtRenderMeeting();
         document.querySelector("#mtActionForm [name=text]")?.focus();
       } catch (err) { showToast(err.message, "error"); }
@@ -659,6 +740,21 @@ function mtBind() {
   host.addEventListener("change", async e => {
     const el = e.target;
     if (el.id === "mtFilter") { mtState.filter = el.value; await mtShowList(); return; }
+
+    // Carried-forward rows save straight to the action
+    const cfRow = el.closest("tr[data-cf-row]");
+    if (cfRow) {
+      const id = Number(cfRow.dataset.cfRow);
+      if (el.dataset.cf === "due" && el.value) await mtCarried(id, { do: "redate", dueDate: el.value });
+      if (el.dataset.cf === "owner") {
+        const box = cfRow.querySelector("[data-cf=external]");
+        box.classList.toggle("hidden", el.value !== "ext");
+        if (el.value === "ext") box.focus();
+        else if (el.value) await mtCarried(id, { do: "reassign", ownerUserId: Number(el.value) });
+      }
+      if (el.dataset.cf === "external" && el.value.trim()) await mtCarried(id, { do: "reassign", externalOwnerName: el.value });
+      return;
+    }
     if (el.form?.id === "mtNewForm" && el.name === "projectId") { el.form.phaseId.innerHTML = mtPhaseOptions(el.value || null, null); return; }
     if (el.id === "mtAddUser" && el.value) {
       mtSyncForm();
@@ -725,6 +821,89 @@ async function meetingsProjectTab(content, projectId) {
     tr.addEventListener("click", () => go(() => { mtState.pendingId = Number(tr.dataset.ptmOpen); })));
 }
 
+// ── Project drawer › Actions tab ────────────────────────────────────────────
+// Every published meeting action on the project, filtered by owner, status, meeting or overdue.
+
+const MT_STATUS_FILTERS = [
+  ["open", "Open"], ["all", "All"], ["ToDo", "To do"], ["InProgress", "In progress"], ["Blocked", "Blocked"], ["Done", "Done"]
+];
+
+// "Actions (3 open · 1 overdue)" on the tab itself
+async function meetingsActionsTabCount(projectId) {
+  const tab = document.querySelector('.proj-detail-tab[data-tab="actions"]');
+  if (!tab) return;
+  try {
+    const r = await apiRequest(`/api/projects/${projectId}/actions`);
+    tab.textContent = `Actions (${r.open} open${r.overdue ? ` · ${r.overdue} overdue` : ""})`;
+  } catch { /* the tab still works without counts */ }
+}
+
+async function meetingsProjectActionsTab(content, projectId) {
+  let data;
+  try {
+    data = await apiRequest(`/api/projects/${projectId}/actions`);
+  } catch (e) {
+    content.innerHTML = `<div class="mt-muted" style="padding:16px;">${mtEsc(e.message)}</div>`;
+    return;
+  }
+  const all = data.actions;
+  const f = { owner: "", status: "open", meeting: "", overdue: false };
+  const owners = [...new Set(all.map(a => a.ownerName))].sort();
+  const meetings = [...new Map(all.map(a => [a.sourceMeetingId, a])).values()]
+    .sort((a, b) => b.sourceMeetingDate.localeCompare(a.sourceMeetingDate));
+  const label = s => s === "ToDo" ? "To do" : s === "InProgress" ? "In progress" : s;
+
+  const go = id => {
+    document.getElementById("projDetailClose")?.click();
+    mtState.pendingId = id;
+    navigateTo("meetings");
+  };
+
+  content.innerHTML = `
+    <div class="mt-pa-filters">
+      <label>Owner<select data-pa="owner"><option value="">Everyone</option>${owners.map(o => `<option>${mtEsc(o)}</option>`).join("")}</select></label>
+      <label>Status<select data-pa="status">${MT_STATUS_FILTERS.map(([v, t]) => `<option value="${v}">${t}</option>`).join("")}</select></label>
+      <label>Meeting<select data-pa="meeting"><option value="">All meetings</option>${meetings.map(m =>
+        `<option value="${m.sourceMeetingId}">${mtUkDate(m.sourceMeetingDate)} · ${mtEsc(m.sourceMeetingTitle)}</option>`).join("")}</select></label>
+      <label class="mt-pa-check"><input type="checkbox" data-pa="overdue" /> Overdue only</label>
+    </div>
+    <div class="mt-muted" style="margin:6px 0 10px;">${data.open} open · ${data.overdue} overdue · ${all.length} in total</div>
+    <div data-pa-table></div>`;
+
+  const draw = () => {
+    const rows = all.filter(a =>
+      (!f.owner || a.ownerName === f.owner) &&
+      (f.status === "all" || (f.status === "open" ? a.status !== "Done" : a.status === f.status)) &&
+      (!f.meeting || String(a.sourceMeetingId) === f.meeting) &&
+      (!f.overdue || a.overdue));
+    content.querySelector("[data-pa-table]").innerHTML = rows.length ? `
+      <table class="ledger-table mt-pa-table">
+        <thead><tr><th>Action</th><th>Owner</th><th>Due</th><th>Status</th><th>Meeting</th></tr></thead>
+        <tbody>${rows.map(a => `
+          <tr class="${a.overdue ? "mt-row-overdue" : ""}">
+            <td>${mtEsc(a.text)}${a.latestComment ? `<span class="mt-sub mt-latest">Latest: ${mtEsc(a.latestComment)}</span>` : ""}
+              ${a.noMyTasks ? `<span class="mt-tag mt-tag-warn">chase manually</span>` : ""}</td>
+            <td>${mtEsc(a.ownerName)}</td>
+            <td>${a.dueDate ? mtUkDate(a.dueDate) : "–"}${a.overdue ? ` <span class="mt-tag mt-tag-bad">Overdue</span>` : ""}</td>
+            <td>${label(a.status)}</td>
+            <td><a href="#" data-pa-open="${a.sourceMeetingId}">${mtEsc(a.sourceMeetingTitle)}</a><span class="mt-sub">${mtUkDate(a.sourceMeetingDate)}</span></td>
+          </tr>`).join("")}</tbody>
+      </table>` : `<div class="mt-muted">No actions match.</div>`;
+  };
+
+  content.addEventListener("change", e => {
+    const k = e.target.dataset.pa;
+    if (!k) return;
+    f[k] = k === "overdue" ? e.target.checked : e.target.value;
+    draw();
+  });
+  content.addEventListener("click", e => {
+    const a = e.target.closest("[data-pa-open]");
+    if (a) { e.preventDefault(); go(Number(a.dataset.paOpen)); }
+  });
+  draw();
+}
+
 const meetingsModule = {
   // False when it last said "not enabled", so features.js loads it again after sign-in.
   // Set before the await, so a sign-in during the first load doesn't start a second one.
@@ -752,3 +931,5 @@ const meetingsModule = {
 
 window.meetingsModule = meetingsModule;
 window.meetingsProjectTab = meetingsProjectTab;
+window.meetingsProjectActionsTab = meetingsProjectActionsTab;
+window.meetingsActionsTabCount = meetingsActionsTabCount;

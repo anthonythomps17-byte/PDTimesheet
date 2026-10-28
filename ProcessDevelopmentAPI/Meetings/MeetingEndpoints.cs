@@ -82,9 +82,13 @@ public static class MeetingEndpoints
         string? Name(int? id) => id != null && users.TryGetValue(id.Value, out var u) ? u.FullName : null;
         var withTasks = await features.UsersWithAsync(FeatureKeys.MyTasks, actions.Where(t => t.AssigneeId != null).Select(t => t.AssigneeId!.Value));
         var today = DateTime.Today;
+        var carried = await CarryForwardData.For(db, features, m);
 
         return new
         {
+            // Open actions from the project's earlier meetings: live on a draft, as at issue once issued
+            carried = carried.Select(CarriedView),
+            carriedFrozen = m.Status == MeetingCodes.Issued,
             meeting = new
             {
                 m.Id, m.Title, meetingDate = Local(m.MeetingDate), m.Location, m.Minutes, m.Status, m.Revision,
@@ -115,6 +119,14 @@ public static class MeetingEndpoints
             revisions = revisions.Select(r => new { r.Revision, r.ChangedAt, changedByName = Name(r.ChangedById) })
         };
     }
+
+    static object CarriedView(CarriedRow c) => new
+    {
+        c.TaskId, c.Text, c.OwnerUserId, c.ExternalOwnerName, c.OwnerName,
+        dueDate = c.DueDate != null ? Ymd(c.DueDate.Value) : null, c.Status, c.BlockedReason,
+        c.SourceMeetingId, c.SourceMeetingTitle, sourceMeetingDate = Local(c.SourceMeetingDate),
+        c.LatestComment, c.NoMyTasks, c.Overdue
+    };
 
     // The version being replaced, kept when issued minutes are edited
     static async Task<string> Snapshot(AppDbContext db, Meeting m)
@@ -163,6 +175,18 @@ public static class MeetingEndpoints
             var list = await db.Meetings.AsNoTracking().Where(m => m.ProjectId == projectId)
                 .OrderByDescending(m => m.MeetingDate).ToListAsync();
             return Results.Ok(await ListRows(db, list));
+        }).RequireAuthorization().RequireFeature(FeatureKeys.Meetings);
+
+        // The project's Actions tab: every published meeting action, with counts for the tab header
+        app.MapGet("/api/projects/{projectId:int}/actions", async (int projectId, AppDbContext db, FeatureService features) =>
+        {
+            var rows = await CarryForwardData.ProjectActions(db, features, projectId);
+            return Results.Ok(new
+            {
+                open = rows.Count(r => TaskCodes.IsOpen(r.Status)),
+                overdue = rows.Count(r => r.Overdue),
+                actions = rows.Select(CarriedView)
+            });
         }).RequireAuthorization().RequireFeature(FeatureKeys.Meetings);
 
         var meetings = app.MapGroup("/api/meetings").RequireAuthorization().RequireFeature(FeatureKeys.Meetings);
@@ -388,6 +412,67 @@ public static class MeetingEndpoints
             });
         });
 
+        // ── Earlier actions, reviewed at this meeting ────────────────────────
+        // Close, re-date, reassign or comment on an open action from an earlier meeting; it changes
+        // the task itself (and so the owner's My Day) straight away, noted with this meeting's name.
+        meetings.MapPost("/{id:int}/carried/{taskId:int}", async (int id, int taskId, CarriedActionRequest r, ClaimsPrincipal user,
+            AppDbContext db, FeatureService features) =>
+        {
+            var me = FeatureAuth.UserId(user)!.Value;
+            var m = await db.Meetings.FindAsync(id);
+            if (m == null) return NotFound();
+            if (!await CanEdit(db, m, user)) return CantEdit();
+            if (m.Status == MeetingCodes.Issued)
+                return Bad("This meeting is issued, so its previous actions stay as they were. Update the action at a later meeting or on the owner's My Day.");
+            if (!(await CarryForwardData.Live(db, features, m)).Any(c => c.TaskId == taskId))
+                return Bad("That action isn't open on an earlier meeting of this project.");
+            var task = await db.Tasks.FindAsync(taskId);
+            if (task == null) return NotFound("Action");
+
+            var at = $" (at {m.Title})";
+            void Note(string text, bool system) =>
+                db.TaskComments.Add(new TaskComment { TaskId = task.Id, UserId = me, Text = text, IsSystem = system, CreatedAt = DateTime.UtcNow });
+            string message;
+            switch ((r.Do ?? "").ToLowerInvariant())
+            {
+                case "close":
+                    Note($"Status: {TaskCodes.StatusText(task.Status)} → Done{at}", true);
+                    task.Status = TaskCodes.Done;
+                    task.CompletedAt = DateTime.UtcNow;
+                    task.BlockedReason = null;
+                    message = "Action closed.";
+                    break;
+                case "redate":
+                    if (r.DueDate == null) return Bad("Pick the new due date.");
+                    Note($"Due: {task.DueDate?.ToString("dd/MM/yyyy", Uk) ?? "none"} → {r.DueDate.Value:dd/MM/yyyy}{at}", true);
+                    task.DueDate = r.DueDate.Value.Date;
+                    message = "Due date changed.";
+                    break;
+                case "reassign":
+                    var (ownerId, external, error) = await Owner(db, r.OwnerUserId, r.ExternalOwnerName);
+                    if (error != null) return Bad(error);
+                    if (ownerId == null && external == null) return Bad("Pick the new owner.");
+                    var ids = new[] { ownerId ?? 0, task.AssigneeId ?? 0 }.Where(i => i > 0).ToList();
+                    var names = await db.Users.AsNoTracking().Where(u => ids.Contains(u.UserId)).ToDictionaryAsync(u => u.UserId, u => u.FullName);
+                    Note($"Owner: {OwnerText(names, task.AssigneeId, task.ExternalOwnerName)} → {OwnerText(names, ownerId, external)}{at}", true);
+                    task.AssigneeId = ownerId;
+                    task.ExternalOwnerName = external;
+                    message = "Action reassigned.";
+                    break;
+                case "comment":
+                    var text = Clean(r.Text, 2000);
+                    if (text == null) return Bad("Write the comment first.");
+                    Note(text, false);
+                    message = "Comment added.";
+                    break;
+                default:
+                    return Bad("Choose close, redate, reassign or comment.");
+            }
+            task.UpdatedAt = DateTime.UtcNow;
+            await db.SaveChangesAsync();
+            return Results.Ok(new { success = true, message, detail = await Detail(db, features, m, user) });
+        });
+
         // ── Issue ────────────────────────────────────────────────────────────
         // Lock the minutes, publish the actions to their owners' My Day and save the PDF.
         meetings.MapPost("/{id:int}/issue", async (int id, ClaimsPrincipal user, AppDbContext db, FeatureService features, IConfiguration config) =>
@@ -415,6 +500,7 @@ public static class MeetingEndpoints
                 t.UpdatedAt = DateTime.UtcNow;
             }
             await db.SaveChangesAsync();
+            await CarryForwardData.Freeze(db, features, m);   // the minutes keep the previous actions as they are now
 
             var (path, pdfError) = await WritePdf(db, features, config, m);
             var noMyTasksIds = actions.Where(t => t.AssigneeId != null).Select(t => t.AssigneeId!.Value).Distinct().ToList();

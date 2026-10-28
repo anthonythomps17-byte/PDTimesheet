@@ -54,6 +54,23 @@ public class MeetingRevision
     public DateTime ChangedAt       { get; set; } = DateTime.UtcNow;
 }
 
+// An earlier action as it stood when this meeting was issued (the minutes' "Previous actions")
+public class MeetingCarriedAction
+{
+    public int       Id                 { get; set; }
+    public int       MeetingId          { get; set; }
+    public int       TaskId             { get; set; }
+    public string    Text               { get; set; } = "";
+    public string    OwnerName          { get; set; } = "";
+    public DateTime? DueDate            { get; set; }
+    public string    Status             { get; set; } = "";
+    public int       SourceMeetingId    { get; set; }
+    public string    SourceMeetingTitle { get; set; } = "";
+    public DateTime  SourceMeetingDate  { get; set; }
+    public string?   LatestComment      { get; set; }
+    public int       SortOrder          { get; set; }
+}
+
 public static class MeetingModel
 {
     public static void Configure(ModelBuilder mb)
@@ -93,6 +110,20 @@ public static class MeetingModel
             e.ToTable("MeetingRevisions", "projects");
             e.HasKey(x => x.Id);
             e.Property(x => x.MinutesSnapshot).IsRequired();
+            e.HasIndex(x => x.MeetingId);
+        });
+
+        mb.Entity<MeetingCarriedAction>(e =>
+        {
+            e.ToTable("MeetingCarriedActions", "projects");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Text).HasMaxLength(200).IsRequired();
+            e.Property(x => x.OwnerName).HasMaxLength(200).IsRequired();
+            e.Property(x => x.DueDate).HasColumnType("date");
+            e.Property(x => x.Status).HasMaxLength(20).IsRequired();
+            e.Property(x => x.SourceMeetingTitle).HasMaxLength(200).IsRequired();
+            e.Property(x => x.SourceMeetingDate).HasColumnType("datetime2(0)");
+            e.Property(x => x.LatestComment).HasMaxLength(2000);
             e.HasIndex(x => x.MeetingId);
         });
     }
@@ -136,4 +167,14 @@ public class MeetingActionRequest
     public DateTime? DueDate           { get; set; }
     public decimal?  EstHours          { get; set; }
     public string?   Status            { get; set; }   // edit only: e.g. Cancelled to take an action off
+}
+
+// A change to an earlier action from the carried-forward list: close, redate, reassign or comment
+public class CarriedActionRequest
+{
+    public string?   Do                { get; set; }   // close / redate / reassign / comment
+    public DateTime? DueDate           { get; set; }
+    public int?      OwnerUserId       { get; set; }
+    public string?   ExternalOwnerName { get; set; }
+    public string?   Text              { get; set; }
 }

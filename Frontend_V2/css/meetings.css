@@ -82,3 +82,21 @@
   .mt-actions-table, .mt-actions-table tbody, .mt-actions-table tr, .mt-actions-table td { display: block; width: 100% !important; }
   .mt-actions-table thead { display: none; }
 }
+
+/* Carried forward (Phase 3) and the project Actions tab */
+.mt-row-overdue td { background: #fff5f5; }
+.mt-latest { font-style: italic; }
+.mt-carried-table input, .mt-carried-table select { min-height: 32px; padding: 4px 8px; font-size: 13px; }
+.mt-carried-table input[data-cf=external] { margin-top: 4px; }
+.mt-carried-table td:nth-child(1) { width: 38%; }
+.mt-carried-table .mt-sub a { color: var(--blue); }
+.mt-cf-buttons { white-space: nowrap; }
+.mt-cf-buttons .secondary-btn { min-height: 30px; padding: 4px 10px; font-size: 12px; }
+.mt-pa-filters { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; }
+.mt-pa-filters label { display: grid; gap: 4px; font-size: 12px; font-weight: 800; color: var(--muted); min-width: 150px; }
+.mt-pa-filters .mt-pa-check { display: flex; gap: 6px; align-items: center; min-width: 0; padding-bottom: 10px; }
+.mt-pa-filters .mt-pa-check input { width: auto; min-height: 0; }
+.mt-pa-table a { color: var(--blue); font-weight: 700; }
+.mt-scroll { overflow-x: auto; }
+.mt-carried-table select[data-cf=owner] { min-width: 150px; }
+.mt-carried-table input[data-cf=due] { min-width: 130px; }

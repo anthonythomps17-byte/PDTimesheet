@@ -2631,6 +2631,7 @@ async function projShowDetailPanel(project) {
           <button class="proj-detail-tab" data-tab="updates" style="padding:8px 16px;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:#64748b;">Monthly Updates</button>
           <button class="proj-detail-tab" data-tab="phases" style="padding:8px 16px;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:#64748b;">Phases</button>
           ${window.hasFeature?.("Meetings") ? `<button class="proj-detail-tab" data-tab="meetings" style="padding:8px 16px;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:#64748b;">Meetings</button>` : ""}
+          ${window.hasFeature?.("Meetings") ? `<button class="proj-detail-tab" data-tab="actions" style="padding:8px 16px;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:#64748b;">Actions</button>` : ""}
         </div>
 
         <!-- Tab content -->
@@ -2643,6 +2644,7 @@ async function projShowDetailPanel(project) {
   `;
 
   document.body.appendChild(panel);
+  if (window.hasFeature?.("Meetings")) meetingsActionsTabCount(id);   // "Actions (3 open · 1 overdue)"
 
   // Animate in
   requestAnimationFrame(() => {
@@ -2831,6 +2833,8 @@ async function projLoadDetailTab(tab, projectId, orderNumber, fmtMoney, fmtDate,
         if (s) s.textContent = fmtDate(view?.project?.start || "");
         if (e) e.textContent = fmtDate(view?.project?.end || "");
       });
+    } else if (tab === "actions") {
+      await meetingsProjectActionsTab(content, projectId);
     } else if (tab === "meetings") {
       await meetingsProjectTab(content, projectId);
     } else if (tab === "updates") {

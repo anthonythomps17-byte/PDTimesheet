@@ -56,7 +56,10 @@ public static class MinutesOutput
                 t.DueDate?.ToString("dd/MM/yyyy", Uk),
                 TaskCodes.StatusText(t.Status),
                 t.AssigneeId != null && !withTasks.Contains(t.AssigneeId.Value))).ToList(),
-            AppLink(config, m.Id));
+            AppLink(config, m.Id),
+            (await CarryForwardData.For(db, features, m)).Select(c => new MinutesCarried(
+                c.Text, c.OwnerName, c.DueDate?.ToString("dd/MM/yyyy", Uk), TaskCodes.StatusText(c.Status),
+                $"{c.SourceMeetingTitle} ({c.SourceMeetingDate.ToString("dd/MM/yyyy", Uk)})", c.LatestComment)).ToList());
     }
 
     // Attendees (and apologies) with an email address: PD users' own, or the one typed for someone outside PD
@@ -178,6 +181,36 @@ public static class MinutesOutput
                         Cell().Text(a.Status).FontSize(9);
                     }
                 });
+
+                if (d.PreviousActions.Count > 0)
+                {
+                    Heading(d.PreviousHeading);
+                    col.Item().Table(table =>
+                    {
+                        table.ColumnsDefinition(c => { c.ConstantColumn(22); c.RelativeColumn(5); c.RelativeColumn(2.4f); c.RelativeColumn(1.4f); c.RelativeColumn(1.4f); });
+                        table.Header(h =>
+                        {
+                            foreach (var head in new[] { "#", "Action", "Owner", "Due", "Status" })
+                                h.Cell().Background(Navy).Padding(4).Text(head).FontSize(9).Bold().FontColor("#ffffff");
+                        });
+                        var i = 0;
+                        foreach (var a in d.PreviousActions)
+                        {
+                            var bg = i++ % 2 == 1 ? Alt : "#ffffff";
+                            IContainer Cell() => table.Cell().Background(bg).BorderBottom(0.5f).BorderColor(Line).Padding(4);
+                            Cell().Text(i.ToString(CultureInfo.InvariantCulture)).FontSize(9);
+                            Cell().Text(t =>
+                            {
+                                t.Span(a.Text).FontSize(9);
+                                t.Span($"\nFrom {a.FromMeeting}").FontSize(7.5f).FontColor(Grey);
+                                if (a.LatestComment != null) t.Span($"\nLatest: {a.LatestComment}").FontSize(7.5f).FontColor(Grey);
+                            });
+                            Cell().Text(a.Owner).FontSize(9);
+                            Cell().Text(a.Due ?? "–").FontSize(9);
+                            Cell().Text(a.Status).FontSize(9);
+                        }
+                    });
+                }
             });
 
             page.Footer().Row(row =>
