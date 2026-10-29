@@ -16,11 +16,12 @@ public static class MeetingCodes
     public const string Attended = "Attended", Apologies = "Apologies";
 }
 
-public record IssueAction(string Text, bool HasOwner, bool HasDue);
+public record IssueAction(string Text, bool HasOwner);
 
 public static class IssueCheck
 {
-    // Empty when the meeting can be issued
+    // Empty when the meeting can be issued. A due date is optional: an undated action sits
+    // under "No date" on its owner's My Day.
     public static List<string> Problems(int attendeeCount, IEnumerable<IssueAction> actions)
     {
         var problems = new List<string>();
@@ -28,9 +29,7 @@ public static class IssueCheck
         foreach (var a in actions)
         {
             var name = a.Text.Length > 60 ? a.Text[..57] + "…" : a.Text;
-            if (!a.HasOwner && !a.HasDue) problems.Add($"\"{name}\" needs an owner and a due date.");
-            else if (!a.HasOwner) problems.Add($"\"{name}\" needs an owner.");
-            else if (!a.HasDue) problems.Add($"\"{name}\" needs a due date.");
+            if (!a.HasOwner) problems.Add($"\"{name}\" needs an owner.");
         }
         return problems;
     }

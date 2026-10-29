@@ -90,8 +90,8 @@ public static class PdPrompts
                $"Title: {(string.IsNullOrWhiteSpace(title) ? "work one out from the notes and check it with me" : title.Trim())}\n" +
                $"Date: {when}\n\n" +
                "1. Turn the notes into clear minutes in markdown (short headings and bullets), a list of decisions, and actions. " +
-               "Every action needs an owner and a due date; attendees and apologies come from the notes.\n" +
-               "2. If an owner, a due date or who attended is unclear, show me what you have and ask before going on.\n" +
+               "Every action needs an owner; give it a due date when the notes say one, otherwise leave it out. Attendees and apologies come from the notes.\n" +
+               "2. If an owner or who attended is unclear, show me what you have and ask before going on.\n" +
                "3. Call pd_create_meeting_draft with the project, title, date, attendees, apologies, minutes, decisions and actions.\n" +
                "4. Give me the review link it returns and anything it flagged. Never issue the meeting: I do that in the app after checking it.\n\n" +
                $"Notes:\n{(string.IsNullOrWhiteSpace(notes) ? "(none given: ask me to paste them)" : notes.Trim())}";

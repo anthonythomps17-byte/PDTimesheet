@@ -137,8 +137,8 @@ public static class MeetingTools
             }
             await tx.CommitAsync();
 
-            var missing = await db.Tasks.CountAsync(t => t.MeetingId == meeting.Id && (t.DueDate == null || (t.AssigneeId == null && t.ExternalOwnerName == null)));
-            if (missing > 0) notes.Add($"{missing} action{(missing == 1 ? " needs" : "s need")} an owner or due date before it can be issued.");
+            var missing = await db.Tasks.CountAsync(t => t.MeetingId == meeting.Id && t.AssigneeId == null && t.ExternalOwnerName == null);
+            if (missing > 0) notes.Add($"{missing} action{(missing == 1 ? " needs" : "s need")} an owner before it can be issued.");
             var link = MinutesOutput.AppLink(config, meeting.Id);
             return new McpReply(
                 $"Draft meeting #{meeting.Id} \"{meeting.Title}\" created ({meeting.MeetingDate:ddd dd/MM/yyyy HH:mm}): " +

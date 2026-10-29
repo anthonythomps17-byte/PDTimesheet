@@ -422,7 +422,7 @@ public static class MeetingEndpoints
             var attended = await db.MeetingAttendees.CountAsync(a => a.MeetingId == id && a.Attendance == MeetingCodes.Attended);
             var actions = await db.Tasks.Where(t => t.MeetingId == id && t.Status != TaskCodes.Cancelled).ToListAsync();
             var problems = IssueCheck.Problems(attended,
-                actions.Select(t => new IssueAction(t.Title, t.AssigneeId != null || t.ExternalOwnerName != null, t.DueDate != null)));
+                actions.Select(t => new IssueAction(t.Title, t.AssigneeId != null || t.ExternalOwnerName != null)));
             if (problems.Count > 0)
                 return Results.BadRequest(new { success = false, message = "Not ready to issue: " + string.Join(" ", problems), problems });
 

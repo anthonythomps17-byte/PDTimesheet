@@ -384,7 +384,7 @@ function mtMeetingHtml() {
 
     <section class="card mt-section">
       <h3>Actions <span class="mt-count">${actions.filter(a => a.status !== "Done").length} open / ${actions.length}</span></h3>
-      <p class="mt-muted">Changes save as you go. ${issued ? "Owners see these on My Day." : "Every action needs an owner and a due date before you can issue."}</p>
+      <p class="mt-muted">Changes save as you go. ${issued ? "Owners see these on My Day." : "Every action needs an owner before you can issue. The due date is optional: undated actions show under No date on the owner's My Day."}</p>
       <table class="mt-table mt-actions-table">
         <thead><tr><th>Action</th><th>Owner</th><th>Due</th><th>Est. h</th>${issued ? "<th>Status</th>" : ""}<th></th></tr></thead>
         <tbody>${actions.map(a => mtActionRow(a, issued, m.canEdit)).join("") || `<tr><td colspan="6" class="mt-muted">No actions yet.</td></tr>`}</tbody>

@@ -4,9 +4,9 @@
 public class IssueCheckTests
 {
     [Fact]
-    public void Ready_when_someone_attended_and_every_action_has_an_owner_and_due_date()
+    public void Ready_when_someone_attended_and_every_action_has_an_owner()
     {
-        Assert.Empty(IssueCheck.Problems(2, new[] { new IssueAction("Order rollers", true, true) }));
+        Assert.Empty(IssueCheck.Problems(2, new[] { new IssueAction("Order rollers", true) }));
         Assert.Empty(IssueCheck.Problems(1, Array.Empty<IssueAction>()));
     }
 
@@ -17,22 +17,21 @@ public class IssueCheckTests
     }
 
     [Fact]
-    public void Each_action_says_what_it_is_missing()
+    public void Each_action_without_an_owner_is_named()
     {
         var problems = IssueCheck.Problems(1, new[]
         {
-            new IssueAction("A", false, true),
-            new IssueAction("B", true, false),
-            new IssueAction("C", false, false),
-            new IssueAction("D", true, true)
+            new IssueAction("A", false),
+            new IssueAction("B", true),
+            new IssueAction("C", false)
         });
-        Assert.Equal(new[] { "\"A\" needs an owner.", "\"B\" needs a due date.", "\"C\" needs an owner and a due date." }, problems);
+        Assert.Equal(new[] { "\"A\" needs an owner.", "\"C\" needs an owner." }, problems);
     }
 
     [Fact]
     public void Long_action_text_is_shortened_in_the_message()
     {
-        var p = IssueCheck.Problems(1, new[] { new IssueAction(new string('x', 100), false, true) }).Single();
+        var p = IssueCheck.Problems(1, new[] { new IssueAction(new string('x', 100), false) }).Single();
         Assert.Contains("…", p);
         Assert.True(p.Length < 90);
     }
