@@ -62,8 +62,10 @@ public static class TaskOps
 
     // ── Create ───────────────────────────────────────────────────────────────
 
+    // assignee: someone else, already checked with CheckAssignee; extra: fills in anything else (email details)
     public static async Task<(TaskItem? Task, string? Error)> Create(AppDbContext db, int me, string? title, string? notes,
-        int? projectId, int? phaseId, DateTime? due, decimal? est, string source)
+        int? projectId, int? phaseId, DateTime? due, decimal? est, string source,
+        (int Id, string Name)? assignee = null, Action<TaskItem>? extra = null)
     {
         var t = Clean(title, 200);
         if (t == null) return (null, "Give the task a title.");
@@ -77,9 +79,66 @@ public static class TaskOps
             DueDate = due?.Date, EstHours = est,
             AssigneeId = me, CreatedById = me, Source = source
         };
+        extra?.Invoke(task);
         db.Tasks.Add(task);
         await db.SaveChangesAsync();
+        if (assignee != null && assignee.Value.Id != me)
+        {
+            Assign(db, task, me, assignee.Value.Id, assignee.Value.Name);
+            await db.SaveChangesAsync();
+        }
         return (task, null);
+    }
+
+    // ── Assignment (Phase 5) ─────────────────────────────────────────────────
+
+    // Who a task can go to: managers anyone with My Tasks, everyone else only themselves
+    public static async Task<(int Id, string Name, string? Error)> CheckAssignee(AppDbContext db, FeatureService features, int me, bool manager, int assigneeId)
+    {
+        var error = AssignmentRules.CheckAssigner(me, manager, assigneeId);
+        if (error != null) return (0, "", error);
+        var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.UserId == assigneeId && u.IsActive);
+        if (user == null) return (0, "", "That person wasn't found.");
+        if (assigneeId != me && !await features.IsEnabledAsync(assigneeId, FeatureKeys.MyTasks))
+            return (0, "", $"{user.FullName} doesn't have My Tasks enabled.");
+        return (user.UserId, user.FullName, null);
+    }
+
+    // Gives the task to someone, who then accepts or pushes it back; giving it to yourself clears that.
+    // Recorded in the task's history. The caller saves.
+    public static void Assign(AppDbContext db, TaskItem task, int me, int assigneeId, string assigneeName)
+    {
+        task.AssigneeId = assigneeId;
+        task.Accepted = null;
+        if (assigneeId == me)
+        {
+            task.AssignedById = null;
+            if (task.Source == TaskCodes.Assigned) task.Source = TaskCodes.Manual;
+        }
+        else
+        {
+            task.AssignedById = me;
+            if (task.Source is TaskCodes.Manual or TaskCodes.Mcp) task.Source = TaskCodes.Assigned;
+        }
+        task.UpdatedAt = DateTime.UtcNow;
+        db.TaskComments.Add(new TaskComment { TaskId = task.Id, UserId = me, IsSystem = true, CreatedAt = DateTime.UtcNow, Text = $"Assigned to {assigneeName}" });
+    }
+
+    // The assignee accepts, or pushes back with a reason; either way the task stays theirs
+    public static async Task<string?> Answer(AppDbContext db, TaskItem task, int me, bool accept, string? commentText)
+    {
+        if (task.AssigneeId != me) return "Only the person the task was given to can answer it.";
+        if (task.AssignedById == null || task.AssignedById == me) return "No one gave you this task, so there's nothing to answer.";
+        if (!TaskCodes.IsOpen(task.Status)) return "This task is already closed.";
+        var comment = Clean(commentText, 2000);
+        if (!accept && comment == null) return "Say why you're pushing it back.";
+
+        task.Accepted = accept;
+        task.UpdatedAt = DateTime.UtcNow;
+        db.TaskComments.Add(new TaskComment { TaskId = task.Id, UserId = me, IsSystem = true, CreatedAt = DateTime.UtcNow, Text = accept ? "Accepted" : "Pushed back" });
+        if (comment != null) db.TaskComments.Add(new TaskComment { TaskId = task.Id, UserId = me, Text = comment, CreatedAt = DateTime.UtcNow });
+        await db.SaveChangesAsync();
+        return null;
     }
 
     // "Check coater tension #coating @fri ~2h". A #word matching no project, or several, still

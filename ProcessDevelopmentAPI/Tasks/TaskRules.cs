@@ -243,3 +243,104 @@ public static class TimesheetRules
         return null;
     }
 }
+
+// ── Phase 5: emails dropped on My Day ────────────────────────────────────────
+public static class EmailText
+{
+    public const long MaxBytes = 25L * 1024 * 1024;
+    public const int MaxNotes = 4000;
+
+    public static bool IsEmailFile(string? fileName)
+    {
+        var ext = Path.GetExtension(fileName ?? "").ToLowerInvariant();
+        return ext is ".msg" or ".eml";
+    }
+
+    // "RE: FW: Fwd: Rollers" → "Rollers"; an empty subject becomes "Email from …" later
+    static readonly Regex Prefix = new(@"^\s*(re|fw|fwd|aw|wg|sv|vs)\s*(\[\d+\])?\s*:\s*", RegexOptions.IgnoreCase);
+    public static string CleanSubject(string? subject)
+    {
+        var s = (subject ?? "").Trim();
+        string before;
+        do { before = s; s = Prefix.Replace(s, "").Trim(); } while (s != before);
+        return Regex.Replace(s, @"\s+", " ");
+    }
+
+    // HTML body → readable plain text: block tags become line breaks, scripts and styles go
+    public static string HtmlToText(string? html)
+    {
+        if (string.IsNullOrWhiteSpace(html)) return "";
+        var s = Regex.Replace(html, @"<(script|style|head)\b[^>]*>.*?</\1\s*>", "", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+        s = Regex.Replace(s, @"<!--.*?-->", "", RegexOptions.Singleline);
+        s = Regex.Replace(s, @"<\s*(br|/p|/div|/tr|/li|/h[1-6]|/table)\b[^>]*>", "\n", RegexOptions.IgnoreCase);
+        s = Regex.Replace(s, @"<\s*li\b[^>]*>", "- ", RegexOptions.IgnoreCase);
+        s = Regex.Replace(s, @"<[^>]+>", "");
+        s = System.Net.WebUtility.HtmlDecode(s).Replace('\u00a0', ' ');
+        return Tidy(s);
+    }
+
+    // Trailing spaces off, at most one blank line in a row
+    static string Tidy(string s)
+    {
+        var lines = s.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n').Select(l => l.TrimEnd());
+        var text = string.Join("\n", lines);
+        return Regex.Replace(text, @"\n{3,}", "\n\n").Trim();
+    }
+
+    // The plain-text body (or the HTML one, stripped), cut to fit the task's notes
+    public static string? Notes(string? text, string? html, int max = MaxNotes)
+    {
+        var body = !string.IsNullOrWhiteSpace(text) ? Tidy(text) : HtmlToText(html);
+        if (body.Length == 0) return null;
+        return body.Length <= max ? body : body[..(max - 1)].TrimEnd() + "…";
+    }
+
+    // "Sam Supplier <sam@acme.com>"
+    public static string? From(string? name, string? email)
+    {
+        name = (name ?? "").Trim().Trim('"', '\'');
+        email = (email ?? "").Trim();
+        if (name.Length == 0) return email.Length == 0 ? null : email;
+        if (email.Length == 0 || name.Equals(email, StringComparison.OrdinalIgnoreCase)) return name;
+        return $"{name} <{email}>";
+    }
+
+    // A name that's safe as a file in the task's folder, never a path
+    public static string SafeFileName(string? name, string fallback)
+    {
+        var n = Path.GetFileName((name ?? "").Replace('\\', '/').Split('/').Last()).Trim().Trim('.');
+        foreach (var c in Path.GetInvalidFileNameChars().Concat(new[] { '<', '>', ':', '"', '|', '?', '*' })) n = n.Replace(c, '_');
+        if (n.Length == 0) n = fallback;
+        if (n.Length > 120)
+        {
+            var ext = Path.GetExtension(n);
+            n = n[..(120 - Math.Min(ext.Length, 20))] + (ext.Length <= 20 ? ext : "");
+        }
+        return n;
+    }
+
+    // a.pdf, a (2).pdf, a (3).pdf … so two attachments with one name both survive
+    public static string Unique(string name, ICollection<string> taken)
+    {
+        var candidate = name;
+        for (var i = 2; taken.Contains(candidate, StringComparer.OrdinalIgnoreCase); i++)
+            candidate = $"{Path.GetFileNameWithoutExtension(name)} ({i}){Path.GetExtension(name)}";
+        taken.Add(candidate);
+        return candidate;
+    }
+}
+
+// ── Phase 5: managers giving tasks to people ─────────────────────────────────
+public static class AssignmentRules
+{
+    // Managers can give a task to anyone; everyone else only to themselves
+    public static string? CheckAssigner(int me, bool manager, int assigneeId) =>
+        assigneeId == me || manager ? null : "Only managers can give tasks to other people.";
+
+    // Given by someone else and not yet accepted or pushed back
+    public static bool AwaitingAnswer(int? assigneeId, int? assignedById, bool? accepted, string status) =>
+        assigneeId != null && assignedById != null && assignedById != assigneeId && accepted == null && TaskCodes.IsOpen(status);
+
+    // Assigned by me: pushed back first, then waiting for an answer, then accepted; soonest due first
+    public static int Order(bool? accepted) => accepted == false ? 0 : accepted == null ? 1 : 2;
+}

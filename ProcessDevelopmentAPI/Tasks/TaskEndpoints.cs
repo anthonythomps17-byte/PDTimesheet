@@ -34,6 +34,11 @@ public class TaskView
     public int?      MeetingId     { get; set; }
     public string?   MeetingTitle  { get; set; }
     public bool?     Accepted      { get; set; }
+    public int?      AssignedById  { get; set; }
+    public string?   AssignedByName { get; set; }
+    public bool      AwaitingAnswer { get; set; }  // given by someone else, not yet accepted or pushed back
+    public string?   EmailFrom     { get; set; }
+    public DateTime? EmailDate     { get; set; }
     public int       CommentCount  { get; set; }
     public DateTime? CompletedAt   { get; set; }
     public DateTime  CreatedAt     { get; set; }
@@ -107,6 +112,8 @@ public static class TaskEndpoints
             SourceLabel   = t.Source switch
             {
                 TaskCodes.Assigned when t.AssignedById != null => $"from {users.GetValueOrDefault(t.AssignedById.Value)}",
+                TaskCodes.Email when t.AssignedById != null && t.AssignedById != t.AssigneeId =>
+                    $"from {users.GetValueOrDefault(t.AssignedById.Value)}" + (string.IsNullOrWhiteSpace(t.EmailFrom) ? " (email)" : $" (email from {t.EmailFrom})"),
                 TaskCodes.Email    => string.IsNullOrWhiteSpace(t.EmailFrom) ? "from email" : $"from email: {t.EmailFrom}",
                 TaskCodes.Mcp      => "via Claude",
                 TaskCodes.Meeting  => t.MeetingId != null && meetings.TryGetValue(t.MeetingId.Value, out var mt) ? $"from meeting: {mt}" : "from meeting",
@@ -119,6 +126,11 @@ public static class TaskEndpoints
             MeetingId     = t.MeetingId,
             MeetingTitle  = t.MeetingId != null ? meetings.GetValueOrDefault(t.MeetingId.Value) : null,
             Accepted      = t.Accepted,
+            AssignedById  = t.AssignedById,
+            AssignedByName = t.AssignedById != null ? users.GetValueOrDefault(t.AssignedById.Value) : null,
+            AwaitingAnswer = AssignmentRules.AwaitingAnswer(t.AssigneeId, t.AssignedById, t.Accepted, t.Status),
+            EmailFrom     = t.EmailFrom,
+            EmailDate     = t.EmailDate,
             CommentCount  = comments.GetValueOrDefault(t.Id),
             CompletedAt   = t.CompletedAt,
             CreatedAt     = t.CreatedAt,
@@ -164,12 +176,24 @@ public static class TaskEndpoints
             {
                 today = Ymd(today),
                 sections,
-                done = views.Where(v => v.Status == TaskCodes.Done).OrderByDescending(v => v.CompletedAt)
+                done = views.Where(v => v.Status == TaskCodes.Done).OrderByDescending(v => v.CompletedAt),
+                toRespond = openViews.Count(v => v.AwaitingAnswer)
             });
         });
 
-        // Open projects (names only, never codes) and their phases, for the pickers
-        tasks.MapGet("/lookups", async (AppDbContext db) =>
+        // The nav badge: tasks given to me that I haven't accepted or pushed back
+        tasks.MapGet("/badge", async (ClaimsPrincipal user, AppDbContext db) =>
+        {
+            var me = FeatureAuth.UserId(user)!.Value;
+            var toRespond = await db.Tasks.AsNoTracking().CountAsync(t =>
+                t.AssigneeId == me && !t.IsDraft && t.AssignedById != null && t.AssignedById != me && t.Accepted == null &&
+                t.Status != TaskCodes.Done && t.Status != TaskCodes.Cancelled);
+            return Results.Ok(new { toRespond });
+        });
+
+        // Open projects (names only, never codes) and their phases, for the pickers; for managers,
+        // the people a task can be given to
+        tasks.MapGet("/lookups", async (ClaimsPrincipal user, AppDbContext db, FeatureService features) =>
         {
             var projects = (await db.Projects.AsNoTracking().OrderBy(p => p.ProjectName).ToListAsync())
                 .Where(IsOpenProject)
@@ -181,7 +205,15 @@ public static class TaskEndpoints
                 .OrderBy(p => p.ProjectId).ThenBy(p => p.SortOrder).ThenBy(p => p.StartDate)
                 .Select(p => new { phaseId = p.ProjectPhaseId, p.ProjectId, name = p.PhaseName })
                 .ToListAsync();
-            return Results.Ok(new { projects, phases, nonProjectWorkTypes = TaskCodes.NonProjectWorkTypes });
+            object? people = null;
+            if (FeatureAuth.IsManagerOrAdmin(user))
+            {
+                var all = await db.Users.AsNoTracking().Where(u => u.IsActive).OrderBy(u => u.FullName)
+                    .Select(u => new { u.UserId, u.FullName }).ToListAsync();
+                var withTasks = await features.UsersWithAsync(FeatureKeys.MyTasks, all.Select(u => u.UserId));
+                people = all.Select(u => new { u.UserId, name = u.FullName, myTasks = withTasks.Contains(u.UserId) }).ToList();
+            }
+            return Results.Ok(new { projects, phases, nonProjectWorkTypes = TaskCodes.NonProjectWorkTypes, people });
         });
 
         tasks.MapGet("/project/{projectId:int}", async (int projectId, ClaimsPrincipal user, AppDbContext db) =>
@@ -196,7 +228,7 @@ public static class TaskEndpoints
         });
 
         // One task with its comments and the hours logged against it
-        tasks.MapGet("/{id:int}", async (int id, ClaimsPrincipal user, AppDbContext db) =>
+        tasks.MapGet("/{id:int}", async (int id, ClaimsPrincipal user, AppDbContext db, IConfiguration config) =>
         {
             var me = FeatureAuth.UserId(user)!.Value;
             var manager = FeatureAuth.IsManagerOrAdmin(user);
@@ -214,16 +246,150 @@ public static class TaskEndpoints
                 .Join(db.Users, e => e.UserId, u => u.UserId,
                     (e, u) => new { e.TimesheetEntryId, e.entryDate, e.Hours, e.WorkType, e.Notes, userName = u.FullName })
                 .ToListAsync();
-            return Results.Ok(new { task = view, comments, time });
+            var files = EmailCapture.Files(config, task).Select(f => new { name = f.Name, size = f.Size, original = f.Original });
+            return Results.Ok(new { task = view, comments, time, files });
         });
 
-        // ── Create ───────────────────────────────────────────────────────────
-        tasks.MapPost("", async (TaskCreateRequest r, ClaimsPrincipal user, AppDbContext db) =>
+        // An email's saved file or one of its attachments
+        tasks.MapGet("/{id:int}/files/{name}", async (int id, string name, ClaimsPrincipal user, AppDbContext db, IConfiguration config) =>
         {
-            var (task, error) = await TaskOps.Create(db, FeatureAuth.UserId(user)!.Value, r.Title, r.Notes,
-                r.ProjectId, r.PhaseId, r.DueDate, r.EstHours, TaskCodes.Manual);
+            var task = await db.Tasks.AsNoTracking().FirstOrDefaultAsync(t => t.Id == id);
+            if (task == null || task.IsDraft) return NotFound();
+            if (!CanEdit(task, FeatureAuth.UserId(user)!.Value, FeatureAuth.IsManagerOrAdmin(user))) return CantEdit();
+            var path = EmailCapture.FilePath(config, id, name);
+            if (path == null) return Results.NotFound(new { success = false, message = "That file isn't on this task." });
+            var type = Path.GetExtension(path).ToLowerInvariant() switch
+            {
+                ".msg" => "application/vnd.ms-outlook",
+                ".eml" => "message/rfc822",
+                ".pdf" => "application/pdf",
+                _ => "application/octet-stream"
+            };
+            return Results.File(path, type, Path.GetFileName(path));
+        });
+
+        // ── Assigned by me (Phase 5) ─────────────────────────────────────────
+        // Open tasks I gave to other people: pushed back first, then not answered, then accepted
+        tasks.MapGet("/assigned-by-me", async (int? personId, string? status, ClaimsPrincipal user, AppDbContext db) =>
+        {
+            var me = FeatureAuth.UserId(user)!.Value;
+            var q = db.Tasks.AsNoTracking().Where(t => t.AssignedById == me && t.AssigneeId != me && !t.IsDraft &&
+                                                       t.Status != TaskCodes.Done && t.Status != TaskCodes.Cancelled);
+            if (personId != null) q = q.Where(t => t.AssigneeId == personId);
+            if (!string.IsNullOrWhiteSpace(status)) q = q.Where(t => t.Status == status);
+            var list = await q.ToListAsync();
+            var views = await Views(db, list, me, FeatureAuth.IsManagerOrAdmin(user));
+            var latest = await CarryForwardData.LatestComments(db, list.Select(t => t.Id).ToList());
+            var people = await db.Tasks.AsNoTracking()
+                .Where(t => t.AssignedById == me && t.AssigneeId != me && t.AssigneeId != null && !t.IsDraft &&
+                            t.Status != TaskCodes.Done && t.Status != TaskCodes.Cancelled)
+                .Select(t => t.AssigneeId!.Value).Distinct()
+                .Join(db.Users, id => id, u => u.UserId, (id, u) => new { userId = id, name = u.FullName })
+                .OrderBy(p => p.name).ToListAsync();
+            return Results.Ok(new
+            {
+                people,
+                tasks = views
+                    .OrderBy(v => AssignmentRules.Order(v.Accepted))
+                    .ThenBy(v => v.DueDate ?? "9999-99-99").ThenBy(v => v.Id)
+                    .Select(v => new { task = v, latestComment = latest.GetValueOrDefault(v.Id) })
+            });
+        });
+
+        tasks.MapPost("/{id:int}/accept", async (int id, ClaimsPrincipal user, AppDbContext db) =>
+        {
+            var me = FeatureAuth.UserId(user)!.Value;
+            var task = await db.Tasks.FindAsync(id);
+            if (task == null || task.IsDraft) return NotFound();
+            var error = await TaskOps.Answer(db, task, me, true, null);
             if (error != null) return Bad(error);
-            return Results.Ok(new { success = true, message = "Task added.", task = await View(db, task!, user) });
+            return Results.Ok(new { success = true, message = "Accepted.", task = await View(db, task, user) });
+        });
+
+        tasks.MapPost("/{id:int}/push-back", async (int id, TaskAnswerRequest r, ClaimsPrincipal user, AppDbContext db) =>
+        {
+            var me = FeatureAuth.UserId(user)!.Value;
+            var task = await db.Tasks.FindAsync(id);
+            if (task == null || task.IsDraft) return NotFound();
+            var error = await TaskOps.Answer(db, task, me, false, r.Comment);
+            if (error != null) return Bad(error);
+            var by = await db.Users.AsNoTracking().Where(u => u.UserId == task.AssignedById).Select(u => u.FullName).FirstOrDefaultAsync();
+            return Results.Ok(new { success = true, message = $"Pushed back. {by ?? "Whoever gave it to you"} can see your comment.", task = await View(db, task, user) });
+        });
+
+        // ── Email capture (Phase 5) ──────────────────────────────────────────
+        // A dropped .msg / .eml fills in a card; nothing is created until the card is saved.
+        tasks.MapPost("/from-email", async (HttpRequest request, ClaimsPrincipal user, IConfiguration config, ILoggerFactory logs) =>
+        {
+            if (!request.HasFormContentType) return Bad("Drop an Outlook email (.msg or .eml).");
+            var form = await request.ReadFormAsync();
+            var file = form.Files.FirstOrDefault();
+            if (file == null || file.Length == 0) return Bad("Drop an Outlook email (.msg or .eml).");
+            if (!EmailText.IsEmailFile(file.FileName)) return Bad($"{file.FileName} isn't an email. Drop a .msg or .eml file.");
+            if (file.Length > EmailText.MaxBytes) return Bad("That email is over 25 MB. Save the big attachments somewhere shared and drop the email without them.");
+
+            using var ms = new MemoryStream();
+            await file.CopyToAsync(ms);
+            var bytes = ms.ToArray();
+            ParsedEmail email;
+            try { email = EmailCapture.Parse(bytes, file.FileName); }
+            catch (Exception ex)
+            {
+                logs.CreateLogger("EmailCapture").LogWarning(ex, "Couldn't read dropped email {File}", file.FileName);
+                return Bad($"Couldn't read {file.FileName} as an email. Save it from Outlook again and drop the saved file.");
+            }
+            var (token, pending) = EmailCapture.Hold(config, FeatureAuth.UserId(user)!.Value, bytes, file.FileName, email);
+            return Results.Ok(new
+            {
+                success = true, token, title = pending.Title, from = pending.From, date = pending.Date,
+                notes = pending.Notes, attachments = pending.Attachments, file = pending.OriginalFile,
+                dueDate = Ymd(Today)
+            });
+        }).RequireFeature(FeatureKeys.EmailCapture);
+
+        tasks.MapPost("/from-email/{token}", async (string token, TaskCreateRequest r, ClaimsPrincipal user, AppDbContext db, FeatureService features, IConfiguration config) =>
+        {
+            var me = FeatureAuth.UserId(user)!.Value;
+            var pending = EmailCapture.Read(config, token, me);
+            if (pending == null) return Bad("That email has expired. Drop it again.");
+
+            (int Id, string Name)? assignee = null;
+            if (r.AssigneeId != null && r.AssigneeId != me)
+            {
+                var (aid, name, aerror) = await TaskOps.CheckAssignee(db, features, me, FeatureAuth.IsManagerOrAdmin(user), r.AssigneeId.Value);
+                if (aerror != null) return Bad(aerror);
+                assignee = (aid, name);
+            }
+            var (task, error) = await TaskOps.Create(db, me, r.Title, r.Notes, r.ProjectId, r.PhaseId, r.DueDate, r.EstHours, TaskCodes.Email, assignee,
+                t => { t.EmailFrom = TaskOps.Clean(pending.From, 300); t.EmailDate = pending.Date; });
+            if (error != null) return Bad(error);
+
+            task!.SourceFile = EmailCapture.Attach(config, token, task.Id, pending);
+            await db.SaveChangesAsync();
+            return Results.Ok(new { success = true, message = assignee != null ? $"Task added for {assignee.Value.Name}." : "Task added.", task = await View(db, task, user) });
+        }).RequireFeature(FeatureKeys.EmailCapture);
+
+        tasks.MapDelete("/from-email/{token}", (string token, ClaimsPrincipal user, IConfiguration config) =>
+        {
+            if (EmailCapture.Read(config, token, FeatureAuth.UserId(user)!.Value) != null) EmailCapture.Discard(config, token);
+            return Results.Ok(new { success = true });
+        }).RequireFeature(FeatureKeys.EmailCapture);
+
+        // ── Create ───────────────────────────────────────────────────────────
+        tasks.MapPost("", async (TaskCreateRequest r, ClaimsPrincipal user, AppDbContext db, FeatureService features) =>
+        {
+            var me = FeatureAuth.UserId(user)!.Value;
+            (int Id, string Name)? assignee = null;
+            if (r.AssigneeId != null && r.AssigneeId != me)
+            {
+                var (aid, name, aerror) = await TaskOps.CheckAssignee(db, features, me, FeatureAuth.IsManagerOrAdmin(user), r.AssigneeId.Value);
+                if (aerror != null) return Bad(aerror);
+                assignee = (aid, name);
+            }
+            var (task, error) = await TaskOps.Create(db, me, r.Title, r.Notes,
+                r.ProjectId, r.PhaseId, r.DueDate, r.EstHours, TaskCodes.Manual, assignee);
+            if (error != null) return Bad(error);
+            return Results.Ok(new { success = true, message = assignee != null ? $"Task given to {assignee.Value.Name}." : "Task added.", task = await View(db, task!, user) });
         });
 
         // "Check coater tension #coating @fri ~2h"
@@ -236,12 +402,14 @@ public static class TaskEndpoints
 
         // ── Update ───────────────────────────────────────────────────────────
         // Only the fields sent are changed; send null to clear project, phase, due date or estimate.
-        tasks.MapPatch("/{id:int}", async (int id, Dictionary<string, JsonElement> body, ClaimsPrincipal user, AppDbContext db) =>
+        tasks.MapPatch("/{id:int}", async (int id, Dictionary<string, JsonElement> body, ClaimsPrincipal user, AppDbContext db, FeatureService features) =>
         {
             var me = FeatureAuth.UserId(user)!.Value;
+            var manager = FeatureAuth.IsManagerOrAdmin(user);
             var task = await db.Tasks.FindAsync(id);
             if (task == null || task.IsDraft) return NotFound();
-            if (!CanEdit(task, me, FeatureAuth.IsManagerOrAdmin(user))) return CantEdit();
+            if (!CanEdit(task, me, manager)) return CantEdit();
+            var pushedBack = task.Accepted == false && task.AssignedById == me;
 
             var f = new Dictionary<string, JsonElement>(body, StringComparer.OrdinalIgnoreCase);
             bool Has(string k) => f.ContainsKey(k);
@@ -282,16 +450,35 @@ public static class TaskEndpoints
                     if ((error = TaskOps.CheckEst(est)) != null) return Bad(error);
                     task.EstHours = est;
                 }
+
+                // Giving it to someone else (managers), or taking it back
+                if (Has("assigneeId") && !IsNull("assigneeId") && Int("assigneeId") != task.AssigneeId)
+                {
+                    if (task.MeetingId != null) return Bad("Change who owns a meeting action on its meeting.");
+                    var (aid, name, aerror) = await TaskOps.CheckAssignee(db, features, me, manager, Int("assigneeId")!.Value);
+                    if (aerror != null) return Bad(aerror);
+                    TaskOps.Assign(db, task, me, aid, name);
+                    pushedBack = false;
+                }
             }
             catch (Exception ex) when (ex is FormatException or InvalidOperationException or OverflowException)
             {
                 return Bad("One of the values couldn't be read. Check the dates and numbers.");
             }
 
+            // Whoever gave it out changing a pushed-back task sends it back to be answered again
+            var message = "Task updated.";
+            if (pushedBack && db.ChangeTracker.Entries<TaskItem>().Any(e => e.Entity.Id == task.Id && e.State == EntityState.Modified))
+            {
+                task.Accepted = null;
+                db.TaskComments.Add(new TaskComment { TaskId = task.Id, UserId = me, IsSystem = true, CreatedAt = DateTime.UtcNow, Text = "Changed and sent back to be accepted" });
+                message = "Task updated and sent back to be accepted.";
+            }
+
             task.UpdatedAt = DateTime.UtcNow;
             await db.SaveChangesAsync();
-            var view = (await Views(db, new List<TaskItem> { task }, me, FeatureAuth.IsManagerOrAdmin(user)))[0];
-            return Results.Ok(new { success = true, message = "Task updated.", task = view });
+            var view = (await Views(db, new List<TaskItem> { task }, me, manager))[0];
+            return Results.Ok(new { success = true, message, task = view });
         });
 
         tasks.MapPost("/{id:int}/status", async (int id, TaskStatusRequest r, ClaimsPrincipal user, AppDbContext db) =>

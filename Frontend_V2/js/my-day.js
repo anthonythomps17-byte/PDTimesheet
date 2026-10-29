@@ -2,14 +2,53 @@
 // MY DAY — personal task list (My Tasks feature). Quick-add at the top, then Overdue,
 // Today, This week, Later / No date (collapsed) and Blocked. Marking a task done offers
 // to log its hours to the timesheet.
+// Phase 5: managers can give tasks to people, who accept or push back (badge on the nav),
+// and see them under "Assigned by me"; with EmailCapture, an Outlook email dropped anywhere
+// on the page opens a card to turn it into a task.
 // ============================================================
 
 const mdState = {
   data: null,          // /api/tasks/my
-  lookups: null,       // /api/tasks/lookups
+  lookups: null,       // /api/tasks/lookups (people only for managers)
   openId: null,        // task whose detail panel is open
-  detail: null         // /api/tasks/{id}
+  detail: null,        // /api/tasks/{id}
+  view: "mine",        // mine | assigned
+  assigned: null,      // /api/tasks/assigned-by-me
+  assignedFilter: { personId: "", status: "" }
 };
+
+function mdIsManager() {
+  return Array.isArray(mdState.lookups?.people);
+}
+
+function mdPeopleOptions(selected) {
+  const me = getCurrentUserId();
+  const people = (mdState.lookups?.people || []).filter(p => p.userId !== me);
+  return `<option value="${me}">Me</option>` + people.map(p =>
+    `<option value="${p.userId}" ${String(p.userId) === String(selected ?? "") ? "selected" : ""} ${p.myTasks ? "" : "disabled"}>${mdEsc(p.name)}${p.myTasks ? "" : " (no My Tasks)"}</option>`).join("");
+}
+
+// The count of tasks given to me that I haven't answered, on the My Day nav button
+function mdSetBadge(n) {
+  const btn = document.querySelector('.nav-btn[data-page="myDay"]');
+  if (!btn) return;
+  let badge = btn.querySelector(".nav-badge");
+  if (!n) { badge?.remove(); return; }
+  if (!badge) {
+    badge = document.createElement("span");
+    badge.className = "nav-badge";
+    btn.appendChild(badge);
+  }
+  badge.textContent = n;
+  badge.title = `${n} task${n === 1 ? "" : "s"} given to you to accept or push back`;
+}
+
+document.addEventListener("pd:login", async () => {
+  await featuresReady();
+  if (!hasFeature("MyTasks")) { mdSetBadge(0); return; }
+  try { mdSetBadge((await apiRequest("/api/tasks/badge")).toRespond); } catch { /* the badge is a nicety */ }
+});
+document.addEventListener("pd:logout", () => mdSetBadge(0));
 
 const MD_STATUSES = [
   { key: "ToDo",       label: "To do" },
@@ -106,6 +145,14 @@ function mdRow(t) {
       ? `<a class="md-chip md-chip-source" href="#meetings/${t.meetingId}" title="Open the meeting">${mdEsc(t.sourceLabel)}</a>`
       : `<span class="md-chip md-chip-source">${mdEsc(t.sourceLabel)}</span>`;
   const comments = t.commentCount ? `<span class="md-chip" title="Comments">💬 ${t.commentCount}</span>` : "";
+  const mine = t.assigneeId === getCurrentUserId();
+  const answer = t.awaitingAnswer && mine
+    ? `<div class="md-answer"><span>${mdEsc(t.assignedByName || "Someone")} gave you this.</span>
+         <button type="button" class="md-status-btn md-accept" data-md-accept="${t.id}">Accept</button>
+         <button type="button" class="md-status-btn" data-md-pushback="${t.id}">Push back…</button></div>`
+    : "";
+  const pushed = t.accepted === false && isOpen
+    ? `<span class="md-chip md-chip-pushed" title="${mine ? "You pushed this back" : "Pushed back"}">Pushed back</span>` : "";
 
   const buttons = isOpen && t.canEdit
     ? `<div class="md-status-btns" role="group" aria-label="Status">${MD_STATUSES.map(s =>
@@ -115,11 +162,12 @@ function mdRow(t) {
       : "";
 
   return `
-    <div class="md-row ${t.overdue ? "md-row-overdue" : ""} md-row-${t.status}" data-md-row="${t.id}">
+    <div class="md-row ${t.overdue ? "md-row-overdue" : ""} ${answer ? "md-row-ask" : ""} md-row-${t.status}" data-md-row="${t.id}">
       <div class="md-row-main">
         <button type="button" class="md-title" data-md-open="${t.id}" aria-expanded="${mdState.openId === t.id}">${mdEsc(t.title)}</button>
-        <div class="md-meta">${project}${due}${hours}${source}${comments}</div>
+        <div class="md-meta">${project}${due}${hours}${source}${pushed}${comments}</div>
         ${t.status === "Blocked" && t.blockedReason ? `<div class="md-blocked-reason">Blocked: ${mdEsc(t.blockedReason)}</div>` : ""}
+        ${answer}
       </div>
       ${buttons}
     </div>
@@ -141,11 +189,24 @@ function mdSection(s, list) {
 function mdRender() {
   const host = document.getElementById("myDayLists");
   if (!host || !mdState.data) return;
+  mdSetBadge(mdState.data.toRespond || 0);
+
+  const tabs = document.getElementById("myDayTabs");
+  tabs.innerHTML = mdIsManager() ? `
+    <button type="button" class="md-tab ${mdState.view === "mine" ? "active" : ""}" data-md-view="mine">My tasks</button>
+    <button type="button" class="md-tab ${mdState.view === "assigned" ? "active" : ""}" data-md-view="assigned">Assigned by me</button>` : "";
+  if (mdState.view === "assigned" && mdIsManager()) {
+    document.getElementById("myDaySummary").innerHTML = "";
+    host.innerHTML = mdAssignedHtml();
+    return;
+  }
+
   const sec = mdState.data.sections || {};
   const done = mdState.data.done || [];
   const total = MD_SECTIONS.reduce((n, s) => n + (sec[s.key]?.length || 0), 0);
 
   document.getElementById("myDaySummary").innerHTML = `
+    ${mdState.data.toRespond ? `<span class="md-sum md-sum-violet"><strong>${mdState.data.toRespond}</strong> to accept or push back</span>` : ""}
     <span class="md-sum ${sec.overdue?.length ? "md-sum-red" : ""}"><strong>${sec.overdue?.length || 0}</strong> overdue</span>
     <span class="md-sum"><strong>${sec.today?.length || 0}</strong> due today</span>
     <span class="md-sum"><strong>${sec.week?.length || 0}</strong> later this week</span>
@@ -157,6 +218,61 @@ function mdRender() {
     + (done.length ? `<details class="md-section md-tone-green" data-md-sec="done" ${mdState.open_done || done.some(t => t.id === mdState.openId) ? "open" : ""}>
         <summary class="md-sec-head"><span class="md-sec-title">Done (last 7 days)</span><span class="md-count">${done.length}</span></summary>
         ${done.map(mdRow).join("")}</details>` : "");
+}
+
+// Assigned by me: open tasks I gave to people, pushed back first
+function mdAssignedHtml() {
+  const a = mdState.assigned;
+  if (!a) return `<div class="card md-muted">Loading…</div>`;
+  const f = mdState.assignedFilter;
+  const state = t => t.accepted === false ? `<span class="md-chip md-chip-pushed">Pushed back</span>`
+    : t.accepted === true ? `<span class="md-chip md-chip-ok">Accepted</span>`
+    : `<span class="md-chip">Not answered yet</span>`;
+  const rows = a.tasks.map(({ task: t, latestComment }) => `
+    <div class="md-row ${t.overdue ? "md-row-overdue" : ""} ${t.accepted === false ? "md-row-pushed" : ""}">
+      <div class="md-row-main">
+        <button type="button" class="md-title" data-md-open="${t.id}" aria-expanded="${mdState.openId === t.id}">${mdEsc(t.title)}</button>
+        <div class="md-meta">
+          <span class="md-chip md-chip-person">${mdEsc(t.assigneeName || "")}</span>
+          ${state(t)}
+          ${t.projectName ? `<span class="md-chip md-chip-project">${mdEsc(t.projectName)}</span>` : ""}
+          ${t.dueDate ? `<span class="md-chip ${t.overdue ? "md-chip-overdue" : ""}">${t.overdue ? "Overdue · " : ""}${mdDueText(t)}</span>` : ""}
+          <span class="md-chip">${mdEsc(MD_STATUSES.find(s => s.key === t.status)?.label || t.status)}</span>
+        </div>
+        ${latestComment ? `<div class="md-latest">“${mdEsc(latestComment)}”</div>` : ""}
+      </div>
+    </div>
+    ${mdState.openId === t.id ? `<div class="md-detail" id="mdDetail">${mdDetailHtml()}</div>` : ""}`).join("");
+  return `
+    <section class="md-section md-tone-violet">
+      <div class="md-sec-head">
+        <span class="md-sec-title">Assigned by me</span><span class="md-count">${a.tasks.length}</span>
+        <span class="md-filters">
+          <select data-md-afilter="personId" aria-label="Person"><option value="">Everyone</option>${a.people.map(p =>
+            `<option value="${p.userId}" ${String(p.userId) === String(f.personId) ? "selected" : ""}>${mdEsc(p.name)}</option>`).join("")}</select>
+          <select data-md-afilter="status" aria-label="Status"><option value="">Any status</option>${MD_STATUSES.filter(s => s.key !== "Done").map(s =>
+            `<option value="${s.key}" ${s.key === f.status ? "selected" : ""}>${s.label}</option>`).join("")}</select>
+        </span>
+      </div>
+      ${rows || `<div class="md-empty">${f.personId || f.status ? "Nothing matches those filters." : "You haven't given anyone a task that's still open. Use More options › Assign to."}</div>`}
+    </section>`;
+}
+
+async function mdLoadAssigned() {
+  const f = mdState.assignedFilter;
+  const q = new URLSearchParams();
+  if (f.personId) q.set("personId", f.personId);
+  if (f.status) q.set("status", f.status);
+  try {
+    mdState.assigned = await apiRequest(`/api/tasks/assigned-by-me${q.toString() ? "?" + q : ""}`);
+  } catch (e) {
+    showToast(e.message, "error");
+  }
+  mdRender();
+}
+
+function mdSize(bytes) {
+  return bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
 function mdDetailHtml() {
@@ -175,6 +291,9 @@ function mdDetailHtml() {
         <label>Phase<select name="phaseId" ${ro}>${mdPhaseOptions(t.projectId, t.phaseId)}</select></label>
         <label>Due<input type="date" name="dueDate" value="${t.dueDate || ""}" ${ro} /></label>
         <label>Estimated hours<input type="number" name="estHours" min="0.25" max="999" step="0.25" value="${t.estHours ?? ""}" ${ro} /></label>
+        ${mdIsManager() && t.canEdit && !t.meetingId && isOpen
+          ? `<label>Assigned to<select name="assigneeId">${mdPeopleOptions(t.assigneeId)}</select></label>`
+          : t.assigneeId !== getCurrentUserId() ? `<label>Assigned to<input value="${mdEsc(t.assigneeName || "")}" disabled /></label>` : ""}
         <label class="md-wide">Notes<textarea name="notes" rows="3" ${ro}>${mdEsc(t.notes || "")}</textarea></label>
         ${t.canEdit ? `<div class="md-wide md-actions">
           <button type="submit" class="primary-btn">Save changes</button>
@@ -193,6 +312,21 @@ function mdDetailHtml() {
         ${d.time.length ? `<table class="md-time"><tbody>${d.time.map(e =>
           `<tr><td>${mdUk(e.entryDate)}</td><td>${mdHours(e.hours)}</td><td>${mdEsc(e.userName)}</td></tr>`).join("")}</tbody></table>` : ""}
         ${t.assigneeId === getCurrentUserId() ? `<button type="button" class="secondary-btn" data-md-log="${t.id}">Log time…</button>` : ""}
+
+        ${t.assignedById && t.assignedById !== t.assigneeId ? `<div class="md-assign-box">
+          Given to ${mdEsc(t.assigneeName || "")} by ${mdEsc(t.assignedByName || "")}:
+          <strong>${t.accepted === true ? "accepted" : t.accepted === false ? "pushed back" : "not answered yet"}</strong>
+          ${t.awaitingAnswer && t.assigneeId === getCurrentUserId() ? `<div class="md-actions">
+            <button type="button" class="md-status-btn md-accept" data-md-accept="${t.id}">Accept</button>
+            <button type="button" class="md-status-btn" data-md-pushback="${t.id}">Push back…</button></div>` : ""}
+          ${t.accepted === false && t.assignedById === getCurrentUserId() ? `<div class="md-muted">Change anything and save to send it back to be accepted, or give it to someone else.</div>` : ""}
+        </div>` : ""}
+
+        ${t.emailFrom || d.files?.length ? `<div class="md-email-box">
+          ${t.emailFrom ? `<div>Email from <strong>${mdEsc(t.emailFrom)}</strong>${t.emailDate ? `, ${mdEsc(new Date(t.emailDate).toLocaleString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }))}` : ""}</div>` : ""}
+          ${(d.files || []).map(f => `<button type="button" class="md-file" data-md-file="${mdEsc(f.name)}" data-id="${t.id}">
+            ${f.original ? "✉" : "📎"} ${mdEsc(f.name)} <span>${mdSize(f.size)}</span></button>`).join("")}
+        </div>` : ""}
 
         <div class="md-comments">
           <strong>Comments and history</strong>
@@ -245,6 +379,148 @@ function mdAskBlocked(id) {
   });
 }
 
+// Push back needs a reason, which whoever gave the task can read
+function mdAskPushBack(id) {
+  const t = mdFindTask(id) || mdState.detail?.task;
+  const m = mdModal(`
+    <h3>Push this back?</h3>
+    <p class="md-muted">${mdEsc(t?.title || "")}${t?.assignedByName ? ` · ${mdEsc(t.assignedByName)} will see your reason` : ""}. It stays on your list until they change it or give it to someone else.</p>
+    <form id="mdPushForm" class="form-stack">
+      <label>Why?<textarea name="comment" rows="3" maxlength="2000" required placeholder="e.g. I'm on the coater trial all week — can it wait until Monday?"></textarea></label>
+      <div class="md-push-msg form-message"></div>
+      <div class="md-actions"><button type="submit" class="primary-btn">Push back</button><button type="button" class="secondary-btn" data-md-modal-close>Cancel</button></div>
+    </form>`);
+  m.querySelector("[data-md-modal-close]").addEventListener("click", mdCloseModal);
+  m.querySelector("#mdPushForm").addEventListener("submit", async e => {
+    e.preventDefault();
+    const comment = e.target.comment.value.trim();
+    if (!comment) return;
+    try {
+      const res = await apiRequest(`/api/tasks/${id}/push-back`, { method: "POST", body: JSON.stringify({ comment }) });
+      mdCloseModal();
+      showToast(res.message, "success");
+      await mdRefresh();
+    } catch (err) { e.target.querySelector(".md-push-msg").textContent = err.message; }
+  });
+}
+
+// ── Email → task ─────────────────────────────────────────────────────────────
+
+async function mdUploadEmail(file) {
+  if (!file) return;
+  if (!/\.(msg|eml)$/i.test(file.name)) { showToast(`${file.name} isn't an email. Drop a .msg or .eml file.`, "error"); return; }
+  if (file.size > 25 * 1024 * 1024) { showToast("That email is over 25 MB.", "error"); return; }
+  const fd = new FormData();
+  fd.append("file", file, file.name);
+  showToast("Reading the email…", "info");
+  try {
+    mdEmailCard(await apiRequest("/api/tasks/from-email", { method: "POST", body: fd }));
+  } catch (e) { showToast(e.message, "error"); }
+}
+
+// The confirm card: nothing is created until Save
+function mdEmailCard(em) {
+  const received = em.date ? new Date(em.date).toLocaleString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+  const m = mdModal(`
+    <h3>New task from email</h3>
+    <p class="md-muted">${em.from ? `From ${mdEsc(em.from)}` : "Sender unknown"}${received ? ` · ${mdEsc(received)}` : ""}</p>
+    <form id="mdEmailForm" class="md-edit md-email-form" autocomplete="off">
+      <label class="md-wide">Title<input name="title" maxlength="200" value="${mdEsc(em.title)}" required /></label>
+      <label>Project<select name="projectId">${mdProjectOptions(null)}</select></label>
+      <label>Phase<select name="phaseId">${mdPhaseOptions(null, null)}</select></label>
+      <label>Due<input type="date" name="dueDate" value="${mdEsc(em.dueDate || mdYmd(new Date()))}" /></label>
+      <label>Estimated hours<input type="number" name="estHours" min="0.25" max="999" step="0.25" /></label>
+      ${mdIsManager() ? `<label class="md-wide">Assign to<select name="assigneeId">${mdPeopleOptions(getCurrentUserId())}</select></label>` : ""}
+      <label class="md-wide">Notes<textarea name="notes" rows="5">${mdEsc(em.notes || "")}</textarea></label>
+      <div class="md-wide md-muted">Saved with the task: ✉ ${mdEsc(em.file)}${em.attachments?.length ? ` and ${em.attachments.length} attachment${em.attachments.length === 1 ? "" : "s"} (${em.attachments.map(mdEsc).join(", ")})` : ""}</div>
+      <div class="md-wide md-email-msg form-message"></div>
+      <div class="md-wide md-actions"><button type="submit" class="primary-btn">Save task</button><button type="button" class="secondary-btn" data-md-email-cancel>Cancel</button></div>
+    </form>`);
+  m.querySelector(".md-modal").classList.add("md-modal-wide");
+  let saved = false;
+  const discard = () => { if (!saved) apiRequest(`/api/tasks/from-email/${em.token}`, { method: "DELETE" }).catch(() => {}); };
+  m.querySelector("[data-md-email-cancel]").addEventListener("click", () => { discard(); mdCloseModal(); });
+  m.addEventListener("click", e => { if (e.target === m) discard(); });
+  m.addEventListener("change", e => {
+    if (e.target.name === "projectId") e.target.form.phaseId.innerHTML = mdPhaseOptions(e.target.value || null, null);
+  });
+  m.querySelector("#mdEmailForm").addEventListener("submit", async e => {
+    e.preventDefault();
+    const f = e.target;
+    const btn = f.querySelector("button[type=submit]");
+    btn.disabled = true;
+    try {
+      const res = await apiRequest(`/api/tasks/from-email/${em.token}`, {
+        method: "POST",
+        body: JSON.stringify({
+          title: f.elements.title.value,
+          projectId: f.projectId.value ? Number(f.projectId.value) : null,
+          phaseId: f.phaseId.value ? Number(f.phaseId.value) : null,
+          dueDate: f.dueDate.value || null,
+          estHours: f.estHours.value ? Number(f.estHours.value) : null,
+          assigneeId: f.assigneeId ? Number(f.assigneeId.value) : null,
+          notes: f.notes.value
+        })
+      });
+      saved = true;
+      mdCloseModal();
+      showToast(res.message, "success");
+      await mdRefresh();
+    } catch (err) {
+      f.querySelector(".md-email-msg").textContent = err.message;
+      btn.disabled = false;
+    }
+  });
+}
+
+// The whole My Day page takes a dropped email, with an overlay while one is dragged over it
+function mdBindDrop() {
+  const page = document.getElementById("myDayPage");
+  if (!page || page.dataset.dropBound) return;
+  page.dataset.dropBound = "1";
+  let depth = 0;
+  const hasFiles = e => [...(e.dataTransfer?.types || [])].includes("Files");
+  const overlay = () => {
+    let o = document.getElementById("mdDropOverlay");
+    if (!o) {
+      o = document.createElement("div");
+      o.id = "mdDropOverlay";
+      o.className = "md-drop-overlay";
+      o.innerHTML = `<div><strong>Drop the email to make a task</strong><span>.msg or .eml, up to 25 MB</span></div>`;
+      page.appendChild(o);
+    }
+    return o;
+  };
+  page.addEventListener("dragenter", e => {
+    if (!hasFeature("EmailCapture") || !hasFiles(e)) return;
+    e.preventDefault();
+    depth++;
+    overlay().classList.add("show");
+  });
+  page.addEventListener("dragover", e => {
+    if (!hasFeature("EmailCapture") || !hasFiles(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+  });
+  page.addEventListener("dragleave", e => {
+    if (!hasFeature("EmailCapture") || !hasFiles(e)) return;
+    if (--depth <= 0) { depth = 0; overlay().classList.remove("show"); }
+  });
+  page.addEventListener("drop", e => {
+    if (!hasFeature("EmailCapture") || !hasFiles(e)) return;
+    e.preventDefault();
+    depth = 0;
+    overlay().classList.remove("show");
+    const files = [...e.dataTransfer.files];
+    const email = files.find(f => /\.(msg|eml)$/i.test(f.name));
+    if (!email) {
+      showToast(files.length ? `${files[0].name} isn't an email. Can't drag? Save the email to your desktop and drop the file.` : "Nothing came through. Can't drag? Save the email to your desktop and drop the file.", "error");
+      return;
+    }
+    mdUploadEmail(email);
+  });
+}
+
 // "Log hours against [project]?" — after Done, or from the task detail
 function mdAskLogTime(task, afterDone) {
   const remaining = task.estHours != null ? Number(task.estHours) - Number(task.loggedHours || 0) : null;
@@ -290,6 +566,7 @@ async function mdRefresh() {
   try {
     mdState.data = await apiRequest("/api/tasks/my");
     if (mdState.openId) await mdLoadDetail(mdState.openId, false);
+    if (mdState.view === "assigned") { await mdLoadAssigned(); return; }
     mdRender();
   } catch (e) {
     showToast(e.message, "error");
@@ -365,6 +642,7 @@ function mdBind() {
             phaseId: form.phaseId.value ? Number(form.phaseId.value) : null,
             dueDate: form.dueDate.value || null,
             estHours: form.estHours.value ? Number(form.estHours.value) : null,
+            assigneeId: form.assigneeId && !form.assigneeId.disabled ? Number(form.assigneeId.value) : null,
             notes: form.notes.value
           })
         });
@@ -380,14 +658,16 @@ function mdBind() {
     if (form.dataset.mdEdit) {
       e.preventDefault();
       const id = Number(form.dataset.mdEdit);
-      await mdPatch(id, {
+      const body = {
         title: form.elements.title.value,
         projectId: form.projectId.value ? Number(form.projectId.value) : null,
         phaseId: form.phaseId.value ? Number(form.phaseId.value) : null,
         dueDate: form.dueDate.value || null,
         estHours: form.estHours.value ? Number(form.estHours.value) : null,
         notes: form.notes.value
-      }, "Task saved.");
+      };
+      if (form.assigneeId && !form.assigneeId.disabled) body.assigneeId = Number(form.assigneeId.value);
+      await mdPatch(id, body);
     }
 
     if (form.dataset.mdComment) {
@@ -406,6 +686,35 @@ function mdBind() {
     const el = e.target.closest("button");
     if (!el) return;
 
+    if (el.dataset.mdView) {
+      mdState.view = el.dataset.mdView;
+      mdState.openId = null;
+      mdState.detail = null;
+      if (mdState.view === "assigned") { mdState.assigned = null; mdRender(); await mdLoadAssigned(); }
+      else mdRender();
+      return;
+    }
+    if (el.dataset.mdAccept) {
+      try {
+        const res = await apiRequest(`/api/tasks/${el.dataset.mdAccept}/accept`, { method: "POST" });
+        showToast(res.message, "success");
+        await mdRefresh();
+      } catch (err) { showToast(err.message, "error"); }
+      return;
+    }
+    if (el.dataset.mdPushback) {
+      mdAskPushBack(Number(el.dataset.mdPushback));
+      return;
+    }
+    if (el.dataset.mdFile) {
+      try { await mtDownload(`/api/tasks/${el.dataset.id}/files/${encodeURIComponent(el.dataset.mdFile)}`); }
+      catch (err) { showToast(err.message, "error"); }
+      return;
+    }
+    if (el.id === "mdEmailBtn") {
+      document.getElementById("mdEmailInput").click();
+      return;
+    }
     if (el.id === "mdMoreBtn") {
       document.getElementById("mdFullForm").classList.toggle("hidden");
       document.querySelector("#mdFullForm [name=title]")?.focus();
@@ -452,6 +761,17 @@ function mdBind() {
 
   page.addEventListener("change", async e => {
     const el = e.target;
+    if (el.id === "mdEmailInput") {
+      const file = el.files?.[0];
+      el.value = "";
+      await mdUploadEmail(file);
+      return;
+    }
+    if (el.dataset.mdAfilter) {
+      mdState.assignedFilter[el.dataset.mdAfilter] = el.value;
+      await mdLoadAssigned();
+      return;
+    }
     // Row prompt after quick-add matched no project / several
     if (el.dataset.mdPick && el.value) {
       await mdPatch(Number(el.dataset.mdPick), { projectId: Number(el.value) }, "Project set.");
@@ -491,22 +811,29 @@ const myDayModule = {
             <input id="mdQuickInput" maxlength="300" placeholder="Add a task… e.g. Check coater tension #coating @fri ~2h" aria-label="Quick add a task" />
             <button type="submit" class="primary-btn">Add</button>
             <button type="button" class="secondary-btn" id="mdMoreBtn">More options</button>
+            <button type="button" class="secondary-btn hidden" id="mdEmailBtn" data-feature="EmailCapture" title="Turn a saved Outlook email (.msg or .eml) into a task">From email…</button>
+            <input type="file" id="mdEmailInput" accept=".msg,.eml" hidden />
           </form>
-          <p class="md-hint"><code>#word</code> project · <code>@today</code> <code>@tomorrow</code> <code>@fri</code> <code>@31/10</code> <code>@nodate</code> due · <code>~2h</code> <code>~30m</code> estimate. Due today unless you say.</p>
+          <p class="md-hint"><code>#word</code> project · <code>@today</code> <code>@tomorrow</code> <code>@fri</code> <code>@31/10</code> <code>@nodate</code> due · <code>~2h</code> <code>~30m</code> estimate. Due today unless you say.
+            <span class="hidden" data-feature="EmailCapture"><br>Drag an email from Outlook anywhere onto this page to make it a task. Can't drag? Save the email to your desktop and drop the file.</span></p>
           <form id="mdFullForm" class="md-edit hidden" autocomplete="off">
             <label class="md-wide">Title<input name="title" maxlength="200" required /></label>
             <label>Project<select name="projectId"></select></label>
             <label>Phase<select name="phaseId"></select></label>
             <label>Due<input type="date" name="dueDate" /></label>
             <label>Estimated hours<input type="number" name="estHours" min="0.25" max="999" step="0.25" /></label>
+            <label class="md-wide hidden" id="mdAssignLabel">Assign to<select name="assigneeId" disabled></select></label>
             <label class="md-wide">Notes<textarea name="notes" rows="2"></textarea></label>
             <div class="md-wide md-actions"><button type="submit" class="primary-btn">Add task</button><button type="button" class="secondary-btn" data-md-full-cancel>Cancel</button></div>
           </form>
         </section>
+        <div id="myDayTabs" class="md-tabs"></div>
         <div id="myDaySummary" class="md-summary"></div>
         <div id="myDayLists"><div class="card md-muted">Loading your tasks…</div></div>`;
       mdBind();
+      mdBindDrop();
     }
+    applyFeatureVisibility();
 
     try {
       [mdState.lookups, mdState.data] = await Promise.all([
@@ -523,8 +850,14 @@ const myDayModule = {
     full.projectId.innerHTML = mdProjectOptions(keepProject);
     full.phaseId.innerHTML = mdPhaseOptions(keepProject || null, full.phaseId.value);
     if (!full.dueDate.value) full.dueDate.value = mdYmd(new Date());
+    // Managers can give a new task to someone else; the field is left out for everyone else
+    const assign = full.assigneeId;
+    document.getElementById("mdAssignLabel").classList.toggle("hidden", !mdIsManager());
+    assign.disabled = !mdIsManager();
+    if (mdIsManager()) assign.innerHTML = mdPeopleOptions(assign.value || getCurrentUserId());
 
     if (mdState.openId) await mdLoadDetail(mdState.openId, false);
+    if (mdState.view === "assigned") { await mdLoadAssigned(); return; }
     mdRender();
   }
 };

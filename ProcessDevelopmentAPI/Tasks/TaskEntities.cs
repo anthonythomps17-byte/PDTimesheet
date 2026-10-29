@@ -122,9 +122,11 @@ public class TaskCreateRequest
     public int?      PhaseId  { get; set; }
     public DateTime? DueDate  { get; set; }
     public decimal?  EstHours { get; set; }
+    public int?      AssigneeId { get; set; }      // Phase 5: managers can give it to someone else
 }
 
 public class TaskQuickRequest   { public string? Text { get; set; } }
+public class TaskAnswerRequest  { public string? Comment { get; set; } }
 public class TaskStatusRequest  { public string? Status { get; set; } public string? Reason { get; set; } public string? Comment { get; set; } }
 public class TaskCommentRequest { public string? Text { get; set; } }
 

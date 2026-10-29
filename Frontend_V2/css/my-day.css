@@ -150,6 +150,61 @@ details.md-section:not([open]) > summary { border-bottom: 0; }
 .md-log-form label { display: grid; gap: 4px; font-size: 12px; font-weight: 800; color: var(--muted); }
 .md-log-form .md-actions, .md-log-form .form-message { grid-column: 1 / -1; margin: 0; min-height: 0; }
 
+/* ── Phase 5: assignment, Assigned by me, email capture ───── */
+.nav-badge {
+  display: inline-block; min-width: 18px; margin-left: 6px; padding: 0 5px;
+  border-radius: 999px; background: #7c3aed; color: #fff;
+  font-size: 11px; font-weight: 900; line-height: 18px; text-align: center;
+}
+.md-tabs { display: flex; gap: 6px; margin: 0 0 12px; }
+.md-tabs:empty { display: none; }
+.md-tab {
+  border: 1px solid var(--border); background: var(--surface); color: var(--muted);
+  border-radius: 999px; padding: 6px 14px; font-weight: 800; font-size: 13px;
+}
+.md-tab.active { background: #1e3a5f; border-color: #1e3a5f; color: #fff; }
+.md-sum-violet { border-color: #ddd6fe; background: #f5f3ff; }
+.md-sum-violet strong { color: #6d28d9; }
+.md-tone-violet { --md-tone: #7c3aed; }
+
+.md-row-ask { background: #faf7ff; }
+.md-row-pushed { background: #fff7ed; }
+.md-answer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; color: #6d28d9; font-weight: 700; }
+.md-accept { border-color: var(--green); color: var(--green); }
+.md-accept:hover { background: var(--green); color: #fff; border-color: var(--green); }
+.md-chip-pushed { color: #9a3412; background: #ffedd5; border-color: #fed7aa; }
+.md-chip-ok     { color: #166534; background: #dcfce7; border-color: #bbf7d0; }
+.md-chip-person { color: #1e3a5f; background: #fff; border-color: #cbd5e1; }
+.md-latest { margin-top: 4px; font-size: 12px; color: var(--muted); font-style: italic; }
+.md-filters { margin-left: auto; display: flex; gap: 6px; }
+.md-filters select { min-height: 28px; padding: 0 8px; font-size: 12px; width: auto; }
+
+.md-assign-box, .md-email-box {
+  background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 8px 10px;
+  font-size: 13px; display: grid; gap: 6px;
+}
+.md-assign-box { border-color: #ddd6fe; }
+.md-file {
+  display: flex; align-items: center; gap: 6px; text-align: left;
+  border: 1px solid var(--border); background: var(--surface-soft); border-radius: 8px;
+  padding: 4px 8px; font-size: 12px; font-weight: 700; color: var(--text); word-break: break-all;
+}
+.md-file:hover { border-color: var(--blue); color: var(--blue); }
+.md-file span { margin-left: auto; color: var(--muted); font-weight: 600; white-space: nowrap; }
+
+#myDayPage { position: relative; }
+.md-drop-overlay {
+  position: absolute; inset: 0; z-index: 50; display: none;
+  place-items: center; border: 3px dashed #7c3aed; border-radius: 18px;
+  background: rgba(245, 243, 255, .92); pointer-events: none;
+}
+.md-drop-overlay.show { display: grid; }
+.md-drop-overlay div { display: grid; gap: 4px; text-align: center; color: #5b21b6; }
+.md-drop-overlay strong { font-size: 20px; }
+.md-modal-wide { width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 40px); overflow-y: auto; }
+.md-email-form { margin-top: 4px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.md-email-form .form-message { margin: 0; min-height: 0; }
+
 @media (max-width: 900px) {
   .md-row { flex-direction: column; align-items: stretch; }
   .md-status-btns { flex-wrap: wrap; }
