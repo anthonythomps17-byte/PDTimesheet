@@ -18,6 +18,8 @@ public class TaskView
     public string?   ProjectName   { get; set; }
     public int?      PhaseId       { get; set; }
     public string?   PhaseName     { get; set; }
+    public int?      DepartmentId  { get; set; }
+    public string?   DepartmentName { get; set; }
     public string?   ProjectHint   { get; set; }
     public string    Status        { get; set; } = "";
     public string?   BlockedReason { get; set; }
@@ -79,6 +81,9 @@ public static class TaskEndpoints
             .ToDictionaryAsync(p => p.ProjectId, p => p.ProjectName);
         var phases = await db.ProjectPhases.AsNoTracking().Where(p => phaseIds.Contains(p.ProjectPhaseId))
             .ToDictionaryAsync(p => p.ProjectPhaseId, p => p.PhaseName);
+        var deptIds = tasks.Where(t => t.DepartmentId != null).Select(t => t.DepartmentId!.Value).Distinct().ToList();
+        var depts = deptIds.Count == 0 ? new Dictionary<int, string>()
+            : await db.Departments.AsNoTracking().Where(d => deptIds.Contains(d.DepartmentId)).ToDictionaryAsync(d => d.DepartmentId, d => d.DepartmentName);
         var users = await db.Users.AsNoTracking().Where(u => userIds.Contains(u.UserId))
             .ToDictionaryAsync(u => u.UserId, u => u.FullName);
         var logged = await db.TimesheetEntries.AsNoTracking().Where(e => e.TaskId != null && ids.Contains(e.TaskId.Value))
@@ -101,7 +106,9 @@ public static class TaskEndpoints
             ProjectName   = t.ProjectId != null ? projects.GetValueOrDefault(t.ProjectId.Value) : null,
             PhaseId       = t.PhaseId,
             PhaseName     = t.PhaseId != null ? phases.GetValueOrDefault(t.PhaseId.Value) : null,
-            ProjectHint   = t.ProjectId == null ? t.ProjectHint : null,
+            DepartmentId  = t.DepartmentId,
+            DepartmentName = t.DepartmentId != null ? depts.GetValueOrDefault(t.DepartmentId.Value) : null,
+            ProjectHint   = t.ProjectId == null && t.DepartmentId == null ? t.ProjectHint : null,
             Status        = t.Status,
             BlockedReason = t.BlockedReason,
             DueDate       = t.DueDate != null ? Ymd(t.DueDate.Value) : null,
@@ -205,6 +212,8 @@ public static class TaskEndpoints
                 .OrderBy(p => p.ProjectId).ThenBy(p => p.SortOrder).ThenBy(p => p.StartDate)
                 .Select(p => new { phaseId = p.ProjectPhaseId, p.ProjectId, name = p.PhaseName })
                 .ToListAsync();
+            var departments = await db.Departments.AsNoTracking().Where(d => d.IsActive).OrderBy(d => d.DepartmentName)
+                .Select(d => new { d.DepartmentId, name = d.DepartmentName }).ToListAsync();
             object? people = null;
             if (FeatureAuth.IsManagerOrAdmin(user))
             {
@@ -213,7 +222,7 @@ public static class TaskEndpoints
                 var withTasks = await features.UsersWithAsync(FeatureKeys.MyTasks, all.Select(u => u.UserId));
                 people = all.Select(u => new { u.UserId, name = u.FullName, myTasks = withTasks.Contains(u.UserId) }).ToList();
             }
-            return Results.Ok(new { projects, phases, nonProjectWorkTypes = TaskCodes.NonProjectWorkTypes, people });
+            return Results.Ok(new { projects, phases, departments, nonProjectWorkTypes = TaskCodes.NonProjectWorkTypes, people });
         });
 
         tasks.MapGet("/project/{projectId:int}", async (int projectId, ClaimsPrincipal user, AppDbContext db) =>
@@ -361,7 +370,7 @@ public static class TaskEndpoints
                 assignee = (aid, name);
             }
             var (task, error) = await TaskOps.Create(db, me, r.Title, r.Notes, r.ProjectId, r.PhaseId, r.DueDate, r.EstHours, TaskCodes.Email, assignee,
-                t => { t.EmailFrom = TaskOps.Clean(pending.From, 300); t.EmailDate = pending.Date; });
+                t => { t.EmailFrom = TaskOps.Clean(pending.From, 300); t.EmailDate = pending.Date; }, r.DepartmentId);
             if (error != null) return Bad(error);
 
             task!.SourceFile = EmailCapture.Attach(config, token, task.Id, pending);
@@ -387,7 +396,7 @@ public static class TaskEndpoints
                 assignee = (aid, name);
             }
             var (task, error) = await TaskOps.Create(db, me, r.Title, r.Notes,
-                r.ProjectId, r.PhaseId, r.DueDate, r.EstHours, TaskCodes.Manual, assignee);
+                r.ProjectId, r.PhaseId, r.DueDate, r.EstHours, TaskCodes.Manual, assignee, departmentId: r.DepartmentId);
             if (error != null) return Bad(error);
             return Results.Ok(new { success = true, message = assignee != null ? $"Task given to {assignee.Value.Name}." : "Task added.", task = await View(db, task!, user) });
         });
@@ -431,11 +440,16 @@ public static class TaskEndpoints
                 var projectId = Has("projectId") ? Int("projectId") : task.ProjectId;
                 var phaseId   = Has("phaseId") ? Int("phaseId") : task.PhaseId;
                 if (projectId != task.ProjectId && !Has("phaseId")) phaseId = null;   // a new project drops the old phase
-                var error = await TaskOps.CheckProjectAndPhase(db, projectId, phaseId, task.ProjectId);
+                // Picking a project drops the department and the other way round, unless both are sent
+                var departmentId = Has("departmentId") ? Int("departmentId") : Has("projectId") && projectId != null ? null : task.DepartmentId;
+                if (departmentId != null && !Has("projectId")) { projectId = null; phaseId = null; }
+                var error = await TaskOps.CheckProjectAndPhase(db, projectId, phaseId, task.ProjectId)
+                    ?? await TaskOps.CheckDepartment(db, projectId, departmentId, task.DepartmentId);
                 if (error != null) return Bad(error);
-                if (projectId != null) task.ProjectHint = null;
+                if (projectId != null || departmentId != null) task.ProjectHint = null;
                 task.ProjectId = projectId;
                 task.PhaseId = phaseId;
+                task.DepartmentId = departmentId;
 
                 if (Has("dueDate"))
                 {

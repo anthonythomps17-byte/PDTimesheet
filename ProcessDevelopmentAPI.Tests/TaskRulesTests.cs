@@ -269,6 +269,14 @@ public class TimesheetRulesTests
     }
 
     [Fact]
+    public void A_department_task_logs_department_support()
+    {
+        Assert.Null(TimesheetRules.CheckLog(2, Today, Today, TaskCodes.DepartmentSupport, null, 0, false, departmentId: 3));
+        Assert.Equal("Department support needs a department.",
+            TimesheetRules.CheckLog(2, Today, Today, TaskCodes.DepartmentSupport, null, 0, false));
+    }
+
+    [Fact]
     public void No_future_dates_and_no_day_over_24_hours()
     {
         Assert.NotNull(Check(1, Today.AddDays(1)));

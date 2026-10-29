@@ -56,26 +56,39 @@ public static class TaskOps
         return null;
     }
 
+    // A task is for a project or a department, not both; the department must be active (unless the task already has it)
+    public static async Task<string?> CheckDepartment(AppDbContext db, int? projectId, int? departmentId, int? currentDepartmentId)
+    {
+        if (departmentId == null) return null;
+        if (projectId != null) return "A task is for a project or a department, not both.";
+        var dept = await db.Departments.AsNoTracking().FirstOrDefaultAsync(d => d.DepartmentId == departmentId);
+        if (dept == null) return "That department wasn't found.";
+        if (!dept.IsActive && departmentId != currentDepartmentId) return $"{dept.DepartmentName} is no longer active.";
+        return null;
+    }
+
     // Open projects as (id, name) for matching a typed name
     public static async Task<List<(int Id, string Name)>> OpenProjects(AppDbContext db) =>
         (await db.Projects.AsNoTracking().ToListAsync()).Where(IsOpenProject).Select(p => (p.ProjectId, p.ProjectName)).ToList();
 
     // ── Create ───────────────────────────────────────────────────────────────
 
-    // assignee: someone else, already checked with CheckAssignee; extra: fills in anything else (email details)
+    // assignee: someone else, already checked with CheckAssignee; extra: fills in anything else (email details);
+    // departmentId: instead of a project, so its hours go to Department support
     public static async Task<(TaskItem? Task, string? Error)> Create(AppDbContext db, int me, string? title, string? notes,
         int? projectId, int? phaseId, DateTime? due, decimal? est, string source,
-        (int Id, string Name)? assignee = null, Action<TaskItem>? extra = null)
+        (int Id, string Name)? assignee = null, Action<TaskItem>? extra = null, int? departmentId = null)
     {
         var t = Clean(title, 200);
         if (t == null) return (null, "Give the task a title.");
-        var error = CheckDue(due) ?? CheckEst(est) ?? await CheckProjectAndPhase(db, projectId, phaseId, null);
+        var error = CheckDue(due) ?? CheckEst(est) ?? await CheckProjectAndPhase(db, projectId, phaseId, null)
+            ?? await CheckDepartment(db, projectId, departmentId, null);
         if (error != null) return (null, error);
 
         var task = new TaskItem
         {
             Title = t, Notes = Clean(notes, 20000),
-            ProjectId = projectId, PhaseId = phaseId,
+            ProjectId = projectId, PhaseId = phaseId, DepartmentId = departmentId,
             DueDate = due?.Date, EstHours = est,
             AssigneeId = me, CreatedById = me, Source = source
         };
@@ -244,6 +257,7 @@ public static class TaskOps
         var date     = (dateIn ?? today).Date;
         var hours    = Math.Round(hoursIn, 2);
         var workType = task.ProjectId != null ? "Project"
+            : task.DepartmentId != null ? TaskCodes.DepartmentSupport
             : TaskCodes.NonProjectWorkTypes.FirstOrDefault(w => w.Equals(workTypeIn ?? "", StringComparison.OrdinalIgnoreCase)) ?? (workTypeIn ?? "");
         var monday   = date.AddDays(-(((int)date.DayOfWeek + 6) % 7));
 
@@ -251,7 +265,7 @@ public static class TaskOps
         var dayHours = week == null ? 0m
             : await db.TimesheetEntries.Where(e => e.TimesheetWeekId == week.TimesheetWeekId && e.EntryDate == date).SumAsync(e => (decimal?)e.Hours) ?? 0m;
 
-        var error = TimesheetRules.CheckLog(hours, date, today, workType, task.ProjectId, dayHours, week?.Submitted ?? false);
+        var error = TimesheetRules.CheckLog(hours, date, today, workType, task.ProjectId, dayHours, week?.Submitted ?? false, task.DepartmentId);
         if (error != null) return new(error, "", 0, 0);
 
         if (week == null)
@@ -272,6 +286,7 @@ public static class TaskOps
             EntryDate = date,
             WorkType = workType,
             ProjectId = task.ProjectId,
+            DepartmentId = workType == TaskCodes.DepartmentSupport ? task.DepartmentId : null,
             Hours = hours,
             Notes = Clean(notes, 1000) ?? Clean(task.Title, 1000),
             TaskId = task.Id,
@@ -283,7 +298,9 @@ public static class TaskOps
         var logged = await db.TimesheetEntries.Where(e => e.TaskId == task.Id).SumAsync(e => (decimal?)e.Hours) ?? 0m;
         var against = task.ProjectId != null
             ? (await db.Projects.AsNoTracking().Where(p => p.ProjectId == task.ProjectId).Select(p => p.ProjectName).FirstOrDefaultAsync())
-            : workType;
+            : task.DepartmentId != null
+                ? "Department support · " + await db.Departments.AsNoTracking().Where(d => d.DepartmentId == task.DepartmentId).Select(d => d.DepartmentName).FirstOrDefaultAsync()
+                : workType;
         return new(null,
             $"Logged {hours:0.##}h to {against} on {DayText(date)}. You have {dayHours + hours:0.##}h on the timesheet that day.",
             logged, dayHours + hours);

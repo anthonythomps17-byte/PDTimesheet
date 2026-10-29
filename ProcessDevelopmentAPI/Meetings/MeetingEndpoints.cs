@@ -35,6 +35,20 @@ public static class MeetingEndpoints
         return await db.MeetingAttendees.AnyAsync(a => a.MeetingId == m.Id && a.UserId == me);
     }
 
+    // The actions someone can change from the project's Actions tab: all of them for managers and the
+    // project manager; otherwise their own, and those from meetings they set up or were invited to
+    static async Task<HashSet<int>> EditableActions(AppDbContext db, ClaimsPrincipal user, int projectId, List<CarriedRow> rows)
+    {
+        var me = FeatureAuth.UserId(user)!.Value;
+        if (FeatureAuth.IsManagerOrAdmin(user) || await db.Projects.AnyAsync(p => p.ProjectId == projectId && p.ProjectManagerUserId == me))
+            return rows.Select(r => r.TaskId).ToHashSet();
+        var meetingIds = rows.Select(r => r.SourceMeetingId).Distinct().ToList();
+        var mine = (await db.Meetings.AsNoTracking().Where(m => meetingIds.Contains(m.Id) && m.CreatedById == me).Select(m => m.Id).ToListAsync())
+            .Concat(await db.MeetingAttendees.AsNoTracking().Where(a => meetingIds.Contains(a.MeetingId) && a.UserId == me).Select(a => a.MeetingId).ToListAsync())
+            .ToHashSet();
+        return rows.Where(r => r.OwnerUserId == me || mine.Contains(r.SourceMeetingId)).Select(r => r.TaskId).ToHashSet();
+    }
+
     // List rows: date, attendee count, open / total actions
     static async Task<List<object>> ListRows(AppDbContext db, List<Meeting> meetings)
     {
@@ -87,7 +101,7 @@ public static class MeetingEndpoints
         return new
         {
             // Open actions from the project's earlier meetings: live on a draft, as at issue once issued
-            carried = carried.Select(CarriedView),
+            carried = carried.Select(c => CarriedView(c)),
             carriedFrozen = m.Status == MeetingCodes.Issued,
             meeting = new
             {
@@ -120,12 +134,12 @@ public static class MeetingEndpoints
         };
     }
 
-    static object CarriedView(CarriedRow c) => new
+    static object CarriedView(CarriedRow c, bool canEdit = false) => new
     {
         c.TaskId, c.Text, c.OwnerUserId, c.ExternalOwnerName, c.OwnerName,
         dueDate = c.DueDate != null ? Ymd(c.DueDate.Value) : null, c.Status, c.BlockedReason,
         c.SourceMeetingId, c.SourceMeetingTitle, sourceMeetingDate = Local(c.SourceMeetingDate),
-        c.LatestComment, c.NoMyTasks, c.Overdue
+        c.LatestComment, c.NoMyTasks, c.Overdue, canEdit
     };
 
     // The version being replaced, kept when issued minutes are edited
@@ -160,6 +174,61 @@ public static class MeetingEndpoints
     static string OwnerText(Dictionary<int, string> names, int? userId, string? external) =>
         userId != null ? names.GetValueOrDefault(userId.Value, "Unknown") : external ?? "no owner";
 
+    // Close, set the status of, re-date, reassign or comment on a published action; each change goes in its
+    // history with `at` after it (" (at Weekly review)"), and so shows on the owner's My Day straight away. Saves.
+    static async Task<(string? Error, string Message)> ChangeAction(AppDbContext db, TaskItem task, int me, CarriedActionRequest r, string at)
+    {
+        void Note(string text, bool system) =>
+            db.TaskComments.Add(new TaskComment { TaskId = task.Id, UserId = me, Text = text, IsSystem = system, CreatedAt = DateTime.UtcNow });
+        string message;
+        switch ((r.Do ?? "").ToLowerInvariant())
+        {
+            case "close":
+                r.Status = TaskCodes.Done;
+                goto case "status";
+            case "status":
+                var status = TaskCodes.Statuses.FirstOrDefault(s => s.Equals(r.Status ?? "", StringComparison.OrdinalIgnoreCase) && s != TaskCodes.Cancelled);
+                if (status == null) return ("Pick To do, In progress, Blocked or Done.", "");
+                var reason = Clean(r.Text, 500);
+                if (status == TaskCodes.Blocked && reason == null) return ("Say what it's blocked by.", "");
+                if (status == task.Status && status != TaskCodes.Blocked) return (null, "No change.");
+                Note($"Status: {TaskCodes.StatusText(task.Status)} → {TaskCodes.StatusText(status)}{(status == TaskCodes.Blocked ? $" ({reason})" : "")}{at}", true);
+                task.CompletedAt = status == TaskCodes.Done ? (task.Status == TaskCodes.Done ? task.CompletedAt : DateTime.UtcNow) : null;
+                task.Status = status;
+                task.BlockedReason = status == TaskCodes.Blocked ? reason : null;
+                message = status == TaskCodes.Done ? "Action closed." : $"Action is now {TaskCodes.StatusText(status).ToLowerInvariant()}.";
+                break;
+            case "redate":
+                if (r.DueDate?.Date == task.DueDate?.Date) return (null, "No change.");
+                Note($"Due: {task.DueDate?.ToString("dd/MM/yyyy", Uk) ?? "none"} → {r.DueDate?.ToString("dd/MM/yyyy", Uk) ?? "none"}{at}", true);
+                task.DueDate = r.DueDate?.Date;
+                message = r.DueDate == null ? "Due date cleared." : "Due date changed.";
+                break;
+            case "reassign":
+                var (ownerId, external, error) = await Owner(db, r.OwnerUserId, r.ExternalOwnerName);
+                if (error != null) return (error, "");
+                if (ownerId == null && external == null) return ("Pick the new owner.", "");
+                var ids = new[] { ownerId ?? 0, task.AssigneeId ?? 0 }.Where(i => i > 0).ToList();
+                var names = await db.Users.AsNoTracking().Where(u => ids.Contains(u.UserId)).ToDictionaryAsync(u => u.UserId, u => u.FullName);
+                Note($"Owner: {OwnerText(names, task.AssigneeId, task.ExternalOwnerName)} → {OwnerText(names, ownerId, external)}{at}", true);
+                task.AssigneeId = ownerId;
+                task.ExternalOwnerName = external;
+                message = "Action reassigned.";
+                break;
+            case "comment":
+                var text = Clean(r.Text, 2000);
+                if (text == null) return ("Write the comment first.", "");
+                Note(text, false);
+                message = "Comment added.";
+                break;
+            default:
+                return ("Choose close, status, redate, reassign or comment.", "");
+        }
+        task.UpdatedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync();
+        return (null, message);
+    }
+
     public static void MapMeetings(this WebApplication app)
     {
         app.MapGet("/api/projects/{projectId:int}/meetings", async (int projectId, AppDbContext db) =>
@@ -169,16 +238,34 @@ public static class MeetingEndpoints
             return Results.Ok(await ListRows(db, list));
         }).RequireAuthorization().RequireFeature(FeatureKeys.Meetings);
 
-        // The project's Actions tab: every published meeting action, with counts for the tab header
-        app.MapGet("/api/projects/{projectId:int}/actions", async (int projectId, AppDbContext db, FeatureService features) =>
+        // The project's Actions tab: every published meeting action, with counts for the tab header.
+        // canEdit: the caller can change it there (see EditableActions).
+        app.MapGet("/api/projects/{projectId:int}/actions", async (int projectId, ClaimsPrincipal user, AppDbContext db, FeatureService features) =>
         {
             var rows = await CarryForwardData.ProjectActions(db, features, projectId);
+            var editable = await EditableActions(db, user, projectId, rows);
             return Results.Ok(new
             {
                 open = rows.Count(r => TaskCodes.IsOpen(r.Status)),
                 overdue = rows.Count(r => r.Overdue),
-                actions = rows.Select(CarriedView)
+                actions = rows.Select(r => CarriedView(r, editable.Contains(r.TaskId)))
             });
+        }).RequireAuthorization().RequireFeature(FeatureKeys.Meetings);
+
+        // Change one action from the project's Actions tab: close, status, redate, reassign or comment
+        app.MapPost("/api/projects/{projectId:int}/actions/{taskId:int}", async (int projectId, int taskId, CarriedActionRequest r,
+            ClaimsPrincipal user, AppDbContext db, FeatureService features) =>
+        {
+            var row = (await CarryForwardData.ProjectActions(db, features, projectId)).FirstOrDefault(a => a.TaskId == taskId);
+            if (row == null) return NotFound("Action");
+            if (!(await EditableActions(db, user, projectId, new List<CarriedRow> { row })).Contains(taskId))
+                return Results.Json(new { success = false, message = "Only the action's owner, the project manager, managers and the meeting's attendees can change it." }, statusCode: 403);
+            var task = await db.Tasks.FindAsync(taskId);
+            if (task == null) return NotFound("Action");
+            var (error, message) = await ChangeAction(db, task, FeatureAuth.UserId(user)!.Value, r, "");
+            if (error != null) return Bad(error);
+            var now = (await CarryForwardData.ProjectActions(db, features, projectId)).First(a => a.TaskId == taskId);
+            return Results.Ok(new { success = true, message, action = CarriedView(now, true) });
         }).RequireAuthorization().RequireFeature(FeatureKeys.Meetings);
 
         var meetings = app.MapGroup("/api/meetings").RequireAuthorization().RequireFeature(FeatureKeys.Meetings);
@@ -365,47 +452,8 @@ public static class MeetingEndpoints
             var task = await db.Tasks.FindAsync(taskId);
             if (task == null) return NotFound("Action");
 
-            var at = $" (at {m.Title})";
-            void Note(string text, bool system) =>
-                db.TaskComments.Add(new TaskComment { TaskId = task.Id, UserId = me, Text = text, IsSystem = system, CreatedAt = DateTime.UtcNow });
-            string message;
-            switch ((r.Do ?? "").ToLowerInvariant())
-            {
-                case "close":
-                    Note($"Status: {TaskCodes.StatusText(task.Status)} → Done{at}", true);
-                    task.Status = TaskCodes.Done;
-                    task.CompletedAt = DateTime.UtcNow;
-                    task.BlockedReason = null;
-                    message = "Action closed.";
-                    break;
-                case "redate":
-                    if (r.DueDate == null) return Bad("Pick the new due date.");
-                    Note($"Due: {task.DueDate?.ToString("dd/MM/yyyy", Uk) ?? "none"} → {r.DueDate.Value:dd/MM/yyyy}{at}", true);
-                    task.DueDate = r.DueDate.Value.Date;
-                    message = "Due date changed.";
-                    break;
-                case "reassign":
-                    var (ownerId, external, error) = await Owner(db, r.OwnerUserId, r.ExternalOwnerName);
-                    if (error != null) return Bad(error);
-                    if (ownerId == null && external == null) return Bad("Pick the new owner.");
-                    var ids = new[] { ownerId ?? 0, task.AssigneeId ?? 0 }.Where(i => i > 0).ToList();
-                    var names = await db.Users.AsNoTracking().Where(u => ids.Contains(u.UserId)).ToDictionaryAsync(u => u.UserId, u => u.FullName);
-                    Note($"Owner: {OwnerText(names, task.AssigneeId, task.ExternalOwnerName)} → {OwnerText(names, ownerId, external)}{at}", true);
-                    task.AssigneeId = ownerId;
-                    task.ExternalOwnerName = external;
-                    message = "Action reassigned.";
-                    break;
-                case "comment":
-                    var text = Clean(r.Text, 2000);
-                    if (text == null) return Bad("Write the comment first.");
-                    Note(text, false);
-                    message = "Comment added.";
-                    break;
-                default:
-                    return Bad("Choose close, redate, reassign or comment.");
-            }
-            task.UpdatedAt = DateTime.UtcNow;
-            await db.SaveChangesAsync();
+            var (error, message) = await ChangeAction(db, task, me, r, $" (at {m.Title})");
+            if (error != null) return Bad(error);
             return Results.Ok(new { success = true, message, detail = await Detail(db, features, m, user) });
         });
 

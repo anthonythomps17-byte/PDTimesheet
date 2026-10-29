@@ -172,8 +172,9 @@ public class MeetingActionRequest
 // A change to an earlier action from the carried-forward list: close, redate, reassign or comment
 public class CarriedActionRequest
 {
-    public string?   Do                { get; set; }   // close / redate / reassign / comment
-    public DateTime? DueDate           { get; set; }
+    public string?   Do                { get; set; }   // close / status / redate / reassign / comment
+    public string?   Status            { get; set; }   // for status: ToDo / InProgress / Blocked (Text is the reason) / Done
+    public DateTime? DueDate           { get; set; }   // for redate: null clears it
     public int?      OwnerUserId       { get; set; }
     public string?   ExternalOwnerName { get; set; }
     public string?   Text              { get; set; }

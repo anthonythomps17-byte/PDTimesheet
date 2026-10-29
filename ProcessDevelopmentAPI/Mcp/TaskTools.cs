@@ -20,10 +20,13 @@ public static class TaskTools
         return s.Length == 0 ? null : TaskCodes.Statuses.FirstOrDefault(x => x.Equals(s, StringComparison.OrdinalIgnoreCase)) ?? text;
     }
 
+    // The project, or "Dept: Engineering" for a department task
+    static string? ProjectOrDept(TaskView v) => v.ProjectName ?? (v.DepartmentName != null ? $"Dept: {v.DepartmentName}" : null);
+
     static async Task<string> Line(AppDbContext db, TaskItem t, McpCaller c)
     {
         var v = (await TaskEndpoints.Views(db, new List<TaskItem> { t }, c.UserId, c.Manager))[0];
-        return McpText.TaskLine(t.Id, t.Title, v.ProjectName, t.DueDate, t.EstHours, v.LoggedHours, t.Status, DateTime.Today, t.BlockedReason);
+        return McpText.TaskLine(t.Id, t.Title, ProjectOrDept(v), t.DueDate, t.EstHours, v.LoggedHours, t.Status, DateTime.Today, t.BlockedReason);
     }
 
     [McpServerTool(Name = "pd_get_my_tasks", ReadOnly = true, Title = "My tasks")]
@@ -62,7 +65,7 @@ public static class TaskTools
                 if (!byBucket.TryGetValue(b, out var list) || list.Count == 0) continue;
                 lines.Add($"{titles[b]} ({list.Count}):");
                 lines.AddRange(list.OrderBy(t => t.DueDate ?? DateTime.MaxValue).ThenBy(t => t.Id).Select(t =>
-                    McpText.TaskLine(t.Id, t.Title, views[t.Id].ProjectName, t.DueDate, t.EstHours, views[t.Id].LoggedHours, t.Status, today, t.BlockedReason)));
+                    McpText.TaskLine(t.Id, t.Title, ProjectOrDept(views[t.Id]), t.DueDate, t.EstHours, views[t.Id].LoggedHours, t.Status, today, t.BlockedReason)));
             }
             var others = TaskBuckets.All.Except(wanted).Where(b => byBucket.ContainsKey(b))
                 .Select(b => $"{byBucket[b].Count} {titles[b].ToLowerInvariant()}").ToList();
@@ -73,15 +76,32 @@ public static class TaskTools
 
     [McpServerTool(Name = "pd_add_task", Title = "Add a task")]
     [Description(McpText.Intro + "Adds a task to the caller's My Day. The project can be part of its name; if that matches more than one open project nothing is added " +
-                 "and the reply lists them so you can ask which. Due defaults to today. " + McpText.Scope)]
+                 "and the reply lists them so you can ask which. A task can be for a department instead of a project: its hours then go to Department support. " +
+                 "Due defaults to today. " + McpText.Scope)]
     public static Task<string> AddTask(IHttpContextAccessor http, AppDbContext db, FeatureService features, ILoggerFactory logs,
         [Description("What needs doing")] string title,
         [Description("Project name or part of it, e.g. 'coating'. Leave out for a non-project task.")] string? project = null,
         [Description("Due date: 2026-10-30, 30/10/2026, today, tomorrow, fri, or nodate. Leave out for today.")] string? due = null,
         [Description("Estimated hours, e.g. 1.5")] decimal? estHours = null,
-        [Description("Notes")] string? notes = null) =>
+        [Description("Notes")] string? notes = null,
+        [Description("Department name or part of it, for department support work instead of a project, e.g. 'engineering'")] string? department = null) =>
         McpAccess.Run(http, db, features, Log(logs), "pd_add_task", FeatureKeys.MyTasks, async c =>
         {
+            if (!string.IsNullOrWhiteSpace(project) && !string.IsNullOrWhiteSpace(department))
+                return McpReply.Fail("A task is for a project or a department, not both. Nothing was added.");
+            int? departmentId = null;
+            if (!string.IsNullOrWhiteSpace(department))
+            {
+                var depts = await db.Departments.AsNoTracking().Where(d => d.IsActive).ToListAsync();
+                var exact = depts.Where(d => d.DepartmentName.Equals(department.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+                var found = exact.Count > 0 ? exact : depts.Where(d => d.DepartmentName.Contains(department.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+                if (found.Count == 0)
+                    return McpReply.Fail($"No department matches \"{department}\". Nothing was added. Departments: {string.Join("; ", depts.Select(d => d.DepartmentName).OrderBy(n => n))}.");
+                if (found.Count > 1)
+                    return McpReply.Fail($"\"{department}\" matches {found.Count} departments: {string.Join("; ", found.Select(d => d.DepartmentName))}. Nothing was added. Which one?", "ambiguous department");
+                departmentId = found[0].DepartmentId;
+            }
+
             int? projectId = null;
             if (!string.IsNullOrWhiteSpace(project))
             {
@@ -101,7 +121,7 @@ public static class TaskTools
             if (!string.IsNullOrWhiteSpace(due) && !McpText.TryDue(due, DateTime.Today, out dueDate))
                 return McpReply.Fail($"Couldn't read the due date \"{due}\". Use 2026-10-30, 30/10/2026, today, tomorrow or a weekday. Nothing was added.");
 
-            var (task, error) = await TaskOps.Create(db, c.UserId, title, notes, projectId, null, dueDate, estHours, TaskCodes.Mcp);
+            var (task, error) = await TaskOps.Create(db, c.UserId, title, notes, projectId, null, dueDate, estHours, TaskCodes.Mcp, departmentId: departmentId);
             if (error != null) return McpReply.Fail(error);
             return new McpReply($"Added {await Line(db, task!, c)}");
         });
@@ -149,8 +169,8 @@ public static class TaskTools
         });
 
     [McpServerTool(Name = "pd_log_time", Title = "Log hours to the timesheet")]
-    [Description(McpText.Intro + "Logs hours against one of the caller's tasks on their PD timesheet (the task's project, or Admin/Training/Reporting/Other for a task " +
-                 "without one). Same rules as the timesheet page: quarter hours, at most 15h per entry, no future dates, not on a submitted week. " +
+    [Description(McpText.Intro + "Logs hours against one of the caller's tasks on their PD timesheet (the task's project, Department support for a department task, " +
+                 "or Admin/Training/Reporting/Other for a task with neither). Same rules as the timesheet page: quarter hours, at most 15h per entry, no future dates, not on a submitted week. " +
                  "Returns the timesheet total for that day. " + McpText.Scope)]
     public static Task<string> LogTime(IHttpContextAccessor http, AppDbContext db, FeatureService features, ILoggerFactory logs,
         AllocatedHoursForWeek allocated,
@@ -168,7 +188,7 @@ public static class TaskTools
             // A weekday name means the most recent one, not the next
             if (day > DateTime.Today && !string.IsNullOrWhiteSpace(date) && !date.Contains('/') && !date.Contains('-')) day = day.Value.AddDays(-7);
 
-            var result = await TaskOps.LogTime(db, allocated, task, c.UserId, hours, day, workType ?? (task.ProjectId == null ? "Other" : null), null);
+            var result = await TaskOps.LogTime(db, allocated, task, c.UserId, hours, day, workType ?? (task.ProjectId == null && task.DepartmentId == null ? "Other" : null), null);
             return result.Error != null ? McpReply.Fail(result.Error) : new McpReply(result.Message);
         });
 

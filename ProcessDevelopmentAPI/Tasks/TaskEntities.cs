@@ -29,6 +29,7 @@ public class TaskItem
     public string?   Notes         { get; set; }
     public int?      ProjectId     { get; set; }
     public int?      PhaseId       { get; set; }   // projects.ProjectPhases
+    public int?      DepartmentId  { get; set; }   // security.Departments: instead of a project; time goes to Department support
     public int?      AssigneeId    { get; set; }   // null: an action owned outside PD, or not yet given an owner
     public int       CreatedById   { get; set; }
     public int?      AssignedById  { get; set; }   // Phase 5
@@ -120,6 +121,7 @@ public class TaskCreateRequest
     public string?   Notes    { get; set; }
     public int?      ProjectId { get; set; }
     public int?      PhaseId  { get; set; }
+    public int?      DepartmentId { get; set; }    // instead of a project
     public DateTime? DueDate  { get; set; }
     public decimal?  EstHours { get; set; }
     public int?      AssigneeId { get; set; }      // Phase 5: managers can give it to someone else

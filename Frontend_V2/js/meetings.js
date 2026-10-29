@@ -791,6 +791,39 @@ function mtBind() {
   });
 }
 
+// ── Project drawer › a meeting's minutes ────────────────────────────────────
+// Read the minutes inside the drawer (same HTML as the email and PDF), with Back to the list
+// it came from, so looking at a meeting never leaves the project.
+
+async function mtDrawerMeeting(content, meetingId, backLabel, back) {
+  content.innerHTML = `<div class="mt-muted" style="padding:16px;">Loading the minutes…</div>`;
+  let r;
+  try {
+    r = await apiRequest(`/api/meetings/${meetingId}/minutes-html`);
+  } catch (e) {
+    content.innerHTML = `<div class="mt-muted" style="padding:16px;">${mtEsc(e.message)}</div>`;
+    return;
+  }
+  content.innerHTML = `
+    <div class="mt-drawer-bar">
+      <button type="button" class="secondary-btn" data-dm-back>← ${mtEsc(backLabel)}</button>
+      <span class="mt-drawer-bar-right">
+        <button type="button" class="secondary-btn" data-dm-pdf>PDF</button>
+        <button type="button" class="primary-btn" data-dm-open>Open in Meetings</button>
+      </span>
+    </div>
+    <div class="mt-drawer-minutes">${r.html}</div>`;
+  content.querySelector("[data-dm-back]").addEventListener("click", back);
+  content.querySelector("[data-dm-pdf]").addEventListener("click", async () => {
+    try { await mtDownload(`/api/meetings/${meetingId}/pdf`); } catch (e) { showToast(e.message, "error"); }
+  });
+  content.querySelector("[data-dm-open]").addEventListener("click", () => {
+    document.getElementById("projDetailClose")?.click();
+    mtState.pendingId = meetingId;
+    navigateTo("meetings");
+  });
+}
+
 // ── Project drawer › Meetings tab ───────────────────────────────────────────
 
 async function meetingsProjectTab(content, projectId) {
@@ -801,74 +834,116 @@ async function meetingsProjectTab(content, projectId) {
     content.innerHTML = `<div class="mt-muted" style="padding:16px;">${mtEsc(e.message)}</div>`;
     return;
   }
-  const go = (fn) => {
-    document.getElementById("projDetailClose")?.click();
-    fn();
-    navigateTo("meetings");
-  };
   content.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
       <strong>${rows.length} meeting${rows.length === 1 ? "" : "s"}</strong>
       <button type="button" class="primary-btn" data-ptm-new>New meeting</button>
     </div>
     ${rows.length ? `<table class="ledger-table"><thead><tr><th>Date</th><th>Meeting</th><th>Status</th><th>Actions open</th></tr></thead><tbody>
-      ${rows.map(r => `<tr data-ptm-open="${r.id}" style="cursor:pointer;">
+      ${rows.map(r => `<tr data-ptm-open="${r.id}" style="cursor:pointer;" title="Read the minutes">
         <td>${mtWhen(r.meetingDate)}</td><td>${mtEsc(r.title)}</td>
         <td>${r.status}${r.revision ? ` (rev ${r.revision})` : ""}</td><td>${r.openActions} / ${r.totalActions}</td></tr>`).join("")}
     </tbody></table>` : `<div class="mt-muted">No meetings for this project yet.</div>`}`;
-  content.querySelector("[data-ptm-new]").addEventListener("click", () => go(() => { mtState.newFor = projectId; mtState.filter = String(projectId); mtState.pendingId = null; }));
+  content.querySelector("[data-ptm-new]").addEventListener("click", () => {
+    document.getElementById("projDetailClose")?.click();
+    mtState.newFor = projectId; mtState.filter = String(projectId); mtState.pendingId = null;
+    navigateTo("meetings");
+  });
   content.querySelectorAll("[data-ptm-open]").forEach(tr =>
-    tr.addEventListener("click", () => go(() => { mtState.pendingId = Number(tr.dataset.ptmOpen); })));
+    tr.addEventListener("click", () => mtDrawerMeeting(content, Number(tr.dataset.ptmOpen), "All meetings", () => meetingsProjectTab(content, projectId))));
 }
 
 // ── Project drawer › Actions tab ────────────────────────────────────────────
 // Every published meeting action on the project, filtered by owner, status, meeting or overdue.
+// Status, owner and due date change in place (where canEdit), comments open a small prompt,
+// and the meeting name shows its minutes in the drawer.
 
 const MT_STATUS_FILTERS = [
   ["open", "Open"], ["all", "All"], ["ToDo", "To do"], ["InProgress", "In progress"], ["Blocked", "Blocked"], ["Done", "Done"]
 ];
+const MT_ACTION_STATUSES = [["ToDo", "To do"], ["InProgress", "In progress"], ["Blocked", "Blocked"], ["Done", "Done"]];
 
 // "Actions (3 open · 1 overdue)" on the tab itself
-async function meetingsActionsTabCount(projectId) {
+async function meetingsActionsTabCount(projectId, counts) {
   const tab = document.querySelector('.proj-detail-tab[data-tab="actions"]');
   if (!tab) return;
   try {
-    const r = await apiRequest(`/api/projects/${projectId}/actions`);
+    const r = counts || await apiRequest(`/api/projects/${projectId}/actions`);
     tab.textContent = `Actions (${r.open} open${r.overdue ? ` · ${r.overdue} overdue` : ""})`;
   } catch { /* the tab still works without counts */ }
 }
 
+// Kept across a trip to a meeting's minutes and back
+const mtPaFilter = { projectId: null, owner: "", status: "open", meeting: "", overdue: false };
+
 async function meetingsProjectActionsTab(content, projectId) {
   let data;
   try {
-    data = await apiRequest(`/api/projects/${projectId}/actions`);
+    [data] = await Promise.all([apiRequest(`/api/projects/${projectId}/actions`), mtLoadLookups()]);
   } catch (e) {
     content.innerHTML = `<div class="mt-muted" style="padding:16px;">${mtEsc(e.message)}</div>`;
     return;
   }
   const all = data.actions;
-  const f = { owner: "", status: "open", meeting: "", overdue: false };
-  const owners = [...new Set(all.map(a => a.ownerName))].sort();
+  const f = mtPaFilter;
+  if (f.projectId !== projectId) Object.assign(f, { projectId, owner: "", status: "open", meeting: "", overdue: false });
   const meetings = [...new Map(all.map(a => [a.sourceMeetingId, a])).values()]
     .sort((a, b) => b.sourceMeetingDate.localeCompare(a.sourceMeetingDate));
-  const label = s => s === "ToDo" ? "To do" : s === "InProgress" ? "In progress" : s;
-
-  const go = id => {
-    document.getElementById("projDetailClose")?.click();
-    mtState.pendingId = id;
-    navigateTo("meetings");
+  const label = s => MT_ACTION_STATUSES.find(x => x[0] === s)?.[1] || s;
+  const today = mtYmd(new Date());
+  const counts = () => {
+    const open = all.filter(a => a.status !== "Done").length;
+    const overdue = all.filter(a => a.overdue).length;
+    return { open, overdue };
   };
 
-  content.innerHTML = `
-    <div class="mt-pa-filters">
-      <label>Owner<select data-pa="owner"><option value="">Everyone</option>${owners.map(o => `<option>${mtEsc(o)}</option>`).join("")}</select></label>
-      <label>Status<select data-pa="status">${MT_STATUS_FILTERS.map(([v, t]) => `<option value="${v}">${t}</option>`).join("")}</select></label>
-      <label>Meeting<select data-pa="meeting"><option value="">All meetings</option>${meetings.map(m =>
-        `<option value="${m.sourceMeetingId}">${mtUkDate(m.sourceMeetingDate)} · ${mtEsc(m.sourceMeetingTitle)}</option>`).join("")}</select></label>
-      <label class="mt-pa-check"><input type="checkbox" data-pa="overdue" /> Overdue only</label>
-    </div>
-    <div class="mt-muted" style="margin:6px 0 10px;">${data.open} open · ${data.overdue} overdue · ${all.length} in total</div>
-    <div data-pa-table></div>`;
+  const head = () => {
+    const owners = [...new Set(all.map(a => a.ownerName))].sort();
+    const c = counts();
+    return `
+      <div class="mt-pa-filters">
+        <label>Owner<select data-pa="owner"><option value="">Everyone</option>${owners.map(o => `<option ${o === f.owner ? "selected" : ""}>${mtEsc(o)}</option>`).join("")}</select></label>
+        <label>Status<select data-pa="status">${MT_STATUS_FILTERS.map(([v, t]) => `<option value="${v}" ${v === f.status ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+        <label>Meeting<select data-pa="meeting"><option value="">All meetings</option>${meetings.map(m =>
+          `<option value="${m.sourceMeetingId}" ${String(m.sourceMeetingId) === f.meeting ? "selected" : ""}>${mtUkDate(m.sourceMeetingDate)} · ${mtEsc(m.sourceMeetingTitle)}</option>`).join("")}</select></label>
+        <label class="mt-pa-check"><input type="checkbox" data-pa="overdue" ${f.overdue ? "checked" : ""} /> Overdue only</label>
+      </div>
+      <div class="mt-muted" style="margin:6px 0 10px;">${c.open} open · ${c.overdue} overdue · ${all.length} in total</div>`;
+  };
+
+  const card = a => {
+    const ext = !a.ownerUserId && a.externalOwnerName;
+    const owner = a.canEdit
+      ? `<select data-pa-owner aria-label="Owner">${mtOwnerOptions(a.ownerUserId, ext)}</select>
+         <input data-pa-external class="${ext ? "" : "hidden"}" value="${mtEsc(a.externalOwnerName || "")}" placeholder="Name and company" maxlength="200" />`
+      : `<span>${mtEsc(a.ownerName)}</span>`;
+    const due = a.canEdit
+      ? `<input type="date" data-pa-due value="${a.dueDate || ""}" aria-label="Due date" />`
+      : `<span>${a.dueDate ? mtUkDate(a.dueDate) : "No due date"}</span>`;
+    const status = a.canEdit
+      ? `<select data-pa-status class="mt-pa-status mt-pa-s-${a.status}" aria-label="Status">${MT_ACTION_STATUSES.map(([v, t]) =>
+          `<option value="${v}" ${v === a.status ? "selected" : ""}>${t}</option>`).join("")}</select>`
+      : `<span class="mt-tag">${label(a.status)}</span>`;
+    return `
+      <div class="mt-pa-card ${a.overdue ? "mt-pa-overdue" : ""} ${a.status === "Done" ? "mt-pa-done" : ""}" data-pa-task="${a.taskId}">
+        <div class="mt-pa-top">
+          <div class="mt-pa-text">${mtEsc(a.text)}
+            ${a.overdue ? `<span class="mt-tag mt-tag-bad">Overdue</span>` : ""}
+            ${a.noMyTasks ? `<span class="mt-tag mt-tag-warn">chase manually</span>` : ""}</div>
+          ${status}
+        </div>
+        ${a.status === "Blocked" && a.blockedReason ? `<div class="mt-pa-blocked">Blocked: ${mtEsc(a.blockedReason)}</div>` : ""}
+        <div class="mt-pa-fields">
+          <label>Owner ${owner}</label>
+          <label>Due ${due}</label>
+          ${a.canEdit ? `<button type="button" class="secondary-btn" data-pa-comment>Comment…</button>` : ""}
+        </div>
+        <div class="mt-pa-foot">
+          From <a href="#" data-pa-open="${a.sourceMeetingId}">${mtEsc(a.sourceMeetingTitle)}</a> · ${mtUkDate(a.sourceMeetingDate)}
+          ${a.latestComment ? `<span class="mt-latest">Latest: ${mtEsc(a.latestComment)}</span>` : ""}
+        </div>
+      </div>`;
+  };
 
   const draw = () => {
     const rows = all.filter(a =>
@@ -876,31 +951,85 @@ async function meetingsProjectActionsTab(content, projectId) {
       (f.status === "all" || (f.status === "open" ? a.status !== "Done" : a.status === f.status)) &&
       (!f.meeting || String(a.sourceMeetingId) === f.meeting) &&
       (!f.overdue || a.overdue));
-    content.querySelector("[data-pa-table]").innerHTML = rows.length ? `
-      <table class="ledger-table mt-pa-table">
-        <thead><tr><th>Action</th><th>Owner</th><th>Due</th><th>Status</th><th>Meeting</th></tr></thead>
-        <tbody>${rows.map(a => `
-          <tr class="${a.overdue ? "mt-row-overdue" : ""}">
-            <td>${mtEsc(a.text)}${a.latestComment ? `<span class="mt-sub mt-latest">Latest: ${mtEsc(a.latestComment)}</span>` : ""}
-              ${a.noMyTasks ? `<span class="mt-tag mt-tag-warn">chase manually</span>` : ""}</td>
-            <td>${mtEsc(a.ownerName)}</td>
-            <td>${a.dueDate ? mtUkDate(a.dueDate) : "–"}${a.overdue ? ` <span class="mt-tag mt-tag-bad">Overdue</span>` : ""}</td>
-            <td>${label(a.status)}</td>
-            <td><a href="#" data-pa-open="${a.sourceMeetingId}">${mtEsc(a.sourceMeetingTitle)}</a><span class="mt-sub">${mtUkDate(a.sourceMeetingDate)}</span></td>
-          </tr>`).join("")}</tbody>
-      </table>` : `<div class="mt-muted">No actions match.</div>`;
+    content.innerHTML = head() + (rows.length ? `<div class="mt-pa-list">${rows.map(card).join("")}</div>`
+      : `<div class="mt-muted">No actions match.</div>`);
+    meetingsActionsTabCount(projectId, counts());
   };
 
-  content.addEventListener("change", e => {
-    const k = e.target.dataset.pa;
-    if (!k) return;
-    f[k] = k === "overdue" ? e.target.checked : e.target.value;
-    draw();
-  });
-  content.addEventListener("click", e => {
-    const a = e.target.closest("[data-pa-open]");
-    if (a) { e.preventDefault(); go(Number(a.dataset.paOpen)); }
-  });
+  // One change to one action; the reply is the action as it is now
+  const change = async (taskId, body) => {
+    try {
+      const r = await apiRequest(`/api/projects/${projectId}/actions/${taskId}`, { method: "POST", body: JSON.stringify(body) });
+      const i = all.findIndex(a => a.taskId === taskId);
+      if (i >= 0) all[i] = r.action;
+      showToast(r.message, "success");
+      draw();
+      return true;
+    } catch (e) {
+      showToast(e.message, "error");
+      draw();
+      return false;
+    }
+  };
+
+  // A small prompt for a comment or a blocked reason
+  const ask = (a, title, placeholder, button, send) => {
+    const modal = mdModal(`
+      <h3>${title}</h3>
+      <p class="mt-muted">${mtEsc(a.text)}</p>
+      <form class="form-stack" data-pa-ask>
+        <textarea name="text" rows="3" maxlength="2000" required placeholder="${placeholder}"></textarea>
+        <div class="md-actions"><button type="submit" class="primary-btn">${button}</button><button type="button" class="secondary-btn" data-no>Cancel</button></div>
+      </form>`);
+    modal.querySelector("[data-no]").addEventListener("click", () => { mdCloseModal(); draw(); });
+    modal.querySelector("[data-pa-ask]").addEventListener("submit", async ev => {
+      ev.preventDefault();
+      const text = ev.target.elements.text.value.trim();
+      if (text && await send(text)) mdCloseModal();
+    });
+  };
+
+  content.onchange = async e => {
+    const el = e.target;
+    const k = el.dataset.pa;
+    if (k) {
+      f[k] = k === "overdue" ? el.checked : el.value;
+      draw();
+      return;
+    }
+    const cardEl = el.closest("[data-pa-task]");
+    if (!cardEl) return;
+    const id = Number(cardEl.dataset.paTask);
+    const a = all.find(x => x.taskId === id);
+    if (el.matches("[data-pa-status]")) {
+      if (el.value === "Blocked") ask(a, "What's it blocked by?", "e.g. Waiting for parts from the supplier", "Mark blocked",
+        text => change(id, { do: "status", status: "Blocked", text }));
+      else await change(id, { do: "status", status: el.value });
+    } else if (el.matches("[data-pa-due]")) {
+      if (el.value && el.value < today && !confirm("That date is in the past, so the action will show as overdue. Keep it?")) { el.value = a.dueDate || ""; return; }
+      await change(id, { do: "redate", dueDate: el.value || null });
+    } else if (el.matches("[data-pa-owner]")) {
+      const box = cardEl.querySelector("[data-pa-external]");
+      box.classList.toggle("hidden", el.value !== "ext");
+      if (el.value === "ext") box.focus();
+      else if (el.value) await change(id, { do: "reassign", ownerUserId: Number(el.value) });
+    } else if (el.matches("[data-pa-external]") && el.value.trim()) {
+      await change(id, { do: "reassign", externalOwnerName: el.value });
+    }
+  };
+  content.onclick = e => {
+    const open = e.target.closest("[data-pa-open]");
+    if (open) {
+      e.preventDefault();
+      mtDrawerMeeting(content, Number(open.dataset.paOpen), "Back to actions", () => meetingsProjectActionsTab(content, projectId));
+      return;
+    }
+    if (e.target.closest("[data-pa-comment]")) {
+      const id = Number(e.target.closest("[data-pa-task]").dataset.paTask);
+      const a = all.find(x => x.taskId === id);
+      ask(a, "Comment on this action", "e.g. Supplier has confirmed delivery for next week", "Add comment", text => change(id, { do: "comment", text }));
+    }
+  };
   draw();
 }
 

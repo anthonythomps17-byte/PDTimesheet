@@ -25,6 +25,7 @@ public static class TaskCodes
 
     // Work types a task without a project can log to the timesheet (DepartmentSupport needs a department)
     public static readonly string[] NonProjectWorkTypes = { "Admin", "Training", "Reporting", "Other" };
+    public const string DepartmentSupport = "DepartmentSupport";   // the timesheet's work type for a department task's hours
 }
 
 public static class FeatureKeys
@@ -227,15 +228,17 @@ public static class TimesheetRules
     // Null when the entry can go on the timesheet, otherwise the message for the user.
     // Mirrors /api/timesheets/save: hours over 0 and at most 15, project work needs a project,
     // a submitted week is locked. On top of that: no future dates, and a day can't pass 24h.
+    // A department task's time is Department support for that department.
     public static string? CheckLog(decimal hours, DateTime date, DateTime today, string workType, int? projectId,
-        decimal dayHoursAlready, bool weekSubmitted)
+        decimal dayHoursAlready, bool weekSubmitted, int? departmentId = null)
     {
         if (hours <= 0) return "Enter the hours to log.";
         if (hours > MaxEntryHours) return $"One entry can't be over {MaxEntryHours:0} hours.";
         if (decimal.Round(hours * 4) != hours * 4) return "Log hours in quarter-hour steps (0.25).";
         if (date.Date > today.Date) return "You can't log time for a future date.";
         if (workType == "Project" && projectId == null) return "Project work needs a project.";
-        if (workType != "Project" && !TaskCodes.NonProjectWorkTypes.Contains(workType))
+        if (workType == TaskCodes.DepartmentSupport && departmentId == null) return "Department support needs a department.";
+        if (workType != "Project" && workType != TaskCodes.DepartmentSupport && !TaskCodes.NonProjectWorkTypes.Contains(workType))
             return "Choose Admin, Training, Reporting or Other for a task without a project.";
         if (weekSubmitted) return "That week's timesheet is submitted. Reopen it on the Timesheets page before logging more time.";
         if (dayHoursAlready + hours > MaxDayHours)

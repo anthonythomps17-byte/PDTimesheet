@@ -10,7 +10,8 @@
 const mdState = {
   data: null,          // /api/tasks/my
   lookups: null,       // /api/tasks/lookups (people only for managers)
-  openId: null,        // task whose detail panel is open
+  openId: null,        // task whose popup is open
+  tab: "details",      // the popup's tab
   detail: null,        // /api/tasks/{id}
   view: "mine",        // mine | assigned
   assigned: null,      // /api/tasks/assigned-by-me
@@ -61,8 +62,8 @@ const MD_SECTIONS = [
   { key: "overdue", label: "Overdue",   tone: "red" },
   { key: "today",   label: "Today",     tone: "blue" },
   { key: "week",    label: "This week", tone: "slate" },
-  { key: "later",   label: "Later",     tone: "slate", collapsed: true },
-  { key: "noDate",  label: "No date",   tone: "slate", collapsed: true },
+  { key: "later",   label: "Later",     tone: "slate" },
+  { key: "noDate",  label: "No date",   tone: "slate" },
   { key: "blocked", label: "Blocked",   tone: "amber" }
 ];
 
@@ -118,6 +119,33 @@ function mdProjectOptions(selected) {
     `<option value="${p.projectId}" ${String(p.projectId) === String(selected ?? "") ? "selected" : ""}>${mdEsc(p.name)}</option>`).join("");
 }
 
+// One "For" list: open projects, then departments (whose hours go to Department support).
+// Values are "p:12" / "d:3"; mdForValue reads them back.
+function mdForOptions(projectId, departmentId) {
+  const projects = mdState.lookups?.projects || [];
+  const depts = mdState.lookups?.departments || [];
+  const sel = v => v ? "selected" : "";
+  return `<option value="">No project or department</option>
+    ${projects.length ? `<optgroup label="Projects">${projects.map(p =>
+      `<option value="p:${p.projectId}" ${sel(String(p.projectId) === String(projectId ?? ""))}>${mdEsc(p.name)}</option>`).join("")}</optgroup>` : ""}
+    ${depts.length ? `<optgroup label="Departments (department support)">${depts.map(d =>
+      `<option value="d:${d.departmentId}" ${sel(String(d.departmentId) === String(departmentId ?? ""))}>${mdEsc(d.name)}</option>`).join("")}</optgroup>` : ""}`;
+}
+
+function mdForValue(v) {
+  const [kind, id] = String(v || "").split(":");
+  return { projectId: kind === "p" ? Number(id) : null, departmentId: kind === "d" ? Number(id) : null };
+}
+
+// The phase list follows the "For" pick: only a project has phases
+function mdSyncPhase(form) {
+  const phase = form?.phaseId;
+  if (!phase || !form.elements.for) return;
+  const { projectId } = mdForValue(form.elements.for.value);
+  phase.innerHTML = mdPhaseOptions(projectId, null);
+  phase.disabled = !projectId;
+}
+
 function mdPhaseOptions(projectId, selected) {
   const phases = (mdState.lookups?.phases || []).filter(p => String(p.projectId) === String(projectId ?? ""));
   return `<option value="">No phase</option>` + phases.map(p =>
@@ -130,6 +158,8 @@ function mdRow(t) {
   const isOpen = t.status !== "Done" && t.status !== "Cancelled";
   const project = t.projectName
     ? `<span class="md-chip md-chip-project">${mdEsc(t.projectName)}${t.phaseName ? ` · ${mdEsc(t.phaseName)}` : ""}</span>`
+    : t.departmentName
+      ? `<span class="md-chip md-chip-dept" title="Hours go to Department support">Dept: ${mdEsc(t.departmentName)}</span>`
     : t.projectHint && t.canEdit
       ? `<label class="md-chip md-chip-pick" title="#${mdEsc(t.projectHint)} didn't match exactly one project">
            Pick a project for #${mdEsc(t.projectHint)}
@@ -161,29 +191,27 @@ function mdRow(t) {
       ? `<div class="md-status-btns"><span class="md-done-when">Done ${t.completedAt ? mdWhen(t.completedAt) : ""}</span>${t.canEdit ? `<button type="button" class="md-status-btn" data-md-status="ToDo" data-id="${t.id}">Reopen</button>` : ""}</div>`
       : "";
 
+  const note = (t.notes || "").trim().split(/\r?\n/).find(l => l.trim());
+
   return `
     <div class="md-row ${t.overdue ? "md-row-overdue" : ""} ${answer ? "md-row-ask" : ""} md-row-${t.status}" data-md-row="${t.id}">
       <div class="md-row-main">
-        <button type="button" class="md-title" data-md-open="${t.id}" aria-expanded="${mdState.openId === t.id}">${mdEsc(t.title)}</button>
+        <button type="button" class="md-title" data-md-open="${t.id}" aria-haspopup="dialog">${mdEsc(t.title)}</button>
         <div class="md-meta">${project}${due}${hours}${source}${pushed}${comments}</div>
-        ${t.status === "Blocked" && t.blockedReason ? `<div class="md-blocked-reason">Blocked: ${mdEsc(t.blockedReason)}</div>` : ""}
+        ${t.status === "Blocked" && t.blockedReason ? `<div class="md-blocked-reason">Blocked: ${mdEsc(t.blockedReason)}</div>`
+          : note ? `<div class="md-note-line" title="${mdEsc(t.notes)}">${mdEsc(note)}</div>` : ""}
         ${answer}
       </div>
       ${buttons}
-    </div>
-    ${mdState.openId === t.id ? `<div class="md-detail" id="mdDetail">${mdDetailHtml()}</div>` : ""}`;
+    </div>`;
 }
 
+// Every section is open; empty ones are left out apart from Today and This week
 function mdSection(s, list) {
+  if (!list.length && s.key !== "today" && s.key !== "week") return "";
   const body = list.length ? list.map(mdRow).join("") : `<div class="md-empty">Nothing here.</div>`;
-  const head = `<span class="md-sec-title">${s.label}</span><span class="md-count">${list.length}</span>`;
-  if (s.collapsed) {
-    const open = list.some(t => t.id === mdState.openId) || mdState[`open_${s.key}`];
-    return `<details class="md-section md-tone-${s.tone}" data-md-sec="${s.key}" ${open ? "open" : ""}>
-      <summary class="md-sec-head">${head}</summary>${body}</details>`;
-  }
-  if (!list.length && (s.key === "overdue" || s.key === "blocked")) return "";
-  return `<section class="md-section md-tone-${s.tone}"><div class="md-sec-head">${head}</div>${body}</section>`;
+  return `<section class="md-section md-tone-${s.tone}">
+    <div class="md-sec-head"><span class="md-sec-title">${s.label}</span><span class="md-count">${list.length}</span></div>${body}</section>`;
 }
 
 function mdRender() {
@@ -215,7 +243,7 @@ function mdRender() {
 
   host.innerHTML = (total === 0 ? `<div class="card md-empty-all">No open tasks. Add one above — it's due today unless you say otherwise.</div>` : "")
     + MD_SECTIONS.map(s => mdSection(s, sec[s.key] || [])).join("")
-    + (done.length ? `<details class="md-section md-tone-green" data-md-sec="done" ${mdState.open_done || done.some(t => t.id === mdState.openId) ? "open" : ""}>
+    + (done.length ? `<details class="md-section md-tone-green" data-md-sec="done" ${mdState.open_done ? "open" : ""}>
         <summary class="md-sec-head"><span class="md-sec-title">Done (last 7 days)</span><span class="md-count">${done.length}</span></summary>
         ${done.map(mdRow).join("")}</details>` : "");
 }
@@ -231,18 +259,18 @@ function mdAssignedHtml() {
   const rows = a.tasks.map(({ task: t, latestComment }) => `
     <div class="md-row ${t.overdue ? "md-row-overdue" : ""} ${t.accepted === false ? "md-row-pushed" : ""}">
       <div class="md-row-main">
-        <button type="button" class="md-title" data-md-open="${t.id}" aria-expanded="${mdState.openId === t.id}">${mdEsc(t.title)}</button>
+        <button type="button" class="md-title" data-md-open="${t.id}" aria-haspopup="dialog">${mdEsc(t.title)}</button>
         <div class="md-meta">
           <span class="md-chip md-chip-person">${mdEsc(t.assigneeName || "")}</span>
           ${state(t)}
-          ${t.projectName ? `<span class="md-chip md-chip-project">${mdEsc(t.projectName)}</span>` : ""}
+          ${t.projectName ? `<span class="md-chip md-chip-project">${mdEsc(t.projectName)}</span>`
+            : t.departmentName ? `<span class="md-chip md-chip-dept">Dept: ${mdEsc(t.departmentName)}</span>` : ""}
           ${t.dueDate ? `<span class="md-chip ${t.overdue ? "md-chip-overdue" : ""}">${t.overdue ? "Overdue · " : ""}${mdDueText(t)}</span>` : ""}
           <span class="md-chip">${mdEsc(MD_STATUSES.find(s => s.key === t.status)?.label || t.status)}</span>
         </div>
         ${latestComment ? `<div class="md-latest">“${mdEsc(latestComment)}”</div>` : ""}
       </div>
-    </div>
-    ${mdState.openId === t.id ? `<div class="md-detail" id="mdDetail">${mdDetailHtml()}</div>` : ""}`).join("");
+    </div>`).join("");
   return `
     <section class="md-section md-tone-violet">
       <div class="md-sec-head">
@@ -275,74 +303,146 @@ function mdSize(bytes) {
   return bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
-function mdDetailHtml() {
+// ── Task popup ───────────────────────────────────────────────────────────────
+// Clicking a task opens it over the list: title, status and who gave it at the top, then tabs
+// for Details, Comments, Time and (for emailed tasks) Files. Every tab is drawn at once and
+// hidden, so switching never loses an unsaved edit.
+
+const MD_TABS = [
+  { key: "details",  label: () => "Details" },
+  { key: "comments", label: d => `Comments${d.comments.filter(c => !c.isSystem).length ? ` (${d.comments.filter(c => !c.isSystem).length})` : ""}` },
+  { key: "time",     label: d => `Time (${mdHours(d.task.loggedHours)})` },
+  { key: "files",    label: d => `Files (${d.files?.length || 0})`, show: d => d.task.emailFrom || d.files?.length }
+];
+
+function mdTaskHtml() {
   const d = mdState.detail;
-  if (!d) return `<div class="md-muted">Loading…</div>`;
+  if (!d) return `<div class="md-tm-loading md-muted">Loading…</div>`;
   const t = d.task;
   const ro = t.canEdit ? "" : "disabled";
   const isOpen = t.status !== "Done" && t.status !== "Cancelled";
+  const mine = t.assigneeId === getCurrentUserId();
   const remaining = t.estHours != null ? Number(t.estHours) - Number(t.loggedHours || 0) : null;
+  const tabs = MD_TABS.filter(x => !x.show || x.show(d));
+  if (!tabs.some(x => x.key === mdState.tab)) mdState.tab = "details";
+  const panel = (key, html) => `<div class="md-tm-panel" data-md-panel="${key}" role="tabpanel" ${mdState.tab === key ? "" : "hidden"}>${html}</div>`;
+
+  const where = t.projectName ? `<span class="md-chip md-chip-project">${mdEsc(t.projectName)}${t.phaseName ? ` · ${mdEsc(t.phaseName)}` : ""}</span>`
+    : t.departmentName ? `<span class="md-chip md-chip-dept">Dept: ${mdEsc(t.departmentName)}</span>` : "";
+  const due = t.dueDate ? `<span class="md-chip ${t.overdue ? "md-chip-overdue" : ""}">${t.overdue ? "Overdue · " : "Due "}${mdUk(t.dueDate)}</span>` : `<span class="md-chip">No due date</span>`;
+  const source = !t.sourceLabel ? ""
+    : t.meetingId && hasFeature("Meetings")
+      ? `<a class="md-chip md-chip-source" href="#meetings/${t.meetingId}" data-md-close>${mdEsc(t.sourceLabel)}</a>`
+      : `<span class="md-chip md-chip-source">${mdEsc(t.sourceLabel)}</span>`;
+  const statusBtns = isOpen && t.canEdit
+    ? `<div class="md-status-btns" role="group" aria-label="Status">${MD_STATUSES.map(s =>
+        `<button type="button" class="md-status-btn ${t.status === s.key ? "active md-s-" + s.key : ""}" data-md-status="${s.key}" data-id="${t.id}">${s.label}</button>`).join("")}</div>`
+    : `<div class="md-status-btns"><span class="md-done-when">${t.status === "Done" ? `Done ${t.completedAt ? mdWhen(t.completedAt) : ""}` : "Cancelled"}</span>
+        ${t.canEdit ? `<button type="button" class="md-status-btn" data-md-status="ToDo" data-id="${t.id}">Reopen</button>` : ""}</div>`;
+
+  const assignBox = t.assignedById && t.assignedById !== t.assigneeId ? `<div class="md-assign-box">
+      Given to ${mdEsc(t.assigneeName || "")} by ${mdEsc(t.assignedByName || "")}:
+      <strong>${t.accepted === true ? "accepted" : t.accepted === false ? "pushed back" : "not answered yet"}</strong>
+      ${t.awaitingAnswer && mine ? `<span class="md-actions">
+        <button type="button" class="md-status-btn md-accept" data-md-accept="${t.id}">Accept</button>
+        <button type="button" class="md-status-btn" data-md-pushback="${t.id}">Push back…</button></span>` : ""}
+      ${t.accepted === false && t.assignedById === getCurrentUserId() ? `<div class="md-muted">Change anything and save to send it back to be accepted, or give it to someone else.</div>` : ""}
+    </div>` : "";
+
+  const details = `
+    <form class="md-edit" data-md-edit="${t.id}" autocomplete="off">
+      <label class="md-wide">Title<input name="title" maxlength="200" value="${mdEsc(t.title)}" ${ro} required /></label>
+      <label>For<select name="for" ${ro}>${mdForOptions(t.projectId, t.departmentId)}</select></label>
+      <label>Phase<select name="phaseId" ${ro || (t.projectId ? "" : "disabled")}>${mdPhaseOptions(t.projectId, t.phaseId)}</select></label>
+      <label>Due<input type="date" name="dueDate" value="${t.dueDate || ""}" ${ro} /></label>
+      <label>Estimated hours<input type="number" name="estHours" min="0.25" max="999" step="0.25" value="${t.estHours ?? ""}" ${ro} /></label>
+      ${mdIsManager() && t.canEdit && !t.meetingId && isOpen
+        ? `<label class="md-wide">Assigned to<select name="assigneeId">${mdPeopleOptions(t.assigneeId)}</select></label>`
+        : !mine ? `<label class="md-wide">Assigned to<input value="${mdEsc(t.assigneeName || "")}" disabled /></label>` : ""}
+      <label class="md-wide">Notes<textarea name="notes" rows="6" ${ro}>${mdEsc(t.notes || "")}</textarea></label>
+      ${t.departmentId ? `<div class="md-wide md-muted">Hours logged on this task go on your timesheet as Department support for ${mdEsc(t.departmentName || "")}.</div>` : ""}
+      ${t.canEdit ? `<div class="md-wide md-actions">
+        <button type="submit" class="primary-btn">Save changes</button>
+        ${isOpen ? `<button type="button" class="secondary-btn" data-md-cancel="${t.id}">Cancel task</button>` : ""}
+      </div>` : ""}
+    </form>
+    <div class="md-muted md-created">Added ${mdWhen(t.createdAt)}${t.createdByName ? ` by ${mdEsc(t.createdByName)}` : ""}.</div>`;
+
+  const comments = `
+    ${t.canEdit ? `<form class="md-comment-form" data-md-comment="${t.id}">
+      <textarea name="text" rows="2" maxlength="2000" placeholder="Add a progress note…"></textarea>
+      <button type="submit" class="secondary-btn">Add comment</button>
+    </form>` : ""}
+    <div class="md-comments">
+      ${d.comments.length ? [...d.comments].reverse().map(c => `
+        <div class="md-comment ${c.isSystem ? "md-comment-sys" : ""}">
+          <span class="md-comment-when">${mdWhen(c.createdAt)} · ${mdEsc(c.userName)}</span>
+          <div>${mdEsc(c.text).replace(/\n/g, "<br>")}</div>
+        </div>`).join("") : `<div class="md-muted">No comments yet.</div>`}
+    </div>`;
+
+  const time = `
+    <div class="md-hours-box">
+      <div><span>Estimated</span><strong>${t.estHours != null ? mdHours(t.estHours) : "—"}</strong></div>
+      <div><span>Logged</span><strong>${mdHours(t.loggedHours)}</strong></div>
+      <div><span>Left</span><strong class="${remaining != null && remaining < 0 ? "md-over" : ""}">${remaining != null ? mdHours(remaining) : "—"}</strong></div>
+    </div>
+    ${d.time.length ? `<table class="md-time"><thead><tr><th>Date</th><th>Hours</th><th>Who</th></tr></thead><tbody>${d.time.map(e =>
+      `<tr><td>${mdUk(e.entryDate)}</td><td>${mdHours(e.hours)}</td><td>${mdEsc(e.userName)}</td></tr>`).join("")}</tbody></table>`
+      : `<div class="md-muted">No hours logged yet.</div>`}
+    ${mine ? `<div class="md-actions"><button type="button" class="primary-btn" data-md-log="${t.id}">Log time…</button></div>` : ""}`;
+
+  const files = `<div class="md-email-box">
+      ${t.emailFrom ? `<div>Email from <strong>${mdEsc(t.emailFrom)}</strong>${t.emailDate ? `, ${mdEsc(new Date(t.emailDate).toLocaleString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }))}` : ""}</div>` : ""}
+      ${(d.files || []).map(f => `<button type="button" class="md-file" data-md-file="${mdEsc(f.name)}" data-id="${t.id}">
+        ${f.original ? "✉" : "📎"} ${mdEsc(f.name)} <span>${mdSize(f.size)}</span></button>`).join("") || `<div class="md-muted">No files kept.</div>`}
+    </div>`;
 
   return `
-    <div class="md-detail-grid">
-      <form class="md-edit" data-md-edit="${t.id}">
-        <label class="md-wide">Title<input name="title" maxlength="200" value="${mdEsc(t.title)}" ${ro} required /></label>
-        <label>Project<select name="projectId" data-md-project ${ro}>${mdProjectOptions(t.projectId)}</select></label>
-        <label>Phase<select name="phaseId" ${ro}>${mdPhaseOptions(t.projectId, t.phaseId)}</select></label>
-        <label>Due<input type="date" name="dueDate" value="${t.dueDate || ""}" ${ro} /></label>
-        <label>Estimated hours<input type="number" name="estHours" min="0.25" max="999" step="0.25" value="${t.estHours ?? ""}" ${ro} /></label>
-        ${mdIsManager() && t.canEdit && !t.meetingId && isOpen
-          ? `<label>Assigned to<select name="assigneeId">${mdPeopleOptions(t.assigneeId)}</select></label>`
-          : t.assigneeId !== getCurrentUserId() ? `<label>Assigned to<input value="${mdEsc(t.assigneeName || "")}" disabled /></label>` : ""}
-        <label class="md-wide">Notes<textarea name="notes" rows="3" ${ro}>${mdEsc(t.notes || "")}</textarea></label>
-        ${t.canEdit ? `<div class="md-wide md-actions">
-          <button type="submit" class="primary-btn">Save changes</button>
-          ${isOpen ? `<button type="button" class="secondary-btn" data-md-cancel="${t.id}">Cancel task</button>` : ""}
-          ${t.status === "Cancelled" ? `<button type="button" class="secondary-btn" data-md-status="ToDo" data-id="${t.id}">Reopen</button>` : ""}
-          <button type="button" class="secondary-btn" data-md-close>Close</button>
-        </div>` : `<div class="md-wide md-actions"><button type="button" class="secondary-btn" data-md-close>Close</button></div>`}
-      </form>
-
-      <div class="md-side">
-        <div class="md-hours-box">
-          <div><span>Estimated</span><strong>${t.estHours != null ? mdHours(t.estHours) : "—"}</strong></div>
-          <div><span>Logged</span><strong>${mdHours(t.loggedHours)}</strong></div>
-          <div><span>Left</span><strong class="${remaining != null && remaining < 0 ? "md-over" : ""}">${remaining != null ? mdHours(remaining) : "—"}</strong></div>
-        </div>
-        ${d.time.length ? `<table class="md-time"><tbody>${d.time.map(e =>
-          `<tr><td>${mdUk(e.entryDate)}</td><td>${mdHours(e.hours)}</td><td>${mdEsc(e.userName)}</td></tr>`).join("")}</tbody></table>` : ""}
-        ${t.assigneeId === getCurrentUserId() ? `<button type="button" class="secondary-btn" data-md-log="${t.id}">Log time…</button>` : ""}
-
-        ${t.assignedById && t.assignedById !== t.assigneeId ? `<div class="md-assign-box">
-          Given to ${mdEsc(t.assigneeName || "")} by ${mdEsc(t.assignedByName || "")}:
-          <strong>${t.accepted === true ? "accepted" : t.accepted === false ? "pushed back" : "not answered yet"}</strong>
-          ${t.awaitingAnswer && t.assigneeId === getCurrentUserId() ? `<div class="md-actions">
-            <button type="button" class="md-status-btn md-accept" data-md-accept="${t.id}">Accept</button>
-            <button type="button" class="md-status-btn" data-md-pushback="${t.id}">Push back…</button></div>` : ""}
-          ${t.accepted === false && t.assignedById === getCurrentUserId() ? `<div class="md-muted">Change anything and save to send it back to be accepted, or give it to someone else.</div>` : ""}
-        </div>` : ""}
-
-        ${t.emailFrom || d.files?.length ? `<div class="md-email-box">
-          ${t.emailFrom ? `<div>Email from <strong>${mdEsc(t.emailFrom)}</strong>${t.emailDate ? `, ${mdEsc(new Date(t.emailDate).toLocaleString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }))}` : ""}</div>` : ""}
-          ${(d.files || []).map(f => `<button type="button" class="md-file" data-md-file="${mdEsc(f.name)}" data-id="${t.id}">
-            ${f.original ? "✉" : "📎"} ${mdEsc(f.name)} <span>${mdSize(f.size)}</span></button>`).join("")}
-        </div>` : ""}
-
-        <div class="md-comments">
-          <strong>Comments and history</strong>
-          ${d.comments.length ? d.comments.map(c => `
-            <div class="md-comment ${c.isSystem ? "md-comment-sys" : ""}">
-              <span class="md-comment-when">${mdWhen(c.createdAt)} · ${mdEsc(c.userName)}</span>
-              <div>${mdEsc(c.text).replace(/\n/g, "<br>")}</div>
-            </div>`).join("") : `<div class="md-muted">None yet.</div>`}
-          ${t.canEdit ? `<form class="md-comment-form" data-md-comment="${t.id}">
-            <textarea name="text" rows="2" maxlength="2000" placeholder="Add a progress note…"></textarea>
-            <button type="submit" class="secondary-btn">Add comment</button>
-          </form>` : ""}
-        </div>
+    <header class="md-tm-head">
+      <div class="md-tm-titles">
+        <h3 id="mdTaskTitle">${mdEsc(t.title)}</h3>
+        <div class="md-meta">${where}${due}${source}</div>
       </div>
-    </div>
-    <div class="md-muted md-created">Added ${mdWhen(t.createdAt)}${t.createdByName ? ` by ${mdEsc(t.createdByName)}` : ""}.</div>`;
+      <button type="button" class="md-tm-x" data-md-close aria-label="Close">×</button>
+    </header>
+    <div class="md-tm-bar">${statusBtns}</div>
+    ${t.status === "Blocked" && t.blockedReason ? `<div class="md-blocked-reason">Blocked: ${mdEsc(t.blockedReason)}</div>` : ""}
+    ${assignBox}
+    <nav class="md-tm-tabs" role="tablist">${tabs.map(x =>
+      `<button type="button" role="tab" class="md-tm-tab ${mdState.tab === x.key ? "active" : ""}" aria-selected="${mdState.tab === x.key}" data-md-tab="${x.key}">${x.label(d)}</button>`).join("")}</nav>
+    <div class="md-tm-body">
+      ${panel("details", details)}${panel("comments", comments)}${panel("time", time)}${tabs.some(x => x.key === "files") ? panel("files", files) : ""}
+    </div>`;
+}
+
+// The popup sits inside the My Day page, so the page's own click / submit / change handlers drive it
+function mdShowTask() {
+  let el = document.getElementById("mdTaskModal");
+  if (!mdState.openId) { el?.remove(); return; }
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "mdTaskModal";
+    el.className = "md-modal-backdrop md-task-backdrop";
+    el.innerHTML = `<div class="md-modal md-task-modal" role="dialog" aria-modal="true" aria-labelledby="mdTaskTitle"></div>`;
+    document.getElementById("myDayContent").appendChild(el);
+  }
+  el.querySelector(".md-task-modal").innerHTML = mdTaskHtml();
+}
+
+async function mdOpenTask(id) {
+  mdState.openId = id;
+  mdState.detail = null;
+  mdState.tab = "details";
+  mdShowTask();
+  await mdLoadDetail(id);
+  document.querySelector("#mdTaskModal .md-tm-x")?.focus();
+}
+
+function mdCloseTask() {
+  mdState.openId = null;
+  mdState.detail = null;
+  document.getElementById("mdTaskModal")?.remove();
 }
 
 // ── Modal (blocked reason, log hours) ────────────────────────────────────────
@@ -426,8 +526,8 @@ function mdEmailCard(em) {
     <p class="md-muted">${em.from ? `From ${mdEsc(em.from)}` : "Sender unknown"}${received ? ` · ${mdEsc(received)}` : ""}</p>
     <form id="mdEmailForm" class="md-edit md-email-form" autocomplete="off">
       <label class="md-wide">Title<input name="title" maxlength="200" value="${mdEsc(em.title)}" required /></label>
-      <label>Project<select name="projectId">${mdProjectOptions(null)}</select></label>
-      <label>Phase<select name="phaseId">${mdPhaseOptions(null, null)}</select></label>
+      <label>For<select name="for">${mdForOptions(null, null)}</select></label>
+      <label>Phase<select name="phaseId" disabled>${mdPhaseOptions(null, null)}</select></label>
       <label>Due<input type="date" name="dueDate" value="${mdEsc(em.dueDate || mdYmd(new Date()))}" /></label>
       <label>Estimated hours<input type="number" name="estHours" min="0.25" max="999" step="0.25" /></label>
       ${mdIsManager() ? `<label class="md-wide">Assign to<select name="assigneeId">${mdPeopleOptions(getCurrentUserId())}</select></label>` : ""}
@@ -442,7 +542,7 @@ function mdEmailCard(em) {
   m.querySelector("[data-md-email-cancel]").addEventListener("click", () => { discard(); mdCloseModal(); });
   m.addEventListener("click", e => { if (e.target === m) discard(); });
   m.addEventListener("change", e => {
-    if (e.target.name === "projectId") e.target.form.phaseId.innerHTML = mdPhaseOptions(e.target.value || null, null);
+    if (e.target.name === "for") mdSyncPhase(e.target.form);
   });
   m.querySelector("#mdEmailForm").addEventListener("submit", async e => {
     e.preventDefault();
@@ -454,7 +554,7 @@ function mdEmailCard(em) {
         method: "POST",
         body: JSON.stringify({
           title: f.elements.title.value,
-          projectId: f.projectId.value ? Number(f.projectId.value) : null,
+          ...mdForValue(f.elements.for.value),
           phaseId: f.phaseId.value ? Number(f.phaseId.value) : null,
           dueDate: f.dueDate.value || null,
           estHours: f.estHours.value ? Number(f.estHours.value) : null,
@@ -527,12 +627,13 @@ function mdAskLogTime(task, afterDone) {
   const hours = task.loggedHours > 0 ? (remaining > 0 ? remaining : "") : (task.estHours ?? "");
   const workTypes = mdState.lookups?.nonProjectWorkTypes || ["Admin", "Training", "Reporting", "Other"];
   const m = mdModal(`
-    <h3>${task.projectName ? `Log hours against ${mdEsc(task.projectName)}?` : "Log hours to your timesheet?"}</h3>
+    <h3>${task.projectName ? `Log hours against ${mdEsc(task.projectName)}?`
+      : task.departmentName ? `Log hours to department support for ${mdEsc(task.departmentName)}?` : "Log hours to your timesheet?"}</h3>
     <p class="md-muted">${mdEsc(task.title)}${task.loggedHours > 0 ? ` · ${mdHours(task.loggedHours)} logged so far` : ""}</p>
     <form id="mdLogForm" class="md-log-form">
       <label>Hours<input type="number" name="hours" min="0.25" max="15" step="0.25" value="${hours}" required /></label>
       <label>Date<input type="date" name="date" value="${mdYmd(new Date())}" max="${mdYmd(new Date())}" required /></label>
-      ${task.projectId ? "" : `<label>Work type<select name="workType">${workTypes.map(w => `<option ${w === "Other" ? "selected" : ""}>${w}</option>`).join("")}</select></label>`}
+      ${task.projectId || task.departmentId ? "" : `<label>Work type<select name="workType">${workTypes.map(w => `<option ${w === "Other" ? "selected" : ""}>${w}</option>`).join("")}</select></label>`}
       <div class="md-log-msg form-message"></div>
       <div class="md-actions">
         <button type="submit" class="primary-btn">Log hours</button>
@@ -565,7 +666,7 @@ function mdAskLogTime(task, afterDone) {
 async function mdRefresh() {
   try {
     mdState.data = await apiRequest("/api/tasks/my");
-    if (mdState.openId) await mdLoadDetail(mdState.openId, false);
+    if (mdState.openId) await mdLoadDetail(mdState.openId);
     if (mdState.view === "assigned") { await mdLoadAssigned(); return; }
     mdRender();
   } catch (e) {
@@ -573,15 +674,15 @@ async function mdRefresh() {
   }
 }
 
-async function mdLoadDetail(id, render = true) {
+async function mdLoadDetail(id) {
   try {
     mdState.detail = await apiRequest(`/api/tasks/${id}`);
   } catch (e) {
-    mdState.openId = null;
-    mdState.detail = null;
+    mdCloseTask();
     showToast(e.message, "error");
+    return;
   }
-  if (render) mdRender();
+  if (mdState.openId === id) mdShowTask();
 }
 
 async function mdSetStatus(id, status, reason = null) {
@@ -638,7 +739,7 @@ function mdBind() {
           method: "POST",
           body: JSON.stringify({
             title: form.elements.title.value,
-            projectId: form.projectId.value ? Number(form.projectId.value) : null,
+            ...mdForValue(form.elements.for.value),
             phaseId: form.phaseId.value ? Number(form.phaseId.value) : null,
             dueDate: form.dueDate.value || null,
             estHours: form.estHours.value ? Number(form.estHours.value) : null,
@@ -648,7 +749,7 @@ function mdBind() {
         });
         form.reset();
         form.dueDate.value = mdYmd(new Date());
-        form.phaseId.innerHTML = mdPhaseOptions(null, null);
+        mdSyncPhase(form);
         form.classList.add("hidden");
         showToast(res.message, "success");
         await mdRefresh();
@@ -660,7 +761,7 @@ function mdBind() {
       const id = Number(form.dataset.mdEdit);
       const body = {
         title: form.elements.title.value,
-        projectId: form.projectId.value ? Number(form.projectId.value) : null,
+        ...mdForValue(form.elements.for.value),
         phaseId: form.phaseId.value ? Number(form.phaseId.value) : null,
         dueDate: form.dueDate.value || null,
         estHours: form.estHours.value ? Number(form.estHours.value) : null,
@@ -683,13 +784,23 @@ function mdBind() {
   });
 
   page.addEventListener("click", async e => {
-    const el = e.target.closest("button");
+    if (e.target.id === "mdTaskModal") { mdCloseTask(); return; }   // the backdrop
+    const el = e.target.closest("button, a[data-md-close]");
     if (!el) return;
+
+    if (el.dataset.mdTab) {
+      mdState.tab = el.dataset.mdTab;
+      document.querySelectorAll("#mdTaskModal [data-md-tab]").forEach(b => {
+        b.classList.toggle("active", b === el);
+        b.setAttribute("aria-selected", b === el);
+      });
+      document.querySelectorAll("#mdTaskModal [data-md-panel]").forEach(p => { p.hidden = p.dataset.mdPanel !== mdState.tab; });
+      return;
+    }
 
     if (el.dataset.mdView) {
       mdState.view = el.dataset.mdView;
-      mdState.openId = null;
-      mdState.detail = null;
+      mdCloseTask();
       if (mdState.view === "assigned") { mdState.assigned = null; mdRender(); await mdLoadAssigned(); }
       else mdRender();
       return;
@@ -734,18 +845,11 @@ function mdBind() {
       return;
     }
     if (el.dataset.mdOpen) {
-      const id = Number(el.dataset.mdOpen);
-      if (mdState.openId === id) { mdState.openId = null; mdState.detail = null; mdRender(); return; }
-      mdState.openId = id;
-      mdState.detail = null;
-      mdRender();
-      await mdLoadDetail(id);
+      await mdOpenTask(Number(el.dataset.mdOpen));
       return;
     }
     if (el.dataset.mdClose !== undefined) {
-      mdState.openId = null;
-      mdState.detail = null;
-      mdRender();
+      mdCloseTask();
       return;
     }
     if (el.dataset.mdCancel) {
@@ -777,11 +881,8 @@ function mdBind() {
       await mdPatch(Number(el.dataset.mdPick), { projectId: Number(el.value) }, "Project set.");
       return;
     }
-    // A project change refreshes that form's phase list
-    if (el.name === "projectId") {
-      const phase = el.form?.phaseId;
-      if (phase) phase.innerHTML = mdPhaseOptions(el.value || null, null);
-    }
+    // Picking a project or department refreshes that form's phase list
+    if (el.name === "for") mdSyncPhase(el.form);
   });
 
   // Remember which collapsed sections are open across refreshes
@@ -791,7 +892,9 @@ function mdBind() {
   }, true);
 
   document.addEventListener("keydown", e => {
-    if (e.key === "Escape" && document.getElementById("mdModal")) mdCloseModal();
+    if (e.key !== "Escape") return;
+    if (document.getElementById("mdModal")) mdCloseModal();
+    else if (document.getElementById("mdTaskModal")) mdCloseTask();
   });
 }
 
@@ -818,8 +921,8 @@ const myDayModule = {
             <span class="hidden" data-feature="EmailCapture"><br>Drag an email from Outlook anywhere onto this page to make it a task. Can't drag? Save the email to your desktop and drop the file.</span></p>
           <form id="mdFullForm" class="md-edit hidden" autocomplete="off">
             <label class="md-wide">Title<input name="title" maxlength="200" required /></label>
-            <label>Project<select name="projectId"></select></label>
-            <label>Phase<select name="phaseId"></select></label>
+            <label>For<select name="for"></select></label>
+            <label>Phase<select name="phaseId" disabled></select></label>
             <label>Due<input type="date" name="dueDate" /></label>
             <label>Estimated hours<input type="number" name="estHours" min="0.25" max="999" step="0.25" /></label>
             <label class="md-wide hidden" id="mdAssignLabel">Assign to<select name="assigneeId" disabled></select></label>
@@ -846,9 +949,11 @@ const myDayModule = {
     }
 
     const full = document.getElementById("mdFullForm");
-    const keepProject = full.projectId.value;
-    full.projectId.innerHTML = mdProjectOptions(keepProject);
-    full.phaseId.innerHTML = mdPhaseOptions(keepProject || null, full.phaseId.value);
+    const keepFor = full.elements.for.value;
+    full.elements.for.innerHTML = mdForOptions(mdForValue(keepFor).projectId, mdForValue(keepFor).departmentId);
+    const keepPhase = full.phaseId.value;
+    mdSyncPhase(full);
+    full.phaseId.value = keepPhase;
     if (!full.dueDate.value) full.dueDate.value = mdYmd(new Date());
     // Managers can give a new task to someone else; the field is left out for everyone else
     const assign = full.assigneeId;
@@ -856,9 +961,9 @@ const myDayModule = {
     assign.disabled = !mdIsManager();
     if (mdIsManager()) assign.innerHTML = mdPeopleOptions(assign.value || getCurrentUserId());
 
-    if (mdState.openId) await mdLoadDetail(mdState.openId, false);
-    if (mdState.view === "assigned") { await mdLoadAssigned(); return; }
-    mdRender();
+    if (mdState.view === "assigned") await mdLoadAssigned();
+    else mdRender();
+    if (mdState.openId) await mdLoadDetail(mdState.openId);
   }
 };
 
