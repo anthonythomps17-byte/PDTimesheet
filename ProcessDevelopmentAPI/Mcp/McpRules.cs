@@ -56,10 +56,74 @@ public static class McpText
 {
     static readonly CultureInfo Uk = CultureInfo.GetCultureInfo("en-GB");
 
+    // Every tool description starts with this, so Claude doesn't mix these up with Google or other task tools
+    public const string Intro = "Work data in the NGF Process Development (PD) platform. ";
+
     public const string Scope =
         "Returns only titles, dates, hours, statuses and names - never costs, supplier rates or holiday data.";
 
+    public const string CostScope =
+        "The only PD tool that returns money. Labour cost is only ever totalled per project or month, never per person; " +
+        "no individual rates and no holiday data.";
+
     public static string Day(DateTime d) => d.ToString("ddd d MMM", Uk);
+
+    public static string Money(decimal amount) => (amount < 0 ? "-£" : "£") + Math.Abs(amount).ToString("#,##0", Uk);
+
+    public static string Share(decimal part, decimal total) =>
+        total == 0 ? "0%" : Math.Round(part / total * 100, 0, MidpointRounding.AwayFromZero).ToString("0", Uk) + "%";
+
+    // A date as typed, for a range: 2026-10-01, 01/10/2026, today, yesterday, mon (the latest one, not the next)
+    public static bool TryPastDate(string? text, DateTime today, out DateTime? date)
+    {
+        date = null;
+        var s = (text ?? "").Trim().TrimStart('@');
+        if (s.Length == 0) return true;
+        if (s.Equals("yesterday", StringComparison.OrdinalIgnoreCase))
+        {
+            date = today.AddDays(-1);
+            return true;
+        }
+        if (!TryDue(s, today, out date) || date == null) return false;
+        if (date > today && !s.Contains('/') && !s.Contains('-')) date = date.Value.AddDays(-7);
+        return true;
+    }
+
+    // "October 2026", "Oct 2026", "2026-10", "10/2026", "october" (this year) → the 1st of that month
+    public static bool TryMonth(string? text, DateTime today, out DateTime first)
+    {
+        first = new DateTime(today.Year, today.Month, 1);
+        var s = (text ?? "").Trim();
+        if (s.Length == 0 || s.Equals("this month", StringComparison.OrdinalIgnoreCase)) return true;
+        if (s.Equals("last month", StringComparison.OrdinalIgnoreCase)) { first = first.AddMonths(-1); return true; }
+        if (DateTime.TryParseExact(s, new[] { "MMMM yyyy", "MMM yyyy", "yyyy-MM", "MM/yyyy", "M/yyyy" }, Uk, DateTimeStyles.None, out var d))
+        {
+            first = new DateTime(d.Year, d.Month, 1);
+            return true;
+        }
+        if (DateTime.TryParseExact(s, new[] { "MMMM", "MMM" }, Uk, DateTimeStyles.None, out var m))
+        {
+            first = new DateTime(today.Year, m.Month, 1);
+            return true;
+        }
+        return false;
+    }
+
+    // The working day before today: Friday on a Monday
+    public static DateTime PreviousWorkingDay(DateTime today) => today.DayOfWeek switch
+    {
+        DayOfWeek.Monday => today.AddDays(-3),
+        DayOfWeek.Sunday => today.AddDays(-2),
+        _ => today.AddDays(-1)
+    };
+
+    public static string WeekLabel(DateTime d)
+    {
+        var monday = d.Date.AddDays(-(((int)d.DayOfWeek + 6) % 7));
+        return "w/c " + monday.ToString("d MMM yyyy", Uk);
+    }
+
+    public static string MonthLabel(DateTime d) => d.ToString("MMM yyyy", Uk);
 
     // A due date as typed: 2026-10-30, 30/10/2026, 30/10, today, tomorrow, fri, nodate
     public static bool TryDue(string? text, DateTime today, out DateTime? due)
@@ -92,5 +156,55 @@ public static class McpText
         if (logged > 0) parts.Add($"{Hours(logged)} logged");
         parts.Add(status == TaskCodes.Blocked && blockedReason != null ? $"Blocked: {blockedReason}" : status);
         return string.Join(" | ", parts);
+    }
+}
+
+// One timesheet entry or cost line, ready to total by any of its dimensions
+public record RollupItem(DateTime Date, decimal Value, IReadOnlyDictionary<string, string> Labels);
+public record RollupRow(string Label, decimal Value);
+
+public static class Rollup
+{
+    public const string Week = "week", Month = "month";
+
+    // "project, month" → [project, month]; at most two, each one of the allowed names
+    public static bool TryDimensions(string? text, string[] allowed, string fallback, out List<string> dims, out string? error)
+    {
+        dims = (string.IsNullOrWhiteSpace(text) ? fallback : text)
+            .Split(new[] { ',', '/', '+', '&', ' ' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(d => d.Trim().ToLowerInvariant()).Where(d => d != "and" && d != "by").Distinct().ToList();
+        var bad = dims.Where(d => !allowed.Contains(d)).ToList();
+        error = bad.Count > 0 ? $"Can't group by {string.Join(", ", bad)}. Use {string.Join(", ", allowed)} (or two of them, e.g. \"{allowed[0]}, {Month}\")."
+              : dims.Count > 2 ? "Group by at most two things at once."
+              : null;
+        return error == null;
+    }
+
+    static (string Label, DateTime Sort) Key(RollupItem item, string dim) => dim switch
+    {
+        Week  => (McpText.WeekLabel(item.Date), item.Date.Date.AddDays(-(((int)item.Date.DayOfWeek + 6) % 7))),
+        Month => (McpText.MonthLabel(item.Date), new DateTime(item.Date.Year, item.Date.Month, 1)),
+        _     => (item.Labels.GetValueOrDefault(dim) ?? "-", DateTime.MinValue)
+    };
+
+    // Totals per group, labelled "A | B". Weeks and months run in date order; anything else
+    // runs biggest first, and the second level sorts the same way inside the first.
+    public static List<RollupRow> Group(IEnumerable<RollupItem> items, IReadOnlyList<string> dims)
+    {
+        var list = items.ToList();
+        IEnumerable<(string Label, DateTime Sort, decimal Total, List<RollupItem> Items)> Level(List<RollupItem> src, string dim) =>
+            src.GroupBy(i => Key(i, dim).Label)
+               .Select(g => (Label: g.Key, Sort: Key(g.First(), dim).Sort, Total: g.Sum(i => i.Value), Items: g.ToList()))
+               .OrderBy(g => g.Sort)
+               .ThenByDescending(g => dim is Week or Month ? 0 : g.Total)
+               .ThenBy(g => g.Label, StringComparer.OrdinalIgnoreCase);
+
+        var rows = new List<RollupRow>();
+        foreach (var a in Level(list, dims[0]))
+        {
+            if (dims.Count == 1) { rows.Add(new RollupRow(a.Label, a.Total)); continue; }
+            rows.AddRange(Level(a.Items, dims[1]).Select(b => new RollupRow($"{a.Label} | {b.Label}", b.Total)));
+        }
+        return rows;
     }
 }

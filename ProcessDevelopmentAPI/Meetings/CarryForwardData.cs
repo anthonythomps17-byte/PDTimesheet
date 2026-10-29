@@ -24,12 +24,14 @@ public static class CarryForwardData
             .ToDictionary(g => g.Key, g => g.OrderByDescending(c => c.CreatedAt).ThenByDescending(c => c.Id).First().Text);
     }
 
-    // Meeting actions on a project with their meetings and owners, for carry-forward and the Actions tab
-    public static async Task<List<CarriedRow>> ProjectActions(AppDbContext db, FeatureService features, int projectId, bool includeDrafts = false)
+    // Meeting actions on a project with their meetings and owners, for carry-forward and the Actions tab.
+    // With no project and an owner: that person's actions from every meeting (Claude's morning brief).
+    public static async Task<List<CarriedRow>> ProjectActions(AppDbContext db, FeatureService features, int? projectId, bool includeDrafts = false, int? ownerId = null)
     {
         var rows = await db.Tasks.AsNoTracking()
             .Where(t => t.MeetingId != null && t.Status != TaskCodes.Cancelled && (includeDrafts || !t.IsDraft))
-            .Join(db.Meetings.AsNoTracking().Where(m => m.ProjectId == projectId), t => t.MeetingId, m => m.Id, (t, m) => new { t, m })
+            .Where(t => ownerId == null || t.AssigneeId == ownerId)
+            .Join(db.Meetings.AsNoTracking().Where(m => projectId == null || m.ProjectId == projectId), t => t.MeetingId, m => m.Id, (t, m) => new { t, m })
             .ToListAsync();
         var ownerIds = rows.Where(r => r.t.AssigneeId != null).Select(r => r.t.AssigneeId!.Value).Distinct().ToList();
         var names = await db.Users.AsNoTracking().Where(u => ownerIds.Contains(u.UserId)).ToDictionaryAsync(u => u.UserId, u => u.FullName);

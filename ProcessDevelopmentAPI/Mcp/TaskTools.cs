@@ -26,12 +26,12 @@ public static class TaskTools
         return McpText.TaskLine(t.Id, t.Title, v.ProjectName, t.DueDate, t.EstHours, v.LoggedHours, t.Status, DateTime.Today, t.BlockedReason);
     }
 
-    [McpServerTool(Name = "get_my_tasks", ReadOnly = true, Title = "My tasks")]
-    [Description("Lists the caller's open tasks from My Day in the PD platform, grouped as Overdue, Today, This week, Later, No date and Blocked. " +
+    [McpServerTool(Name = "pd_get_my_tasks", ReadOnly = true, Title = "My tasks")]
+    [Description(McpText.Intro + "Lists the caller's open tasks from My Day in the PD platform, grouped as Overdue, Today, This week, Later, No date and Blocked. " +
                  "Each line: #id | title | project | due | estimate | status. " + McpText.Scope)]
     public static Task<string> GetMyTasks(IHttpContextAccessor http, AppDbContext db, FeatureService features, ILoggerFactory logs,
         [Description("overdue, today, week (today and the rest of this week) or all. Leave out for overdue, today and this week.")] string? scope = null) =>
-        McpAccess.Run(http, db, features, Log(logs), "get_my_tasks", FeatureKeys.MyTasks, async c =>
+        McpAccess.Run(http, db, features, Log(logs), "pd_get_my_tasks", FeatureKeys.MyTasks, async c =>
         {
             var today = DateTime.Today;
             var tasks = await db.Tasks.AsNoTracking()
@@ -71,8 +71,8 @@ public static class TaskTools
             return new McpReply(string.Join("\n", lines));
         });
 
-    [McpServerTool(Name = "add_task", Title = "Add a task")]
-    [Description("Adds a task to the caller's My Day. The project can be part of its name; if that matches more than one open project nothing is added " +
+    [McpServerTool(Name = "pd_add_task", Title = "Add a task")]
+    [Description(McpText.Intro + "Adds a task to the caller's My Day. The project can be part of its name; if that matches more than one open project nothing is added " +
                  "and the reply lists them so you can ask which. Due defaults to today. " + McpText.Scope)]
     public static Task<string> AddTask(IHttpContextAccessor http, AppDbContext db, FeatureService features, ILoggerFactory logs,
         [Description("What needs doing")] string title,
@@ -80,7 +80,7 @@ public static class TaskTools
         [Description("Due date: 2026-10-30, 30/10/2026, today, tomorrow, fri, or nodate. Leave out for today.")] string? due = null,
         [Description("Estimated hours, e.g. 1.5")] decimal? estHours = null,
         [Description("Notes")] string? notes = null) =>
-        McpAccess.Run(http, db, features, Log(logs), "add_task", FeatureKeys.MyTasks, async c =>
+        McpAccess.Run(http, db, features, Log(logs), "pd_add_task", FeatureKeys.MyTasks, async c =>
         {
             int? projectId = null;
             if (!string.IsNullOrWhiteSpace(project))
@@ -106,15 +106,15 @@ public static class TaskTools
             return new McpReply($"Added {await Line(db, task!, c)}");
         });
 
-    [McpServerTool(Name = "update_task", Title = "Update a task")]
-    [Description("Changes one of the caller's tasks: its status, its due date, and/or adds a comment. For status Blocked the comment is the reason. " +
+    [McpServerTool(Name = "pd_update_task", Title = "Update a task")]
+    [Description(McpText.Intro + "Changes one of the caller's tasks: its status, its due date, and/or adds a comment. For status Blocked the comment is the reason. " +
                  "Returns the task's updated line. " + McpText.Scope)]
     public static Task<string> UpdateTask(IHttpContextAccessor http, AppDbContext db, FeatureService features, ILoggerFactory logs,
         [Description("The task number, e.g. 142 for #142")] int taskId,
         [Description("ToDo, InProgress, Blocked, Done or Cancelled")] string? status = null,
         [Description("New due date: 2026-10-30, 30/10/2026, today, tomorrow, fri, or nodate to clear it")] string? dueDate = null,
         [Description("A progress note; for Blocked, what it's blocked by")] string? comment = null) =>
-        McpAccess.Run(http, db, features, Log(logs), "update_task", FeatureKeys.MyTasks, async c =>
+        McpAccess.Run(http, db, features, Log(logs), "pd_update_task", FeatureKeys.MyTasks, async c =>
         {
             if (string.IsNullOrWhiteSpace(status) && string.IsNullOrWhiteSpace(dueDate) && string.IsNullOrWhiteSpace(comment))
                 return McpReply.Fail("Give a status, a due date or a comment.");
@@ -148,8 +148,8 @@ public static class TaskTools
             return new McpReply($"{char.ToUpperInvariant(summary[0])}{summary[1..]}.\n{await Line(db, task, c)}");
         });
 
-    [McpServerTool(Name = "log_time", Title = "Log hours to the timesheet")]
-    [Description("Logs hours against one of the caller's tasks on their PD timesheet (the task's project, or Admin/Training/Reporting/Other for a task " +
+    [McpServerTool(Name = "pd_log_time", Title = "Log hours to the timesheet")]
+    [Description(McpText.Intro + "Logs hours against one of the caller's tasks on their PD timesheet (the task's project, or Admin/Training/Reporting/Other for a task " +
                  "without one). Same rules as the timesheet page: quarter hours, at most 15h per entry, no future dates, not on a submitted week. " +
                  "Returns the timesheet total for that day. " + McpText.Scope)]
     public static Task<string> LogTime(IHttpContextAccessor http, AppDbContext db, FeatureService features, ILoggerFactory logs,
@@ -158,7 +158,7 @@ public static class TaskTools
         [Description("Hours, in quarter hours, e.g. 1.5")] decimal hours,
         [Description("The day worked: 2026-10-28, 28/10/2026, today or a weekday. Leave out for today.")] string? date = null,
         [Description("Only for a task without a project: Admin, Training, Reporting or Other (default Other)")] string? workType = null) =>
-        McpAccess.Run(http, db, features, Log(logs), "log_time", FeatureKeys.MyTasks, async c =>
+        McpAccess.Run(http, db, features, Log(logs), "pd_log_time", FeatureKeys.MyTasks, async c =>
         {
             var task = await db.Tasks.FindAsync(taskId);
             if (task == null || task.IsDraft) return McpReply.Fail("Task not found.");
@@ -172,11 +172,11 @@ public static class TaskTools
             return result.Error != null ? McpReply.Fail(result.Error) : new McpReply(result.Message);
         });
 
-    [McpServerTool(Name = "get_team_summary", ReadOnly = true, Title = "Team summary")]
-    [Description("For managers: per person, tasks completed in the period, open tasks due today, overdue and blocked. " + McpText.Scope)]
+    [McpServerTool(Name = "pd_get_team_summary", ReadOnly = true, Title = "Team summary")]
+    [Description(McpText.Intro + "For managers: per person, tasks completed in the period, open tasks due today, overdue and blocked. " + McpText.Scope)]
     public static Task<string> GetTeamSummary(IHttpContextAccessor http, AppDbContext db, FeatureService features, ILoggerFactory logs,
         [Description("yesterday or week (this week so far). Default yesterday.")] string? period = null) =>
-        McpAccess.Run(http, db, features, Log(logs), "get_team_summary", FeatureKeys.MyTasks, async c =>
+        McpAccess.Run(http, db, features, Log(logs), "pd_get_team_summary", FeatureKeys.MyTasks, async c =>
         {
             if (!c.Manager) return McpReply.Fail("Only managers can see the team summary.", "not a manager");
             var today = DateTime.Today;

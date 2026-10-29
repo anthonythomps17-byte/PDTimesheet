@@ -30,17 +30,24 @@ public static class MeetingTools
         return (null, null, $"\"{text}\" matches {match.Count} projects: {string.Join("; ", names)}. Which one?");
     }
 
-    [McpServerTool(Name = "get_project_actions", ReadOnly = true, Title = "Project actions")]
-    [Description("Lists a project's meeting actions: #id | action | owner | due | status | the meeting it came from. " + McpText.Scope)]
+    [McpServerTool(Name = "pd_get_project_actions", ReadOnly = true, Title = "Project actions")]
+    [Description(McpText.Intro + "Lists a project's meeting actions: #id | action | owner | due | status | the meeting it came from. " +
+                 "Leave the project out for the caller's own actions from every meeting. " + McpText.Scope)]
     public static Task<string> GetProjectActions(IHttpContextAccessor http, AppDbContext db, FeatureService features, ILoggerFactory logs,
-        [Description("Project name or part of it")] string project,
+        [Description("Project name or part of it. Leave out for your own actions across all meetings.")] string? project = null,
         [Description("Only actions not done yet (default true)")] bool openOnly = true) =>
-        McpAccess.Run(http, db, features, Log(logs), "get_project_actions", FeatureKeys.Meetings, async c =>
+        McpAccess.Run(http, db, features, Log(logs), "pd_get_project_actions", FeatureKeys.Meetings, async c =>
         {
-            var (projectId, projectName, problem) = await FindProject(db, project, openOnly: false);
-            if (projectId == null) return McpReply.Fail(problem!);
+            int? projectId = null;
+            var projectName = "Your meeting actions";
+            if (!string.IsNullOrWhiteSpace(project))
+            {
+                (projectId, var name, var problem) = await FindProject(db, project, openOnly: false);
+                if (projectId == null) return McpReply.Fail(problem!);
+                projectName = name!;
+            }
             var today = DateTime.Today;
-            var rows = (await CarryForwardData.ProjectActions(db, features, projectId.Value))
+            var rows = (await CarryForwardData.ProjectActions(db, features, projectId, ownerId: projectId == null ? c.UserId : null))
                 .Where(r => !openOnly || TaskCodes.IsOpen(r.Status)).ToList();
             if (rows.Count == 0) return new McpReply($"{projectName}: no {(openOnly ? "open " : "")}meeting actions.");
             var lines = rows.Select(r => string.Join(" | ",
@@ -51,8 +58,8 @@ public static class MeetingTools
             return new McpReply($"{projectName} ({rows.Count}):\n{string.Join("\n", lines)}");
         });
 
-    [McpServerTool(Name = "create_meeting_draft", Title = "Draft a meeting")]
-    [Description("Creates a DRAFT meeting in the PD platform with attendees, minutes (markdown), decisions and actions, and returns a link to review " +
+    [McpServerTool(Name = "pd_create_meeting_draft", Title = "Draft a meeting")]
+    [Description(McpText.Intro + "Creates a DRAFT meeting in the PD platform with attendees, minutes (markdown), decisions and actions, and returns a link to review " +
                  "and issue it in the app. Nothing is sent to anyone and no action reaches My Day until someone issues it there. " +
                  "People are matched to PD users by name; anyone else is recorded as outside PD. " + McpText.Scope)]
     public static Task<string> CreateMeetingDraft(IHttpContextAccessor http, AppDbContext db, FeatureService features, ILoggerFactory logs, IConfiguration config,
@@ -65,7 +72,7 @@ public static class MeetingTools
         [Description("The minutes, in markdown (# headings, - bullets, **bold**)")] string? minutes = null,
         [Description("Decisions made, one per item")] string[]? decisions = null,
         [Description("Actions agreed")] McpActionInput[]? actions = null) =>
-        McpAccess.Run(http, db, features, Log(logs), "create_meeting_draft", FeatureKeys.Meetings, async c =>
+        McpAccess.Run(http, db, features, Log(logs), "pd_create_meeting_draft", FeatureKeys.Meetings, async c =>
         {
             var today = DateTime.Today;
             var notes = new List<string>();

@@ -125,10 +125,11 @@ public static class McpAccess
         }));
     }
 
-    static readonly Dictionary<string, string> FeatureNames = new()
+    public static readonly Dictionary<string, string> FeatureNames = new()
     {
         [FeatureKeys.MyTasks] = "My Tasks",
-        [FeatureKeys.Meetings] = "Meetings"
+        [FeatureKeys.Meetings] = "Meetings",
+        [FeatureKeys.McpCost] = "Claude cost access"
     };
 
     // Every tool goes through here: the caller, the tool's feature, the audit row, and a plain

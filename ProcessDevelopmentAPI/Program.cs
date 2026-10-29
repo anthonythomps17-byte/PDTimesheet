@@ -69,7 +69,9 @@ builder.Services.AddSingleton<AllocatedHoursForWeek>(async (db, userId, weekStar
 // whose X-PD-Key decides the user (McpAccess.UsePdKeyForMcp).
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddMcpServer().WithHttpTransport(o => o.Stateless = true)
-    .WithTools((IEnumerable<Type>)[typeof(TaskTools), typeof(MeetingTools)]);   // named, so a type elsewhere that fails to load can't stop the server
+    .WithTools((IEnumerable<Type>)[typeof(TaskTools), typeof(MeetingTools), typeof(ReportTools)])   // named, so a type elsewhere that fails to load can't stop the server
+    .WithPrompts((IEnumerable<Type>)[typeof(PdPrompts)])
+    .WithRequestFilters(f => f.AddListPromptsFilter(PdPrompts.ListFilter));
 
 var app = builder.Build();
 
@@ -200,14 +202,10 @@ app.MapGet("/api/projects/financial-dashboard", async (AppDbContext db) =>
     var cards = projects.Select(p =>
     {
         var actualHours = timeEntries.Where(e => e.ProjectId == p.ProjectId).Sum(e => e.Hours);
-        var linkedCost = costs.Where(c => c.ProjectId == p.ProjectId).Sum(c => c.Amount);
+        var linkedCost = ProjectSpend.Linked(p, costs).Sum(c => c.Amount);
         // Only count internal order costs that are NOT already linked by ProjectId
         // to avoid double-counting when both ProjectId and InternalAccountNumber are set
-        var orderCost = !string.IsNullOrWhiteSpace(p.InternalOrderNumber)
-            ? costs.Where(c => c.InternalAccountNumber == p.InternalOrderNumber
-                            && (c.ProjectId == null || c.ProjectId != p.ProjectId))
-                   .Sum(c => c.Amount)
-            : 0m;
+        var orderCost = ProjectSpend.ViaOrder(p, costs).Sum(c => c.Amount);
         var actualCost = linkedCost + orderCost;
         var budgetHours = p.BudgetHours ?? 0;
         var budgetCost = p.BudgetCost ?? 0;

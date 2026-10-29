@@ -15,7 +15,7 @@ function caWhen(v) {
     .toLocaleString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 function caCommand(key) {
-  return `claude mcp add --transport http pd-app ${window.API_BASE}/mcp --header "X-PD-Key: ${key}"`;
+  return `claude mcp add --scope user --transport http pd-app ${window.API_BASE}/mcp --header "X-PD-Key: ${key}"`;
 }
 
 // Plain-text copy that also works over PC5's plain HTTP
@@ -41,20 +41,22 @@ function caRender() {
   host.innerHTML = `
     <section class="card ca-card">
       <h3>Claude access</h3>
-      <p class="ca-muted">Lets Claude Code on PC5 read and update your My Day tasks, log time and draft meetings, acting as you.
-        Claude only sees titles, dates, hours, statuses and names: never costs, supplier rates or holidays. Meetings it makes stay drafts until you issue them here.</p>
+      <p class="ca-muted">Lets Claude Code on your PC read and update your My Day tasks, log time, sum up your hours and draft meetings, acting as you.
+        Claude only sees titles, dates, hours, statuses and names: never holidays or individual rates, and costs only if an admin turns on cost access for a manager.
+        Meetings it makes stay drafts until you issue them here. Use a <strong>Local</strong> Code session or the claude terminal: Chat and cloud sessions can't reach the PD server.</p>
 
       ${k ? `<div class="ca-new">
         <strong>Your new key: copy it now, it won't be shown again.</strong>
         <code class="ca-key">${caEsc(k.key)}</code>
-        <p class="ca-muted">To connect Claude Code, run this once in a terminal on PC5:</p>
+        <p class="ca-muted">To connect Claude Code, run this once in PowerShell on your PC (not as administrator):</p>
         <code class="ca-key">${caEsc(caCommand(k.key))}</code>
         <div class="ca-actions">
           <button type="button" class="primary-btn" data-ca-copy="cmd">Copy command</button>
           <button type="button" class="secondary-btn" data-ca-copy="key">Copy key only</button>
           <button type="button" class="secondary-btn" data-ca-done>Done</button>
         </div>
-        <p class="ca-muted">Then ask Claude things like "what's on my plate today?" or "add a task to check coater tension on the mini coating line for Friday, 2 hours".</p>
+        <p class="ca-muted">Then ask Claude things like "what's on my plate today?" or "add a task to check coater tension on the mini coating line for Friday, 2 hours",
+          or pick a shortcut from its / menu: pd_morning_brief, pd_write_minutes, pd_month_end_hours.</p>
       </div>` : ""}
 
       ${caState.keys.length ? `<table class="ca-table">

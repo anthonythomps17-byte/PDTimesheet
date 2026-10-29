@@ -29,7 +29,8 @@ public static class TaskCodes
 
 public static class FeatureKeys
 {
-    public const string MyTasks = "MyTasks", Meetings = "Meetings", McpAccess = "McpAccess", EmailCapture = "EmailCapture";
+    public const string MyTasks = "MyTasks", Meetings = "Meetings", McpAccess = "McpAccess", McpCost = "McpCost",
+        EmailCapture = "EmailCapture";
 }
 
 public static class FeatureRules
