@@ -46,7 +46,10 @@ public class TaskView
     public DateTime  CreatedAt     { get; set; }
     public DateTime  UpdatedAt     { get; set; }
     public bool      CanEdit       { get; set; }
+    public TaskRepeatView? Repeat  { get; set; }   // set while the task's schedule is running
 }
+
+public record TaskRepeatView(int Id, string Unit, int Every, int[] Days, int? MonthDay, string? EndDate, string? NextDate, string Text);
 
 public static class TaskEndpoints
 {
@@ -92,6 +95,9 @@ public static class TaskEndpoints
         var comments = await db.TaskComments.AsNoTracking().Where(c => ids.Contains(c.TaskId) && !c.IsSystem)
             .GroupBy(c => c.TaskId).Select(g => new { g.Key, Count = g.Count() })
             .ToDictionaryAsync(g => g.Key, g => g.Count);
+        var repeatIds = tasks.Where(t => t.RepeatId != null).Select(t => t.RepeatId!.Value).Distinct().ToList();
+        var repeats = repeatIds.Count == 0 ? new Dictionary<int, TaskRepeat>()
+            : await db.TaskRepeats.AsNoTracking().Where(r => repeatIds.Contains(r.Id) && r.IsActive).ToDictionaryAsync(r => r.Id);
         var meetingIds = tasks.Where(t => t.MeetingId != null).Select(t => t.MeetingId!.Value).Distinct().ToList();
         var meetings = meetingIds.Count == 0 ? new Dictionary<int, string>()
             : await db.Meetings.AsNoTracking().Where(m => meetingIds.Contains(m.Id)).ToDictionaryAsync(m => m.Id, m => m.Title);
@@ -123,6 +129,7 @@ public static class TaskEndpoints
                     $"from {users.GetValueOrDefault(t.AssignedById.Value)}" + (string.IsNullOrWhiteSpace(t.EmailFrom) ? " (email)" : $" (email from {t.EmailFrom})"),
                 TaskCodes.Email    => string.IsNullOrWhiteSpace(t.EmailFrom) ? "from email" : $"from email: {t.EmailFrom}",
                 TaskCodes.Mcp      => "via Claude",
+                TaskCodes.Repeat   => t.AssignedById != null && t.AssignedById != t.AssigneeId ? $"repeats, from {users.GetValueOrDefault(t.AssignedById.Value)}" : "repeats",
                 TaskCodes.Meeting  => t.MeetingId != null && meetings.TryGetValue(t.MeetingId.Value, out var mt) ? $"from meeting: {mt}" : "from meeting",
                 _                  => t.CreatedById != t.AssigneeId ? $"from {users.GetValueOrDefault(t.CreatedById)}" : null
             },
@@ -142,9 +149,16 @@ public static class TaskEndpoints
             CompletedAt   = t.CompletedAt,
             CreatedAt     = t.CreatedAt,
             UpdatedAt     = t.UpdatedAt,
-            CanEdit       = CanEdit(t, me, manager)
+            CanEdit       = CanEdit(t, me, manager),
+            Repeat        = t.RepeatId != null && repeats.TryGetValue(t.RepeatId.Value, out var rp) ? RepeatView(rp) : null
         }).ToList();
     }
+
+    static TaskRepeatView RepeatView(TaskRepeat r) => new(r.Id, r.Unit, r.Every, RepeatRules.ParseDays(r.Days), r.MonthDay,
+        r.EndDate != null ? Ymd(r.EndDate.Value) : null, r.NextDate != null ? Ymd(r.NextDate.Value) : null, RepeatRules.Describe(r.Rule()));
+
+    static bool HasRepeatRights(TaskRepeat r, int me, bool manager) =>
+        manager || r.AssigneeId == me || r.CreatedById == me || r.AssignedById == me;
 
     public static void MapTasks(this WebApplication app)
     {
@@ -398,6 +412,12 @@ public static class TaskEndpoints
             var (task, error) = await TaskOps.Create(db, me, r.Title, r.Notes,
                 r.ProjectId, r.PhaseId, r.DueDate, r.EstHours, TaskCodes.Manual, assignee, departmentId: r.DepartmentId);
             if (error != null) return Bad(error);
+            if (!string.IsNullOrWhiteSpace(r.Repeat?.Unit))
+            {
+                var repeatError = await TaskRepeatOps.Set(db, task!, me, r.Repeat);
+                if (repeatError != null)
+                    return Results.Ok(new { success = true, message = $"Task added, but it doesn't repeat: {repeatError}", task = await View(db, task!, user) });
+            }
             return Results.Ok(new { success = true, message = assignee != null ? $"Task given to {assignee.Value.Name}." : "Task added.", task = await View(db, task!, user) });
         });
 
@@ -490,9 +510,70 @@ public static class TaskEndpoints
             }
 
             task.UpdatedAt = DateTime.UtcNow;
+            await TaskRepeatOps.SyncFromNewest(db, task);   // the newest copy sets what future copies look like
             await db.SaveChangesAsync();
             var view = (await Views(db, new List<TaskItem> { task }, me, manager))[0];
             return Results.Ok(new { success = true, message, task = view });
+        });
+
+        // ── Repeating ────────────────────────────────────────────────────────
+        // Start, change or (unit empty) stop the task's schedule
+        tasks.MapPut("/{id:int}/repeat", async (int id, TaskRepeatRequest r, ClaimsPrincipal user, AppDbContext db) =>
+        {
+            var me = FeatureAuth.UserId(user)!.Value;
+            var (task, why, notFound) = await TaskOps.Find(db, id, me, FeatureAuth.IsManagerOrAdmin(user));
+            if (task == null) return Failed(why!, notFound);
+            var error = await TaskRepeatOps.Set(db, task, me, r);
+            if (error != null) return Bad(error);
+            var view = await View(db, task, user);
+            var message = view.Repeat == null ? "It no longer repeats."
+                : view.Repeat.NextDate == null ? $"{view.Repeat.Text}. No more copies after this one."
+                : $"{view.Repeat.Text}. Next copy {DateTime.ParseExact(view.Repeat.NextDate, "yyyy-MM-dd", CultureInfo.InvariantCulture).ToString("ddd dd/MM", Uk)}.";
+            return Results.Ok(new { success = true, message, task = view });
+        });
+
+        // Repeats I own or set up for someone, soonest next copy first
+        tasks.MapGet("/repeats", async (ClaimsPrincipal user, AppDbContext db) =>
+        {
+            var me = FeatureAuth.UserId(user)!.Value;
+            var list = await db.TaskRepeats.AsNoTracking()
+                .Where(r => r.IsActive && (r.AssigneeId == me || r.CreatedById == me || r.AssignedById == me))
+                .OrderBy(r => r.NextDate).ThenBy(r => r.Title).ToListAsync();
+            var userIds = list.Select(r => r.AssigneeId).Distinct().ToList();
+            var names = await db.Users.AsNoTracking().Where(u => userIds.Contains(u.UserId)).ToDictionaryAsync(u => u.UserId, u => u.FullName);
+            var projectIds = list.Where(r => r.ProjectId != null).Select(r => r.ProjectId!.Value).Distinct().ToList();
+            var projects = await db.Projects.AsNoTracking().Where(p => projectIds.Contains(p.ProjectId)).ToDictionaryAsync(p => p.ProjectId, p => p.ProjectName);
+            var deptIds = list.Where(r => r.DepartmentId != null).Select(r => r.DepartmentId!.Value).Distinct().ToList();
+            var depts = await db.Departments.AsNoTracking().Where(d => deptIds.Contains(d.DepartmentId)).ToDictionaryAsync(d => d.DepartmentId, d => d.DepartmentName);
+            var ids = list.Select(r => r.Id).ToList();
+            var copies = await db.Tasks.AsNoTracking().Where(t => t.RepeatId != null && ids.Contains(t.RepeatId.Value))
+                .GroupBy(t => t.RepeatId!.Value)
+                .Select(g => new { g.Key, Open = g.Count(t => t.Status != TaskCodes.Done && t.Status != TaskCodes.Cancelled), Newest = g.Max(t => t.Id) })
+                .ToDictionaryAsync(g => g.Key);
+            return Results.Ok(list.Select(r => new
+            {
+                r.Id, r.Title,
+                forName = r.ProjectId != null ? projects.GetValueOrDefault(r.ProjectId.Value) : r.DepartmentId != null ? "Dept: " + depts.GetValueOrDefault(r.DepartmentId.Value) : null,
+                r.AssigneeId, assigneeName = names.GetValueOrDefault(r.AssigneeId),
+                text = RepeatRules.Describe(r.Rule()),
+                nextDate = r.NextDate != null ? Ymd(r.NextDate.Value) : null,
+                openCopies = copies.TryGetValue(r.Id, out var c) ? c.Open : 0,
+                newestTaskId = copies.TryGetValue(r.Id, out var c2) ? c2.Newest : (int?)null
+            }));
+        });
+
+        tasks.MapPost("/repeats/{repeatId:int}/stop", async (int repeatId, ClaimsPrincipal user, AppDbContext db) =>
+        {
+            var me = FeatureAuth.UserId(user)!.Value;
+            var r = await db.TaskRepeats.FindAsync(repeatId);
+            if (r == null || !r.IsActive) return Bad("That repeat isn't running.");
+            if (!HasRepeatRights(r, me, FeatureAuth.IsManagerOrAdmin(user)))
+                return Results.Json(new { success = false, message = "Only its owner, whoever set it up and managers can stop it." }, statusCode: 403);
+            r.IsActive = false;
+            r.NextDate = null;
+            r.UpdatedAt = DateTime.UtcNow;
+            await db.SaveChangesAsync();
+            return Results.Ok(new { success = true, message = $"\"{r.Title}\" won't repeat any more. Copies already made stay on your list." });
         });
 
         tasks.MapPost("/{id:int}/status", async (int id, TaskStatusRequest r, ClaimsPrincipal user, AppDbContext db) =>

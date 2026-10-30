@@ -12,7 +12,7 @@ public static class TaskCodes
     public const string ToDo = "ToDo", InProgress = "InProgress", Blocked = "Blocked", Done = "Done", Cancelled = "Cancelled";
     public static readonly string[] Statuses = { ToDo, InProgress, Blocked, Done, Cancelled };
 
-    public const string Manual = "Manual", Email = "Email", Assigned = "Assigned", Meeting = "Meeting", Mcp = "Mcp";
+    public const string Manual = "Manual", Email = "Email", Assigned = "Assigned", Meeting = "Meeting", Mcp = "Mcp", Repeat = "Repeat";
 
     public static bool IsOpen(string status) => status != Done && status != Cancelled;
 
@@ -346,4 +346,105 @@ public static class AssignmentRules
 
     // Assigned by me: pushed back first, then waiting for an answer, then accepted; soonest due first
     public static int Order(bool? accepted) => accepted == false ? 0 : accepted == null ? 1 : 2;
+}
+
+// ── Repeating tasks ──────────────────────────────────────────────────────────
+// A schedule is every N days, every N weeks on chosen weekdays, or every N months on a day of
+// the month (31 = the last day). Weeks and months count from the start date, so "every 2 weeks"
+// keeps to the same fortnight. The overnight job makes a copy of the task for each scheduled date.
+
+public record RepeatRule(string Unit, int Every, int[] Days, int? MonthDay, DateTime Start, DateTime? End);
+
+public static class RepeatRules
+{
+    public const string Day = "Day", Week = "Week", Month = "Month";
+    public static readonly string[] Units = { Day, Week, Month };
+    public const int MaxBackfillDays = 31;   // after downtime, missed dates older than this aren't made
+
+    static readonly string[] DayNames = { "", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" };
+
+    public static int IsoDay(DateTime d) => ((int)d.DayOfWeek + 6) % 7 + 1;   // Mon = 1 … Sun = 7
+    static DateTime Monday(DateTime d) => d.Date.AddDays(1 - IsoDay(d));
+
+    // Null when the schedule is usable, otherwise the message for the user
+    public static string? Check(string? unit, int every, int[]? days, int? monthDay, DateTime start, DateTime? end)
+    {
+        if (!Units.Contains(unit ?? "")) return "Choose days, weeks or months.";
+        var max = unit == Month ? 12 : 52;
+        if (every < 1 || every > max) return $"Repeat every 1 to {max} {unit!.ToLowerInvariant()}s.";
+        if (unit == Week && (days == null || days.Length == 0 || days.Any(d => d < 1 || d > 7))) return "Pick the days of the week it repeats on.";
+        if (unit == Month && monthDay is < 1 or > 31) return "Pick a day of the month from 1 to 31.";
+        if (end != null && end.Value.Date < start.Date) return "The end date is before the start.";
+        return null;
+    }
+
+    public static bool Matches(RepeatRule r, DateTime date)
+    {
+        var d = date.Date;
+        var s = r.Start.Date;
+        if (d < s || (r.End != null && d > r.End.Value.Date)) return false;
+        switch (r.Unit)
+        {
+            case Day:
+                return (d - s).Days % r.Every == 0;
+            case Week:
+                return (Monday(d) - Monday(s)).Days / 7 % r.Every == 0 && r.Days.Contains(IsoDay(d));
+            case Month:
+                var months = (d.Year - s.Year) * 12 + d.Month - s.Month;
+                return months % r.Every == 0 && d.Day == Math.Min(r.MonthDay ?? s.Day, DateTime.DaysInMonth(d.Year, d.Month));
+            default:
+                return false;
+        }
+    }
+
+    // The first scheduled date on or after `from`; null once the schedule has ended
+    public static DateTime? OnOrAfter(RepeatRule r, DateTime from)
+    {
+        var d = from.Date < r.Start.Date ? r.Start.Date : from.Date;
+        var limit = d.AddYears(5);   // every 12 months is the longest gap
+        for (; d <= limit; d = d.AddDays(1))
+        {
+            if (r.End != null && d > r.End.Value.Date) return null;
+            if (Matches(r, d)) return d;
+        }
+        return null;
+    }
+
+    public static DateTime? After(RepeatRule r, DateTime date) => OnOrAfter(r, date.Date.AddDays(1));
+
+    // The dates the overnight job should make copies for, oldest first: from `next` up to today,
+    // skipping any more than MaxBackfillDays old
+    public static List<DateTime> Due(RepeatRule r, DateTime next, DateTime today, out DateTime? following)
+    {
+        var dates = new List<DateTime>();
+        DateTime? d = next.Date < today.Date.AddDays(-MaxBackfillDays) ? OnOrAfter(r, today.Date.AddDays(-MaxBackfillDays)) : next.Date;
+        while (d != null && d.Value <= today.Date)
+        {
+            dates.Add(d.Value);
+            d = After(r, d.Value);
+        }
+        following = d;
+        return dates;
+    }
+
+    static string Ordinal(int n) => n + (n % 100 is 11 or 12 or 13 ? "th" : (n % 10) switch { 1 => "st", 2 => "nd", 3 => "rd", _ => "th" });
+
+    // "Every weekday", "Every 2 weeks on Mon, Thu", "Every month on the 1st", "Every 3 days until 31/12/2026"
+    public static string Describe(RepeatRule r)
+    {
+        var text = r.Unit switch
+        {
+            Day => r.Every == 1 ? "Every day" : $"Every {r.Every} days",
+            Week when r.Every == 1 && r.Days.OrderBy(x => x).SequenceEqual(new[] { 1, 2, 3, 4, 5 }) => "Every weekday",
+            Week when r.Every == 1 && r.Days.Distinct().Count() == 7 => "Every day",
+            Week => $"{(r.Every == 1 ? "Every week" : $"Every {r.Every} weeks")} on {string.Join(", ", r.Days.Distinct().OrderBy(x => x).Select(x => DayNames[x]))}",
+            Month => $"{(r.Every == 1 ? "Every month" : $"Every {r.Every} months")} on the {((r.MonthDay ?? r.Start.Day) >= 31 ? "last day" : Ordinal(r.MonthDay ?? r.Start.Day))}",
+            _ => "Repeats"
+        };
+        return r.End != null ? $"{text} until {r.End.Value:dd/MM/yyyy}" : text;
+    }
+
+    public static int[] ParseDays(string? days) =>
+        (days ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(x => int.TryParse(x, out var n) ? n : 0).Where(n => n is >= 1 and <= 7).Distinct().OrderBy(n => n).ToArray();
 }

@@ -1,7 +1,8 @@
 // ============================================================
-// MY DAY — personal task list (My Tasks feature). Quick-add at the top, then Overdue,
-// Today, This week, Later / No date (collapsed) and Blocked. Marking a task done offers
-// to log its hours to the timesheet.
+// MY DAY — personal task list (My Tasks feature). Quick-add at the top, then the tasks as a
+// board, list or table, grouped by progress, due date or project (drag cards between board
+// columns). Marking a task done offers to log its hours to the timesheet. Tasks can repeat
+// on a schedule; the API makes a copy for each scheduled date.
 // Phase 5: managers can give tasks to people, who accept or push back (badge on the nav),
 // and see them under "Assigned by me"; with EmailCapture, an Outlook email dropped anywhere
 // on the page opens a card to turn it into a task.
@@ -13,7 +14,9 @@ const mdState = {
   openId: null,        // task whose popup is open
   tab: "details",      // the popup's tab
   detail: null,        // /api/tasks/{id}
-  view: "mine",        // mine | assigned
+  view: "mine",        // mine | assigned | repeats
+  layout: { view: "board", group: "status", sort: "due", search: "" },   // board | list | table (remembered)
+  repeats: null,       // /api/tasks/repeats
   assigned: null,      // /api/tasks/assigned-by-me
   assignedFilter: { personId: "", status: "" }
 };
@@ -152,6 +155,82 @@ function mdPhaseOptions(projectId, selected) {
     `<option value="${p.phaseId}" ${String(p.phaseId) === String(selected ?? "") ? "selected" : ""}>${mdEsc(p.name)}</option>`).join("");
 }
 
+// ── Repeat fields (task popup and More options) ──────────────────────────────
+// Presets cover the usual schedules; Custom shows every N days / weeks (on chosen days) / months.
+// Weekly, fortnightly and monthly presets take their day from the due date.
+
+const MD_REPEAT_PRESETS = [["", "Doesn't repeat"], ["daily", "Every day"], ["weekdays", "Every weekday (Mon–Fri)"],
+  ["weekly", "Every week"], ["fortnightly", "Every 2 weeks"], ["monthly", "Every month"], ["custom", "Custom…"]];
+const MD_DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+function mdIsoDay(ymd) { return ((mdDate(ymd).getDay() + 6) % 7) + 1; }
+
+function mdRepeatPreset(r, due) {
+  if (!r) return "";
+  const days = (r.days || []).join(",");
+  const dueDay = due ? mdIsoDay(due) : null;
+  if (r.endDate) return "custom";
+  if (r.unit === "Day" && r.every === 1) return "daily";
+  if (r.unit === "Week" && r.every === 1 && days === "1,2,3,4,5") return "weekdays";
+  if (r.unit === "Week" && (r.every === 1 || r.every === 2) && days === String(dueDay)) return r.every === 1 ? "weekly" : "fortnightly";
+  if (r.unit === "Month" && r.every === 1 && due && r.monthDay === mdDate(due).getDate()) return "monthly";
+  return "custom";
+}
+
+function mdRepeatHtml(r, due, ro = "") {
+  const preset = mdRepeatPreset(r, due);
+  const unit = r?.unit || "Week";
+  const days = r?.days?.length ? r.days : [due ? mdIsoDay(due) : mdIsoDay(mdYmd(new Date()))];
+  return `
+    <div class="md-wide md-repeat" data-md-repeat data-was="${mdEsc(JSON.stringify(r ? { unit: r.unit, every: r.every, days: r.days, monthDay: r.monthDay, endDate: r.endDate } : null))}">
+      <label>Repeat<select name="rpPreset" ${ro}>${MD_REPEAT_PRESETS.map(([v, t]) => `<option value="${v}" ${v === preset ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+      <div class="md-rp-custom ${preset === "custom" ? "" : "hidden"}">
+        <label>Every<span class="md-rp-every"><input type="number" name="rpEvery" min="1" max="52" value="${r?.every || 1}" ${ro} />
+          <select name="rpUnit" ${ro}>${[["Day", "day(s)"], ["Week", "week(s)"], ["Month", "month(s)"]].map(([v, t]) =>
+            `<option value="${v}" ${v === unit ? "selected" : ""}>${t}</option>`).join("")}</select></span></label>
+        <fieldset class="md-rp-days ${unit === "Week" ? "" : "hidden"}"><legend>On</legend>${MD_DAY_NAMES.map((n, i) =>
+          `<label><input type="checkbox" name="rpDays" value="${i + 1}" ${days.includes(i + 1) ? "checked" : ""} ${ro} />${n}</label>`).join("")}</fieldset>
+        <label class="md-rp-monthday ${unit === "Month" ? "" : "hidden"}">Day of the month<input type="number" name="rpMonthDay" min="1" max="31"
+          value="${r?.monthDay || (due ? mdDate(due).getDate() : new Date().getDate())}" ${ro} /></label>
+        <label>Ends (optional)<input type="date" name="rpEnd" value="${r?.endDate || ""}" ${ro} /></label>
+      </div>
+      ${r ? `<div class="md-muted md-rp-next">${mdEsc(r.text)}${r.nextDate ? ` · next copy ${mdDate(r.nextDate).toLocaleDateString("en-GB", { weekday: "short", day: "2-digit", month: "2-digit" })}` : " · no more copies"}.
+        A copy appears on each scheduled date; changes to the newest copy carry on to the next ones.</div>` : ""}
+    </div>`;
+}
+
+function mdSyncRepeat(form) {
+  const box = form?.querySelector("[data-md-repeat]");
+  if (!box) return;
+  box.querySelector(".md-rp-custom").classList.toggle("hidden", form.elements.rpPreset.value !== "custom");
+  const unit = form.elements.rpUnit.value;
+  box.querySelector(".md-rp-days").classList.toggle("hidden", unit !== "Week");
+  box.querySelector(".md-rp-monthday").classList.toggle("hidden", unit !== "Month");
+}
+
+// The schedule to send, or null for "doesn't repeat"
+function mdRepeatValue(form) {
+  const f = form.elements;
+  if (!f.rpPreset) return null;
+  const due = f.dueDate?.value || mdYmd(new Date());
+  const day = mdIsoDay(due);
+  switch (f.rpPreset.value) {
+    case "": return null;
+    case "daily": return { unit: "Day", every: 1 };
+    case "weekdays": return { unit: "Week", every: 1, days: [1, 2, 3, 4, 5] };
+    case "weekly": return { unit: "Week", every: 1, days: [day] };
+    case "fortnightly": return { unit: "Week", every: 2, days: [day] };
+    case "monthly": return { unit: "Month", every: 1, monthDay: mdDate(due).getDate() };
+  }
+  const unit = f.rpUnit.value;
+  return {
+    unit, every: Number(f.rpEvery.value) || 1,
+    days: unit === "Week" ? [...form.querySelectorAll("[name=rpDays]:checked")].map(c => Number(c.value)) : null,
+    monthDay: unit === "Month" ? Number(f.rpMonthDay.value) || null : null,
+    endDate: f.rpEnd.value || null
+  };
+}
+
 // ── Rendering ────────────────────────────────────────────────────────────────
 
 function mdRow(t) {
@@ -197,7 +276,7 @@ function mdRow(t) {
     <div class="md-row ${t.overdue ? "md-row-overdue" : ""} ${answer ? "md-row-ask" : ""} md-row-${t.status}" data-md-row="${t.id}">
       <div class="md-row-main">
         <button type="button" class="md-title" data-md-open="${t.id}" aria-haspopup="dialog">${mdEsc(t.title)}</button>
-        <div class="md-meta">${project}${due}${hours}${source}${pushed}${comments}</div>
+        <div class="md-meta">${project}${due}${hours}${mdRepeatChip(t)}${t.sourceLabel === "repeats" ? "" : source}${pushed}${comments}</div>
         ${t.status === "Blocked" && t.blockedReason ? `<div class="md-blocked-reason">Blocked: ${mdEsc(t.blockedReason)}</div>`
           : note ? `<div class="md-note-line" title="${mdEsc(t.notes)}">${mdEsc(note)}</div>` : ""}
         ${answer}
@@ -206,12 +285,174 @@ function mdRow(t) {
     </div>`;
 }
 
-// Every section is open; empty ones are left out apart from Today and This week
-function mdSection(s, list) {
-  if (!list.length && s.key !== "today" && s.key !== "week") return "";
-  const body = list.length ? list.map(mdRow).join("") : `<div class="md-empty">Nothing here.</div>`;
-  return `<section class="md-section md-tone-${s.tone}">
-    <div class="md-sec-head"><span class="md-sec-title">${s.label}</span><span class="md-count">${list.length}</span></div>${body}</section>`;
+// ── Layouts: board, list or table, grouped by progress, due date or project ──
+// The choice is remembered in this browser (a convenience: it falls back to the board).
+
+const MD_LAYOUT_KEY = "pd_myday_layout";
+const MD_GROUPS = [["status", "Progress"], ["due", "Due date"], ["project", "Project"]];
+const MD_SORTS = [["due", "Due date"], ["title", "Title"], ["for", "Project"], ["newest", "Newest first"], ["est", "Biggest estimate"]];
+const MD_DONE_GROUP = { key: "done", label: "Done (last 7 days)", tone: "green" };
+
+function mdLoadLayout() {
+  try { Object.assign(mdState.layout, JSON.parse(localStorage.getItem(MD_LAYOUT_KEY) || "{}")); } catch { /* defaults */ }
+  if (!["board", "list", "table"].includes(mdState.layout.view)) mdState.layout.view = "board";
+  if (!MD_GROUPS.some(g => g[0] === mdState.layout.group)) mdState.layout.group = "status";
+  if (!MD_SORTS.some(s => s[0] === mdState.layout.sort)) mdState.layout.sort = "due";
+}
+function mdSaveLayout() {
+  const { view, group, sort } = mdState.layout;
+  try { localStorage.setItem(MD_LAYOUT_KEY, JSON.stringify({ view, group, sort })); } catch { /* not kept */ }
+}
+
+// Every task on My Day (open, plus done in the last 7 days), with the due section it's in
+function mdAllTasks() {
+  const d = mdState.data;
+  const out = [];
+  Object.entries(d.sections || {}).forEach(([key, list]) => list.forEach(t => out.push(Object.assign(t, { _due: key }))));
+  (d.done || []).forEach(t => out.push(Object.assign(t, { _due: "done" })));
+  return out;
+}
+
+function mdForText(t) {
+  return t.projectName || (t.departmentName ? `Dept: ${t.departmentName}` : "");
+}
+
+function mdMatches(t, q) {
+  if (!q) return true;
+  return [t.title, t.notes, t.projectName, t.departmentName, t.sourceLabel, t.assigneeName]
+    .some(v => String(v || "").toLowerCase().includes(q));
+}
+
+function mdSorter(sort) {
+  const due = t => t.dueDate || "9999";
+  const by = {
+    due:    (a, b) => due(a).localeCompare(due(b)),
+    title:  (a, b) => a.title.localeCompare(b.title),
+    for:    (a, b) => (mdForText(a) || "~").localeCompare(mdForText(b) || "~"),
+    newest: (a, b) => String(b.createdAt).localeCompare(String(a.createdAt)),
+    est:    (a, b) => (b.estHours ?? -1) - (a.estHours ?? -1)
+  }[sort] || (() => 0);
+  return (a, b) => by(a, b) || due(a).localeCompare(due(b)) || a.title.localeCompare(b.title);
+}
+
+// The groups for the chosen grouping, each with its tasks; `fixed` groups show even when empty
+function mdGroups(tasks, group) {
+  const open = tasks.filter(t => t._due !== "done");
+  const done = tasks.filter(t => t._due === "done");
+  let groups;
+  if (group === "status") {
+    groups = [
+      { key: "ToDo", label: "To do", tone: "slate" }, { key: "InProgress", label: "In progress", tone: "blue" },
+      { key: "Blocked", label: "Blocked", tone: "amber" }
+    ].map(g => ({ ...g, fixed: true, tasks: open.filter(t => t.status === g.key) }));
+  } else if (group === "due") {
+    groups = MD_SECTIONS.map(s => ({ ...s, fixed: ["today", "week", "noDate"].includes(s.key), tasks: open.filter(t => t._due === s.key) }));
+  } else {
+    const map = new Map();
+    open.forEach(t => {
+      const key = t.projectId ? `p:${t.projectId}` : t.departmentId ? `d:${t.departmentId}` : "none";
+      if (!map.has(key)) map.set(key, { key, label: mdForText(t) || "No project", tone: t.projectId ? "blue" : t.departmentId ? "green" : "slate", tasks: [] });
+      map.get(key).tasks.push(t);
+    });
+    groups = [...map.values()].sort((a, b) => (a.key === "none") - (b.key === "none") || a.label.localeCompare(b.label));
+    if (!groups.length) groups.push({ key: "none", label: "No project", tone: "slate", tasks: [] });
+  }
+  groups.push({ ...MD_DONE_GROUP, fixed: true, tasks: done });
+  return groups;
+}
+
+function mdRepeatChip(t) {
+  return t.repeat ? `<span class="md-chip md-chip-repeat" title="${mdEsc(t.repeat.text)}">↻ ${mdEsc(t.repeat.text)}</span>` : "";
+}
+
+function mdStatusSelect(t) {
+  if (!t.canEdit) return `<span class="md-chip">${mdEsc(MD_STATUSES.find(s => s.key === t.status)?.label || t.status)}</span>`;
+  return `<select class="md-status-select md-ss-${t.status}" data-md-status-select="${t.id}" aria-label="Status">${MD_STATUSES.map(s =>
+    `<option value="${s.key}" ${s.key === t.status ? "selected" : ""}>${s.label}</option>`).join("")}</select>`;
+}
+
+// A board card: what it's for, title, first line of notes, then due, hours, comments and status
+function mdCard(t) {
+  const isOpen = t.status !== "Done" && t.status !== "Cancelled";
+  const mine = t.assigneeId === getCurrentUserId();
+  const where = t.projectName ? `<span class="md-chip md-chip-project">${mdEsc(t.projectName)}${t.phaseName ? ` · ${mdEsc(t.phaseName)}` : ""}</span>`
+    : t.departmentName ? `<span class="md-chip md-chip-dept">Dept: ${mdEsc(t.departmentName)}</span>`
+    : t.projectHint && t.canEdit ? `<span class="md-chip md-chip-pick">#${mdEsc(t.projectHint)}: pick a project</span>` : "";
+  const note = (t.notes || "").trim().split(/\r?\n/).find(l => l.trim());
+  const dueTone = t.status === "Done" ? "done" : t.overdue ? "late" : t._due === "today" ? "today" : "later";
+  const due = t.status === "Done"
+    ? `<span class="md-due md-due-done">Done ${t.completedAt ? mdUtc(t.completedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : ""}</span>`
+    : t.dueDate ? `<span class="md-due md-due-${dueTone}" title="${mdUk(t.dueDate)}">${t.overdue ? "Overdue · " : ""}${mdDueText(t)}</span>`
+    : `<span class="md-due md-due-none">No date</span>`;
+  const hours = t.estHours != null || t.loggedHours > 0
+    ? `<span title="Logged / estimated">⏱ ${t.loggedHours > 0 ? `${mdHours(t.loggedHours)}/` : ""}${t.estHours != null ? mdHours(t.estHours) : "–"}</span>` : "";
+  return `
+    <article class="md-card md-card-${t.status} ${t.overdue ? "md-card-overdue" : ""} ${t.awaitingAnswer && mine ? "md-card-ask" : ""}"
+      data-md-card="${t.id}" ${t.canEdit ? `draggable="true"` : ""}>
+      <div class="md-card-tags">${where}${mdRepeatChip(t)}${t.accepted === false && isOpen ? `<span class="md-chip md-chip-pushed">Pushed back</span>` : ""}</div>
+      <button type="button" class="md-card-title" data-md-open="${t.id}" aria-haspopup="dialog">${mdEsc(t.title)}</button>
+      ${t.status === "Blocked" && t.blockedReason ? `<div class="md-blocked-reason">Blocked: ${mdEsc(t.blockedReason)}</div>`
+        : note ? `<div class="md-card-note">${mdEsc(note)}</div>` : ""}
+      ${t.sourceLabel && t.sourceLabel !== "repeats" ? `<div class="md-card-source">${mdEsc(t.sourceLabel)}</div>` : ""}
+      ${t.awaitingAnswer && mine ? `<div class="md-answer"><span>${mdEsc(t.assignedByName || "Someone")} gave you this.</span>
+        <button type="button" class="md-status-btn md-accept" data-md-accept="${t.id}">Accept</button>
+        <button type="button" class="md-status-btn" data-md-pushback="${t.id}">Push back…</button></div>` : ""}
+      <div class="md-card-foot">
+        ${due}${hours}${t.commentCount ? `<span title="Comments">💬 ${t.commentCount}</span>` : ""}
+        <span class="md-card-status">${isOpen ? mdStatusSelect(t)
+          : t.canEdit ? `<button type="button" class="md-status-btn" data-md-status="ToDo" data-id="${t.id}">Reopen</button>` : ""}</span>
+      </div>
+    </article>`;
+}
+
+function mdBoardHtml(groups) {
+  const dropHint = { status: "Drop here to change its status", project: "Drop here to move it", due: "" }[mdState.layout.group];
+  return `<div class="md-board">${groups.filter(g => g.fixed || g.tasks.length).map(g => `
+    <section class="md-col md-tone-${g.tone}" data-md-col="${mdEsc(g.key)}">
+      <header class="md-col-head"><span class="md-col-title">${mdEsc(g.label)}</span><span class="md-col-count">${g.tasks.length}</span></header>
+      <div class="md-col-body">${g.tasks.map(mdCard).join("") || `<div class="md-col-empty">${g.key === "done" ? "Nothing finished this week yet." : dropHint || "Nothing here."}</div>`}</div>
+    </section>`).join("")}</div>`;
+}
+
+function mdListHtml(groups) {
+  return groups.filter(g => g.tasks.length || (g.fixed && g.key !== "done")).map(g => g.key === "done"
+    ? `<details class="md-section md-tone-green" data-md-sec="done" ${mdState.open_done ? "open" : ""}>
+        <summary class="md-sec-head"><span class="md-sec-title">${g.label}</span><span class="md-count">${g.tasks.length}</span></summary>
+        ${g.tasks.map(mdRow).join("")}</details>`
+    : `<section class="md-section md-tone-${g.tone}" data-md-col="${mdEsc(g.key)}">
+        <div class="md-sec-head"><span class="md-sec-title">${mdEsc(g.label)}</span><span class="md-count">${g.tasks.length}</span></div>
+        ${g.tasks.map(mdRow).join("") || `<div class="md-empty">Nothing here.</div>`}</section>`).join("");
+}
+
+function mdTableHtml(tasks) {
+  const s = mdState.layout.sort;
+  const th = (key, label) => key
+    ? `<th><button type="button" class="md-th ${s === key ? "active" : ""}" data-md-sort="${key}">${label}${s === key ? " ▾" : ""}</button></th>` : `<th>${label}</th>`;
+  if (!tasks.length) return `<div class="card md-empty-all">Nothing matches.</div>`;
+  return `<div class="card md-table-wrap"><table class="md-table">
+    <thead><tr>${th("title", "Task")}${th("for", "For")}${th("due", "Due")}${th("", "Status")}${th("est", "Hours")}${th("", "From")}</tr></thead>
+    <tbody>${tasks.map(t => `
+      <tr class="${t.overdue ? "md-tr-overdue" : ""} md-tr-${t.status}">
+        <td><button type="button" class="md-title" data-md-open="${t.id}" aria-haspopup="dialog">${mdEsc(t.title)}</button>
+          ${t.status === "Blocked" && t.blockedReason ? `<div class="md-blocked-reason">Blocked: ${mdEsc(t.blockedReason)}</div>` : ""}</td>
+        <td>${mdEsc(mdForText(t)) || `<span class="md-muted">–</span>`}</td>
+        <td class="${t.overdue ? "md-over" : ""}">${t.dueDate ? `${t.overdue ? "Overdue · " : ""}${mdDueText(t)}` : `<span class="md-muted">No date</span>`}</td>
+        <td>${t.status === "Done" ? `Done${t.canEdit ? ` <button type="button" class="md-status-btn" data-md-status="ToDo" data-id="${t.id}">Reopen</button>` : ""}` : mdStatusSelect(t)}</td>
+        <td>${t.loggedHours > 0 ? `${mdHours(t.loggedHours)} / ` : ""}${t.estHours != null ? mdHours(t.estHours) : t.loggedHours > 0 ? "–" : ""}</td>
+        <td>${t.repeat ? `<span title="${mdEsc(t.repeat.text)}">↻ </span>` : ""}${mdEsc(t.sourceLabel || "")}</td>
+      </tr>`).join("")}</tbody></table></div>`;
+}
+
+function mdToolbarHtml() {
+  const L = mdState.layout;
+  return `
+    <div class="md-seg" role="group" aria-label="Layout">${[["board", "Board"], ["list", "List"], ["table", "Table"]].map(([v, t]) =>
+      `<button type="button" class="${L.view === v ? "active" : ""}" data-md-layout-view="${v}" aria-pressed="${L.view === v}">${t}</button>`).join("")}</div>
+    <label class="md-tool ${L.view === "table" ? "hidden" : ""}">Group by<select data-md-layout="group">${MD_GROUPS.map(([v, t]) =>
+      `<option value="${v}" ${L.group === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+    <label class="md-tool">Sort<select data-md-layout="sort">${MD_SORTS.map(([v, t]) =>
+      `<option value="${v}" ${L.sort === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+    <input type="search" class="md-search" data-md-search placeholder="Search tasks…" aria-label="Search tasks" value="${mdEsc(L.search)}" />`;
 }
 
 function mdRender() {
@@ -220,19 +461,20 @@ function mdRender() {
   mdSetBadge(mdState.data.toRespond || 0);
 
   const tabs = document.getElementById("myDayTabs");
-  tabs.innerHTML = mdIsManager() ? `
+  tabs.innerHTML = `
     <button type="button" class="md-tab ${mdState.view === "mine" ? "active" : ""}" data-md-view="mine">My tasks</button>
-    <button type="button" class="md-tab ${mdState.view === "assigned" ? "active" : ""}" data-md-view="assigned">Assigned by me</button>` : "";
-  if (mdState.view === "assigned" && mdIsManager()) {
+    ${mdIsManager() ? `<button type="button" class="md-tab ${mdState.view === "assigned" ? "active" : ""}" data-md-view="assigned">Assigned by me</button>` : ""}
+    <button type="button" class="md-tab ${mdState.view === "repeats" ? "active" : ""}" data-md-view="repeats">Repeating</button>`;
+  const toolbar = document.getElementById("myDayToolbar");
+  if (mdState.view !== "mine") {
+    toolbar.innerHTML = "";
     document.getElementById("myDaySummary").innerHTML = "";
-    host.innerHTML = mdAssignedHtml();
+    host.innerHTML = mdState.view === "assigned" && mdIsManager() ? mdAssignedHtml() : mdRepeatsHtml();
     return;
   }
 
   const sec = mdState.data.sections || {};
   const done = mdState.data.done || [];
-  const total = MD_SECTIONS.reduce((n, s) => n + (sec[s.key]?.length || 0), 0);
-
   document.getElementById("myDaySummary").innerHTML = `
     ${mdState.data.toRespond ? `<span class="md-sum md-sum-violet"><strong>${mdState.data.toRespond}</strong> to accept or push back</span>` : ""}
     <span class="md-sum ${sec.overdue?.length ? "md-sum-red" : ""}"><strong>${sec.overdue?.length || 0}</strong> overdue</span>
@@ -241,11 +483,84 @@ function mdRender() {
     <span class="md-sum ${sec.blocked?.length ? "md-sum-amber" : ""}"><strong>${sec.blocked?.length || 0}</strong> blocked</span>
     <span class="md-sum"><strong>${done.length}</strong> done in the last 7 days</span>`;
 
-  host.innerHTML = (total === 0 ? `<div class="card md-empty-all">No open tasks. Add one above — it's due today unless you say otherwise.</div>` : "")
-    + MD_SECTIONS.map(s => mdSection(s, sec[s.key] || [])).join("")
-    + (done.length ? `<details class="md-section md-tone-green" data-md-sec="done" ${mdState.open_done ? "open" : ""}>
-        <summary class="md-sec-head"><span class="md-sec-title">Done (last 7 days)</span><span class="md-count">${done.length}</span></summary>
-        ${done.map(mdRow).join("")}</details>` : "");
+  // Keep the search box (and its cursor) when only the results change
+  if (!toolbar.querySelector("[data-md-search]") || toolbar.dataset.shape !== mdState.layout.view) {
+    toolbar.innerHTML = mdToolbarHtml();
+    toolbar.dataset.shape = mdState.layout.view;
+  } else {
+    toolbar.querySelectorAll("[data-md-layout-view]").forEach(b => b.classList.toggle("active", b.dataset.mdLayoutView === mdState.layout.view));
+    toolbar.querySelector('[data-md-layout="group"]').value = mdState.layout.group;
+    toolbar.querySelector('[data-md-layout="sort"]').value = mdState.layout.sort;
+  }
+
+  const q = mdState.layout.search.trim().toLowerCase();
+  const tasks = mdAllTasks().filter(t => mdMatches(t, q)).sort(mdSorter(mdState.layout.sort));
+  const openCount = tasks.filter(t => t._due !== "done").length;
+  const empty = !q && openCount === 0 ? `<div class="card md-empty-all">No open tasks. Add one above — it's due today unless you say otherwise.</div>` : "";
+  host.innerHTML = empty + (mdState.layout.view === "table" ? mdTableHtml(tasks)
+    : mdState.layout.view === "list" ? mdListHtml(mdGroups(tasks, mdState.layout.group))
+    : mdBoardHtml(mdGroups(tasks, mdState.layout.group)))
+    + (q && !tasks.length && mdState.layout.view !== "table" ? `<div class="card md-empty-all">Nothing matches “${mdEsc(mdState.layout.search)}”.</div>` : "");
+}
+
+// Dropping a card on a column: progress changes status, project moves it, due date sets Today or No date
+async function mdDropOn(id, colKey) {
+  const t = mdFindTask(id);
+  if (!t) return;
+  const group = mdState.layout.group;
+  if (colKey === "done") { if (t.status !== "Done") await mdSetStatus(id, "Done"); return; }
+  if (group === "status" || (group === "due" && colKey === "blocked")) {
+    const status = colKey === "blocked" ? "Blocked" : colKey;
+    if (t.status === status) return;
+    if (status === "Blocked") mdAskBlocked(id);
+    else await mdSetStatus(id, status);
+    return;
+  }
+  if (t.status === "Done") { showToast("Reopen it first: drop it on To do in the Progress grouping.", "info"); return; }
+  if (group === "project") {
+    const v = mdForValue(colKey);
+    if (v.projectId === (t.projectId || null) && v.departmentId === (t.departmentId || null)) return;
+    const name = v.projectId ? mdState.lookups?.projects?.find(p => p.projectId === v.projectId)?.name
+      : v.departmentId ? mdState.lookups?.departments?.find(d => d.departmentId === v.departmentId)?.name : null;
+    await mdPatch(id, { projectId: v.projectId, departmentId: v.departmentId, phaseId: null },
+      name ? `Moved to ${name}.` : "Moved to no project.");
+    return;
+  }
+  if (colKey === "today") await mdPatch(id, { dueDate: mdState.data.today || mdYmd(new Date()) }, "Due today.");
+  else if (colKey === "noDate") await mdPatch(id, { dueDate: null }, "Due date cleared.");
+  else showToast("Open the task to pick a date for that column.", "info");
+}
+
+// Repeating: the schedules I own or set up, with when the next copy appears
+function mdRepeatsHtml() {
+  const list = mdState.repeats;
+  if (!list) return `<div class="card md-muted">Loading…</div>`;
+  const me = getCurrentUserId();
+  return `<section class="md-section md-tone-violet">
+    <div class="md-sec-head"><span class="md-sec-title">Repeating tasks</span><span class="md-count">${list.length}</span></div>
+    ${list.map(r => `<div class="md-row">
+      <div class="md-row-main">
+        <span class="md-title md-title-plain">${mdEsc(r.title)}</span>
+        <div class="md-meta">
+          <span class="md-chip md-chip-repeat">↻ ${mdEsc(r.text)}</span>
+          ${r.forName ? `<span class="md-chip md-chip-project">${mdEsc(r.forName)}</span>` : ""}
+          ${r.assigneeId !== me ? `<span class="md-chip md-chip-person">${mdEsc(r.assigneeName || "")}</span>` : ""}
+          <span class="md-chip">${r.nextDate ? `Next copy ${mdDate(r.nextDate).toLocaleDateString("en-GB", { weekday: "short", day: "2-digit", month: "2-digit" })}` : "No more copies"}</span>
+          ${r.openCopies ? `<span class="md-chip ${r.openCopies > 1 ? "md-chip-overdue" : ""}">${r.openCopies} open cop${r.openCopies === 1 ? "y" : "ies"}</span>` : ""}
+        </div>
+      </div>
+      <div class="md-status-btns">
+        ${r.newestTaskId ? `<button type="button" class="md-status-btn" data-md-open="${r.newestTaskId}">Edit</button>` : ""}
+        <button type="button" class="md-status-btn" data-md-stop-repeat="${r.id}">Stop</button>
+      </div>
+    </div>`).join("") || `<div class="md-empty">Nothing repeats yet. Open a task and pick how often under Repeat, or set it in More options when you add one.</div>`}
+    ${list.length ? `<div class="md-empty">A copy appears on My Day on each scheduled date, even if the last one isn't finished. Edit the newest copy to change future ones.</div>` : ""}
+  </section>`;
+}
+
+async function mdLoadRepeats() {
+  try { mdState.repeats = await apiRequest("/api/tasks/repeats"); } catch (e) { showToast(e.message, "error"); mdState.repeats = []; }
+  mdRender();
 }
 
 // Assigned by me: open tasks I gave to people, pushed back first
@@ -356,6 +671,7 @@ function mdTaskHtml() {
       <label>Phase<select name="phaseId" ${ro || (t.projectId ? "" : "disabled")}>${mdPhaseOptions(t.projectId, t.phaseId)}</select></label>
       <label>Due<input type="date" name="dueDate" value="${t.dueDate || ""}" ${ro} /></label>
       <label>Estimated hours<input type="number" name="estHours" min="0.25" max="999" step="0.25" value="${t.estHours ?? ""}" ${ro} /></label>
+      ${!t.meetingId && (isOpen || t.repeat) ? mdRepeatHtml(t.repeat, t.dueDate, ro || (isOpen ? "" : "disabled")) : ""}
       ${mdIsManager() && t.canEdit && !t.meetingId && isOpen
         ? `<label class="md-wide">Assigned to<select name="assigneeId">${mdPeopleOptions(t.assigneeId)}</select></label>`
         : !mine ? `<label class="md-wide">Assigned to<input value="${mdEsc(t.assigneeName || "")}" disabled /></label>` : ""}
@@ -402,7 +718,7 @@ function mdTaskHtml() {
     <header class="md-tm-head">
       <div class="md-tm-titles">
         <h3 id="mdTaskTitle">${mdEsc(t.title)}</h3>
-        <div class="md-meta">${where}${due}${source}</div>
+        <div class="md-meta">${where}${due}${mdRepeatChip(t)}${t.sourceLabel === "repeats" ? "" : source}</div>
       </div>
       <button type="button" class="md-tm-x" data-md-close aria-label="Close">×</button>
     </header>
@@ -744,12 +1060,14 @@ function mdBind() {
             dueDate: form.dueDate.value || null,
             estHours: form.estHours.value ? Number(form.estHours.value) : null,
             assigneeId: form.assigneeId && !form.assigneeId.disabled ? Number(form.assigneeId.value) : null,
-            notes: form.notes.value
+            notes: form.notes.value,
+            repeat: mdRepeatValue(form)
           })
         });
         form.reset();
         form.dueDate.value = mdYmd(new Date());
         mdSyncPhase(form);
+        mdSyncRepeat(form);
         form.classList.add("hidden");
         showToast(res.message, "success");
         await mdRefresh();
@@ -768,7 +1086,20 @@ function mdBind() {
         notes: form.notes.value
       };
       if (form.assigneeId && !form.assigneeId.disabled) body.assigneeId = Number(form.assigneeId.value);
-      await mdPatch(id, body);
+      // The schedule saves with the rest, but only when it changed
+      const box = form.querySelector("[data-md-repeat]");
+      const repeat = box ? mdRepeatValue(form) : null;
+      const was = box ? JSON.parse(box.dataset.was || "null") : null;
+      const norm = r => r ? JSON.stringify({ unit: r.unit, every: r.every || 1, days: r.unit === "Week" ? [...(r.days || [])].sort() : null,
+        monthDay: r.unit === "Month" ? r.monthDay : null, endDate: r.endDate || null }) : "null";
+      try {
+        const res = await apiRequest(`/api/tasks/${id}`, { method: "PATCH", body: JSON.stringify(body) });
+        let message = res.message;
+        if (box && norm(repeat) !== norm(was))
+          message = (await apiRequest(`/api/tasks/${id}/repeat`, { method: "PUT", body: JSON.stringify(repeat || { unit: "" }) })).message;
+        showToast(message, "success");
+      } catch (err) { showToast(err.message, "error"); }
+      await mdRefresh();
     }
 
     if (form.dataset.mdComment) {
@@ -802,7 +1133,30 @@ function mdBind() {
       mdState.view = el.dataset.mdView;
       mdCloseTask();
       if (mdState.view === "assigned") { mdState.assigned = null; mdRender(); await mdLoadAssigned(); }
+      else if (mdState.view === "repeats") { mdState.repeats = null; mdRender(); await mdLoadRepeats(); }
       else mdRender();
+      return;
+    }
+    if (el.dataset.mdLayoutView) {
+      mdState.layout.view = el.dataset.mdLayoutView;
+      mdSaveLayout();
+      mdRender();
+      return;
+    }
+    if (el.dataset.mdSort) {
+      mdState.layout.sort = el.dataset.mdSort;
+      mdSaveLayout();
+      mdRender();
+      return;
+    }
+    if (el.dataset.mdStopRepeat) {
+      const r = mdState.repeats?.find(x => x.id === Number(el.dataset.mdStopRepeat));
+      if (!confirm(`Stop repeating “${r?.title || "this task"}”? Copies already made stay on the list.`)) return;
+      try {
+        showToast((await apiRequest(`/api/tasks/repeats/${el.dataset.mdStopRepeat}/stop`, { method: "POST" })).message, "success");
+        mdState.data = await apiRequest("/api/tasks/my");
+        await mdLoadRepeats();
+      } catch (err) { showToast(err.message, "error"); }
       return;
     }
     if (el.dataset.mdAccept) {
@@ -883,6 +1237,55 @@ function mdBind() {
     }
     // Picking a project or department refreshes that form's phase list
     if (el.name === "for") mdSyncPhase(el.form);
+    if (el.name === "rpPreset" || el.name === "rpUnit") mdSyncRepeat(el.form);
+    if (el.dataset.mdLayout) {
+      mdState.layout[el.dataset.mdLayout] = el.value;
+      mdSaveLayout();
+      mdRender();
+      return;
+    }
+    if (el.dataset.mdStatusSelect) {
+      const id = Number(el.dataset.mdStatusSelect);
+      if (el.value === "Blocked") { mdAskBlocked(id); mdRender(); }   // the prompt saves it; until then it shows as it was
+      else await mdSetStatus(id, el.value);
+    }
+  });
+
+  page.addEventListener("input", e => {
+    if (e.target.dataset.mdSearch === undefined) return;
+    mdState.layout.search = e.target.value;
+    mdRender();
+  });
+
+  // Board: drag a card onto another column (the email drop above only reacts to files)
+  const cardType = "text/x-pd-task";
+  page.addEventListener("dragstart", e => {
+    const card = e.target.closest?.("[data-md-card]");
+    if (!card) return;
+    e.dataTransfer.setData(cardType, card.dataset.mdCard);
+    e.dataTransfer.effectAllowed = "move";
+    card.classList.add("md-dragging");
+  });
+  page.addEventListener("dragend", e => {
+    e.target.closest?.("[data-md-card]")?.classList.remove("md-dragging");
+    page.querySelectorAll(".md-col-over").forEach(c => c.classList.remove("md-col-over"));
+  });
+  page.addEventListener("dragover", e => {
+    const col = e.target.closest?.(".md-col[data-md-col]");
+    if (!col || ![...e.dataTransfer.types].includes(cardType)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    page.querySelectorAll(".md-col-over").forEach(c => c !== col && c.classList.remove("md-col-over"));
+    col.classList.add("md-col-over");
+  });
+  page.addEventListener("drop", async e => {
+    const col = e.target.closest?.(".md-col[data-md-col]");
+    const id = e.dataTransfer?.getData(cardType);
+    if (!col || !id) return;
+    e.preventDefault();
+    e.stopPropagation();
+    col.classList.remove("md-col-over");
+    await mdDropOn(Number(id), col.dataset.mdCol);
   });
 
   // Remember which collapsed sections are open across refreshes
@@ -925,6 +1328,7 @@ const myDayModule = {
             <label>Phase<select name="phaseId" disabled></select></label>
             <label>Due<input type="date" name="dueDate" /></label>
             <label>Estimated hours<input type="number" name="estHours" min="0.25" max="999" step="0.25" /></label>
+            ${mdRepeatHtml(null, null)}
             <label class="md-wide hidden" id="mdAssignLabel">Assign to<select name="assigneeId" disabled></select></label>
             <label class="md-wide">Notes<textarea name="notes" rows="2"></textarea></label>
             <div class="md-wide md-actions"><button type="submit" class="primary-btn">Add task</button><button type="button" class="secondary-btn" data-md-full-cancel>Cancel</button></div>
@@ -932,9 +1336,11 @@ const myDayModule = {
         </section>
         <div id="myDayTabs" class="md-tabs"></div>
         <div id="myDaySummary" class="md-summary"></div>
+        <div id="myDayToolbar" class="md-toolbar"></div>
         <div id="myDayLists"><div class="card md-muted">Loading your tasks…</div></div>`;
       mdBind();
       mdBindDrop();
+      mdLoadLayout();
     }
     applyFeatureVisibility();
 
@@ -962,6 +1368,7 @@ const myDayModule = {
     if (mdIsManager()) assign.innerHTML = mdPeopleOptions(assign.value || getCurrentUserId());
 
     if (mdState.view === "assigned") await mdLoadAssigned();
+    else if (mdState.view === "repeats") await mdLoadRepeats();
     else mdRender();
     if (mdState.openId) await mdLoadDetail(mdState.openId);
   }

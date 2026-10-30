@@ -49,6 +49,34 @@ public class TaskItem
     public string?   EmailFrom     { get; set; }   // Phase 5
     public DateTime? EmailDate     { get; set; }   // Phase 5
     public string?   SourceFile    { get; set; }   // Phase 5
+    public int?      RepeatId      { get; set; }   // a copy made by projects.TaskRepeats
+}
+
+// A task that repeats: its details (copied onto each new copy) and its schedule (RepeatRules)
+public class TaskRepeat
+{
+    public int       Id           { get; set; }
+    public int       AssigneeId   { get; set; }
+    public int       CreatedById  { get; set; }
+    public int?      AssignedById { get; set; }
+    public string    Title        { get; set; } = "";
+    public string?   Notes        { get; set; }
+    public int?      ProjectId    { get; set; }
+    public int?      PhaseId      { get; set; }
+    public int?      DepartmentId { get; set; }
+    public decimal?  EstHours     { get; set; }
+    public string    Unit         { get; set; } = RepeatRules.Week;
+    public int       Every        { get; set; } = 1;
+    public string?   Days         { get; set; }   // "1,4" = Mon, Thu
+    public int?      MonthDay     { get; set; }
+    public DateTime  StartDate    { get; set; }
+    public DateTime? EndDate      { get; set; }
+    public DateTime? NextDate     { get; set; }   // the next copy to make; null once ended
+    public bool      IsActive     { get; set; } = true;
+    public DateTime  CreatedAt    { get; set; } = DateTime.UtcNow;
+    public DateTime  UpdatedAt    { get; set; } = DateTime.UtcNow;
+
+    public RepeatRule Rule() => new(Unit, Every, RepeatRules.ParseDays(Days), MonthDay, StartDate, EndDate);
 }
 
 public class TaskComment
@@ -100,6 +128,20 @@ public static class TaskModel
             e.HasIndex(x => x.MeetingId);
         });
 
+        mb.Entity<TaskRepeat>(e =>
+        {
+            e.ToTable("TaskRepeats", "projects");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Title).HasMaxLength(200).IsRequired();
+            e.Property(x => x.EstHours).HasColumnType("decimal(5,2)");
+            e.Property(x => x.Unit).HasMaxLength(10).IsRequired();
+            e.Property(x => x.Days).HasMaxLength(20);
+            e.Property(x => x.StartDate).HasColumnType("date");
+            e.Property(x => x.EndDate).HasColumnType("date");
+            e.Property(x => x.NextDate).HasColumnType("date");
+            e.HasIndex(x => new { x.IsActive, x.NextDate });
+        });
+
         mb.Entity<TaskComment>(e =>
         {
             e.ToTable("TaskComments", "projects");
@@ -125,6 +167,17 @@ public class TaskCreateRequest
     public DateTime? DueDate  { get; set; }
     public decimal?  EstHours { get; set; }
     public int?      AssigneeId { get; set; }      // Phase 5: managers can give it to someone else
+    public TaskRepeatRequest? Repeat { get; set; } // makes it repeat from its due date
+}
+
+// A schedule for PUT /api/tasks/{id}/repeat (Unit null or empty stops it repeating)
+public class TaskRepeatRequest
+{
+    public string?   Unit     { get; set; }        // Day / Week / Month
+    public int       Every    { get; set; } = 1;
+    public int[]?    Days     { get; set; }        // weekly: 1 = Mon … 7 = Sun
+    public int?      MonthDay { get; set; }        // monthly: 1-31, 31 = last day
+    public DateTime? EndDate  { get; set; }
 }
 
 public class TaskQuickRequest   { public string? Text { get; set; } }

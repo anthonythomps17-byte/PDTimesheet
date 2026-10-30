@@ -58,6 +58,7 @@ builder.Services.AddControllers();
 
 // Maintenance planning: nightly planner run (Maintenance:NightlyHour / Maintenance:NightlyEnabled)
 builder.Services.AddHostedService<MntNightlyService>();
+builder.Services.AddHostedService<TaskRepeatService>();   // copies of repeating tasks as their dates arrive
 
 // Per-user feature flags (cached 5 minutes per user; see Tasks/FeatureService.cs)
 builder.Services.AddMemoryCache();

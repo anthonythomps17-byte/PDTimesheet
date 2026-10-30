@@ -69,6 +69,7 @@ public class AppDbContext : DbContext
     public DbSet<UserFeature> UserFeatures { get; set; }
     public DbSet<TaskItem> Tasks { get; set; }
     public DbSet<TaskComment> TaskComments { get; set; }
+    public DbSet<TaskRepeat> TaskRepeats { get; set; }
 
     // MEETINGS (see Meetings/MeetingEntities.cs)
     public DbSet<Meeting> Meetings { get; set; }
