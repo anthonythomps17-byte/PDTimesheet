@@ -122,22 +122,30 @@ function mdProjectOptions(selected) {
     `<option value="${p.projectId}" ${String(p.projectId) === String(selected ?? "") ? "selected" : ""}>${mdEsc(p.name)}</option>`).join("");
 }
 
-// One "For" list: open projects, then departments (whose hours go to Department support).
-// Values are "p:12" / "d:3"; mdForValue reads them back.
-function mdForOptions(projectId, departmentId) {
+// One "For" list: open projects, then departments (whose hours go to Department support),
+// then Admin / Training / Reporting / Other. Values are "p:12" / "d:3" / "w:Training"; mdForValue reads them back.
+function mdForOptions(projectId, departmentId, workType) {
   const projects = mdState.lookups?.projects || [];
   const depts = mdState.lookups?.departments || [];
+  const workTypes = mdState.lookups?.nonProjectWorkTypes || ["Admin", "Training", "Reporting", "Other"];
   const sel = v => v ? "selected" : "";
-  return `<option value="">No project or department</option>
+  return `<option value="">Not set</option>
     ${projects.length ? `<optgroup label="Projects">${projects.map(p =>
       `<option value="p:${p.projectId}" ${sel(String(p.projectId) === String(projectId ?? ""))}>${mdEsc(p.name)}</option>`).join("")}</optgroup>` : ""}
     ${depts.length ? `<optgroup label="Departments (department support)">${depts.map(d =>
-      `<option value="d:${d.departmentId}" ${sel(String(d.departmentId) === String(departmentId ?? ""))}>${mdEsc(d.name)}</option>`).join("")}</optgroup>` : ""}`;
+      `<option value="d:${d.departmentId}" ${sel(String(d.departmentId) === String(departmentId ?? ""))}>${mdEsc(d.name)}</option>`).join("")}</optgroup>` : ""}
+    <optgroup label="Other work">${workTypes.map(w =>
+      `<option value="w:${mdEsc(w)}" ${sel(w === workType)}>${mdEsc(w)}</option>`).join("")}</optgroup>`;
 }
 
 function mdForValue(v) {
   const [kind, id] = String(v || "").split(":");
-  return { projectId: kind === "p" ? Number(id) : null, departmentId: kind === "d" ? Number(id) : null };
+  return { projectId: kind === "p" ? Number(id) : null, departmentId: kind === "d" ? Number(id) : null, workType: kind === "w" ? id : null };
+}
+
+// The chip for a task's work type (Training…), when it has one instead of a project or department
+function mdWorkChip(t) {
+  return t.workType ? `<span class="md-chip md-chip-work" title="Hours go on your timesheet as ${mdEsc(t.workType)}">${mdEsc(t.workType)}</span>` : "";
 }
 
 // The phase list follows the "For" pick: only a project has phases
@@ -239,6 +247,7 @@ function mdRow(t) {
     ? `<span class="md-chip md-chip-project">${mdEsc(t.projectName)}${t.phaseName ? ` · ${mdEsc(t.phaseName)}` : ""}</span>`
     : t.departmentName
       ? `<span class="md-chip md-chip-dept" title="Hours go to Department support">Dept: ${mdEsc(t.departmentName)}</span>`
+    : t.workType ? mdWorkChip(t)
     : t.projectHint && t.canEdit
       ? `<label class="md-chip md-chip-pick" title="#${mdEsc(t.projectHint)} didn't match exactly one project">
            Pick a project for #${mdEsc(t.projectHint)}
@@ -314,12 +323,12 @@ function mdAllTasks() {
 }
 
 function mdForText(t) {
-  return t.projectName || (t.departmentName ? `Dept: ${t.departmentName}` : "");
+  return t.projectName || (t.departmentName ? `Dept: ${t.departmentName}` : t.workType || "");
 }
 
 function mdMatches(t, q) {
   if (!q) return true;
-  return [t.title, t.notes, t.projectName, t.departmentName, t.sourceLabel, t.assigneeName]
+  return [t.title, t.notes, t.projectName, t.departmentName, t.workType, t.sourceLabel, t.assigneeName]
     .some(v => String(v || "").toLowerCase().includes(q));
 }
 
@@ -350,8 +359,8 @@ function mdGroups(tasks, group) {
   } else {
     const map = new Map();
     open.forEach(t => {
-      const key = t.projectId ? `p:${t.projectId}` : t.departmentId ? `d:${t.departmentId}` : "none";
-      if (!map.has(key)) map.set(key, { key, label: mdForText(t) || "No project", tone: t.projectId ? "blue" : t.departmentId ? "green" : "slate", tasks: [] });
+      const key = t.projectId ? `p:${t.projectId}` : t.departmentId ? `d:${t.departmentId}` : t.workType ? `w:${t.workType}` : "none";
+      if (!map.has(key)) map.set(key, { key, label: mdForText(t) || "Not set", tone: t.projectId ? "blue" : t.departmentId ? "green" : t.workType ? "violet" : "slate", tasks: [] });
       map.get(key).tasks.push(t);
     });
     groups = [...map.values()].sort((a, b) => (a.key === "none") - (b.key === "none") || a.label.localeCompare(b.label));
@@ -377,6 +386,7 @@ function mdCard(t) {
   const mine = t.assigneeId === getCurrentUserId();
   const where = t.projectName ? `<span class="md-chip md-chip-project">${mdEsc(t.projectName)}${t.phaseName ? ` · ${mdEsc(t.phaseName)}` : ""}</span>`
     : t.departmentName ? `<span class="md-chip md-chip-dept">Dept: ${mdEsc(t.departmentName)}</span>`
+    : t.workType ? mdWorkChip(t)
     : t.projectHint && t.canEdit ? `<span class="md-chip md-chip-pick">#${mdEsc(t.projectHint)}: pick a project</span>` : "";
   const note = (t.notes || "").trim().split(/\r?\n/).find(l => l.trim());
   const dueTone = t.status === "Done" ? "done" : t.overdue ? "late" : t._due === "today" ? "today" : "later";
@@ -529,11 +539,11 @@ async function mdDropOn(id, colKey) {
   if (t.status === "Done") { showToast("Reopen it first: drop it on To do in the Progress grouping.", "info"); return; }
   if (group === "project") {
     const v = mdForValue(colKey);
-    if (v.projectId === (t.projectId || null) && v.departmentId === (t.departmentId || null)) return;
+    if (v.projectId === (t.projectId || null) && v.departmentId === (t.departmentId || null) && v.workType === (t.workType || null)) return;
     const name = v.projectId ? mdState.lookups?.projects?.find(p => p.projectId === v.projectId)?.name
-      : v.departmentId ? mdState.lookups?.departments?.find(d => d.departmentId === v.departmentId)?.name : null;
-    await mdPatch(id, { projectId: v.projectId, departmentId: v.departmentId, phaseId: null },
-      name ? `Moved to ${name}.` : "Moved to no project.");
+      : v.departmentId ? mdState.lookups?.departments?.find(d => d.departmentId === v.departmentId)?.name : v.workType;
+    await mdPatch(id, { projectId: v.projectId, departmentId: v.departmentId, workType: v.workType, phaseId: null },
+      name ? `Moved to ${name}.` : "Moved to not set.");
     return;
   }
   if (colKey === "today") await mdPatch(id, { dueDate: mdState.data.today || mdYmd(new Date()) }, "Due today.");
@@ -589,7 +599,7 @@ function mdAssignedHtml() {
           <span class="md-chip md-chip-person">${mdEsc(t.assigneeName || "")}</span>
           ${state(t)}
           ${t.projectName ? `<span class="md-chip md-chip-project">${mdEsc(t.projectName)}</span>`
-            : t.departmentName ? `<span class="md-chip md-chip-dept">Dept: ${mdEsc(t.departmentName)}</span>` : ""}
+            : t.departmentName ? `<span class="md-chip md-chip-dept">Dept: ${mdEsc(t.departmentName)}</span>` : mdWorkChip(t)}
           ${t.dueDate ? `<span class="md-chip ${t.overdue ? "md-chip-overdue" : ""}">${t.overdue ? "Overdue · " : ""}${mdDueText(t)}</span>` : ""}
           <span class="md-chip">${mdEsc(MD_STATUSES.find(s => s.key === t.status)?.label || t.status)}</span>
         </div>
@@ -653,7 +663,7 @@ function mdTaskHtml() {
   const panel = (key, html) => `<div class="md-tm-panel" data-md-panel="${key}" role="tabpanel" ${mdState.tab === key ? "" : "hidden"}>${html}</div>`;
 
   const where = t.projectName ? `<span class="md-chip md-chip-project">${mdEsc(t.projectName)}${t.phaseName ? ` · ${mdEsc(t.phaseName)}` : ""}</span>`
-    : t.departmentName ? `<span class="md-chip md-chip-dept">Dept: ${mdEsc(t.departmentName)}</span>` : "";
+    : t.departmentName ? `<span class="md-chip md-chip-dept">Dept: ${mdEsc(t.departmentName)}</span>` : mdWorkChip(t);
   const due = t.dueDate ? `<span class="md-chip ${t.overdue ? "md-chip-overdue" : ""}">${t.overdue ? "Overdue · " : "Due "}${mdUk(t.dueDate)}</span>` : `<span class="md-chip">No due date</span>`;
   const source = !t.sourceLabel ? ""
     : t.meetingId && hasFeature("Meetings")
@@ -677,7 +687,7 @@ function mdTaskHtml() {
   const details = `
     <form class="md-edit" data-md-edit="${t.id}" autocomplete="off">
       <label class="md-wide">Title<input name="title" maxlength="200" value="${mdEsc(t.title)}" ${ro} required /></label>
-      <label>For<select name="for" ${ro}>${mdForOptions(t.projectId, t.departmentId)}</select></label>
+      <label>For<select name="for" ${ro}>${mdForOptions(t.projectId, t.departmentId, t.workType)}</select></label>
       <label>Phase<select name="phaseId" ${ro || (t.projectId ? "" : "disabled")}>${mdPhaseOptions(t.projectId, t.phaseId)}</select></label>
       <label>Due<input type="date" name="dueDate" value="${t.dueDate || ""}" ${ro} /></label>
       <label>Estimated hours<input type="number" name="estHours" min="0.25" max="999" step="0.25" value="${t.estHours ?? ""}" ${ro} /></label>
@@ -686,7 +696,8 @@ function mdTaskHtml() {
         ? `<label class="md-wide">Assigned to<select name="assigneeId">${mdPeopleOptions(t.assigneeId)}</select></label>`
         : !mine ? `<label class="md-wide">Assigned to<input value="${mdEsc(t.assigneeName || "")}" disabled /></label>` : ""}
       <label class="md-wide">Notes<textarea name="notes" rows="6" ${ro}>${mdEsc(t.notes || "")}</textarea></label>
-      ${t.departmentId ? `<div class="md-wide md-muted">Hours logged on this task go on your timesheet as Department support for ${mdEsc(t.departmentName || "")}.</div>` : ""}
+      ${t.departmentId ? `<div class="md-wide md-muted">Hours logged on this task go on your timesheet as Department support for ${mdEsc(t.departmentName || "")}.</div>`
+        : t.workType ? `<div class="md-wide md-muted">Hours logged on this task go on your timesheet as ${mdEsc(t.workType)}.</div>` : ""}
       ${t.canEdit ? `<div class="md-wide md-actions">
         <button type="submit" class="primary-btn">Save changes</button>
         ${isOpen ? `<button type="button" class="secondary-btn" data-md-cancel="${t.id}">Cancel task</button>` : ""}
@@ -954,12 +965,13 @@ function mdAskLogTime(task, afterDone) {
   const workTypes = mdState.lookups?.nonProjectWorkTypes || ["Admin", "Training", "Reporting", "Other"];
   const m = mdModal(`
     <h3>${task.projectName ? `Log hours against ${mdEsc(task.projectName)}?`
-      : task.departmentName ? `Log hours to department support for ${mdEsc(task.departmentName)}?` : "Log hours to your timesheet?"}</h3>
+      : task.departmentName ? `Log hours to department support for ${mdEsc(task.departmentName)}?`
+      : task.workType ? `Log hours to ${mdEsc(task.workType)}?` : "Log hours to your timesheet?"}</h3>
     <p class="md-muted">${mdEsc(task.title)}${task.loggedHours > 0 ? ` · ${mdHours(task.loggedHours)} logged so far` : ""}</p>
     <form id="mdLogForm" class="md-log-form">
       <label>Hours<input type="number" name="hours" min="0.25" max="15" step="0.25" value="${hours}" required /></label>
       <label>Date<input type="date" name="date" value="${mdYmd(new Date())}" max="${mdYmd(new Date())}" required /></label>
-      ${task.projectId || task.departmentId ? "" : `<label>Work type<select name="workType">${workTypes.map(w => `<option ${w === "Other" ? "selected" : ""}>${w}</option>`).join("")}</select></label>`}
+      ${task.projectId || task.departmentId || task.workType ? "" : `<label>Work type<select name="workType">${workTypes.map(w => `<option ${w === "Other" ? "selected" : ""}>${w}</option>`).join("")}</select></label>`}
       <div class="md-log-msg form-message"></div>
       <div class="md-actions">
         <button type="submit" class="primary-btn">Log hours</button>
@@ -1366,7 +1378,8 @@ const myDayModule = {
 
     const full = document.getElementById("mdFullForm");
     const keepFor = full.elements.for.value;
-    full.elements.for.innerHTML = mdForOptions(mdForValue(keepFor).projectId, mdForValue(keepFor).departmentId);
+    const kept = mdForValue(keepFor);
+    full.elements.for.innerHTML = mdForOptions(kept.projectId, kept.departmentId, kept.workType);
     const keepPhase = full.phaseId.value;
     mdSyncPhase(full);
     full.phaseId.value = keepPhase;

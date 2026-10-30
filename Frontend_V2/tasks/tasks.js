@@ -52,6 +52,7 @@ function tkDue(ymd) {
 function tkFor(t) {
   if (t.projectName) return t.phaseName ? `${t.projectName} · ${t.phaseName}` : t.projectName;
   if (t.departmentName) return `Dept: ${t.departmentName}`;
+  if (t.workType) return t.workType;
   return t.projectHint ? `#${t.projectHint}` : "";
 }
 function tkFind(id) {
@@ -374,6 +375,14 @@ function tkRenderSheet() {
         <button class="primary-btn" type="submit">Block</button>
       </form>
 
+      ${!t.projectId && !t.departmentId && t.canEdit ? `
+      <div class="tk-field">
+        <span>Type</span>
+        <div class="tk-due-row" role="group" aria-label="Type of work">
+          ${workTypes.map(w => `<button class="tk-chip${t.workType === w ? " on" : ""}" data-tk-work="${tkEsc(w)}" aria-pressed="${t.workType === w}">${tkEsc(w)}</button>`).join("")}
+        </div>
+      </div>` : ""}
+
       <div class="tk-field">
         <span>Due</span>
         <div class="tk-due-row">
@@ -396,11 +405,12 @@ function tkRenderSheet() {
         <form id="tkLogForm" class="tk-log">
           <input type="number" name="hours" min="0.25" max="15" step="0.25" inputmode="decimal" placeholder="Hours" aria-label="Hours" required />
           <input type="date" name="date" value="${tkAddDays(0)}" max="${tkAddDays(0)}" aria-label="Date" required />
-          ${t.projectId || t.departmentId ? "" : `<select name="workType" aria-label="Work type">${workTypes.map(w => `<option ${w === "Other" ? "selected" : ""}>${tkEsc(w)}</option>`).join("")}</select>`}
+          ${t.projectId || t.departmentId || t.workType ? "" : `<select name="workType" aria-label="Work type">${workTypes.map(w => `<option ${w === "Other" ? "selected" : ""}>${tkEsc(w)}</option>`).join("")}</select>`}
           <button class="primary-btn" type="submit">Log</button>
         </form>
         <p class="tk-hint">${t.projectName ? `Goes on your timesheet against ${tkEsc(t.projectName)}.`
           : t.departmentName ? `Goes on your timesheet as department support for ${tkEsc(t.departmentName)}.`
+          : t.workType ? `Goes on your timesheet as ${tkEsc(t.workType)}.`
           : "Goes on your timesheet under the work type you pick."}</p>
       </section>` : ""}
 
@@ -463,7 +473,7 @@ async function tkPatch(body, message, redraw = false) {
 }
 
 document.getElementById("tkSheet").addEventListener("click", async e => {
-  const el = e.target.closest("[data-tk-close], [data-tk-sheet-check], [data-tk-status], [data-tk-due], [data-tk-accept], [data-tk-pushback-show], [data-tk-cancel]");
+  const el = e.target.closest("[data-tk-close], [data-tk-sheet-check], [data-tk-status], [data-tk-due], [data-tk-work], [data-tk-accept], [data-tk-pushback-show], [data-tk-cancel]");
   if (!el || !tk.detail) return;
   const t = tk.detail.task;
 
@@ -491,6 +501,12 @@ document.getElementById("tkSheet").addEventListener("click", async e => {
   if (el.dataset.tkDue !== undefined) {
     document.getElementById("tkDueInput").value = el.dataset.tkDue;
     return tkPatch({ dueDate: el.dataset.tkDue || null }, "Due date changed.", true);
+  }
+
+  // Tapping the chosen type again clears it
+  if (el.dataset.tkWork !== undefined) {
+    const w = tk.detail.task.workType === el.dataset.tkWork ? null : el.dataset.tkWork;
+    return tkPatch({ workType: w }, w ? `Set as ${w}.` : "Type cleared.", true);
   }
 
   if (el.hasAttribute("data-tk-accept")) {

@@ -562,6 +562,12 @@ body.tk-sheet-open {
   font-weight: 800;
 }
 
+.tk-chip.on {
+  border-color: #7c3aed;
+  background: #f5f3ff;
+  color: #5b21b6;
+}
+
 .tk-saved {
   min-height: 18px;
   margin: -10px 0 -6px;

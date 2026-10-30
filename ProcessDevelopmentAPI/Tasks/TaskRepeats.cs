@@ -97,6 +97,7 @@ public static class TaskRepeatOps
         repeat.ProjectId = task.ProjectId;
         repeat.PhaseId = task.PhaseId;
         repeat.DepartmentId = task.DepartmentId;
+        repeat.WorkType = task.WorkType;
         repeat.EstHours = task.EstHours;
         repeat.AssigneeId = task.AssigneeId!.Value;
         repeat.AssignedById = task.AssignedById != null && task.AssignedById != task.AssigneeId ? task.AssignedById : null;
@@ -110,7 +111,7 @@ public static class TaskRepeatOps
     static TaskItem Copy(TaskRepeat r, DateTime due) => new()
     {
         Title = r.Title, Notes = r.Notes,
-        ProjectId = r.ProjectId, PhaseId = r.PhaseId, DepartmentId = r.DepartmentId,
+        ProjectId = r.ProjectId, PhaseId = r.PhaseId, DepartmentId = r.DepartmentId, WorkType = r.WorkType,
         EstHours = r.EstHours, DueDate = due,
         AssigneeId = r.AssigneeId, CreatedById = r.CreatedById,
         AssignedById = r.AssignedById, Accepted = r.AssignedById != null ? true : null,

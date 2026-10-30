@@ -20,8 +20,8 @@ public static class TaskTools
         return s.Length == 0 ? null : TaskCodes.Statuses.FirstOrDefault(x => x.Equals(s, StringComparison.OrdinalIgnoreCase)) ?? text;
     }
 
-    // The project, or "Dept: Engineering" for a department task
-    static string? ProjectOrDept(TaskView v) => v.ProjectName ?? (v.DepartmentName != null ? $"Dept: {v.DepartmentName}" : null);
+    // The project, "Dept: Engineering" for a department task, or the work type (Training…)
+    static string? ProjectOrDept(TaskView v) => v.ProjectName ?? (v.DepartmentName != null ? $"Dept: {v.DepartmentName}" : v.WorkType);
 
     static async Task<string> Line(AppDbContext db, TaskItem t, McpCaller c)
     {
@@ -84,11 +84,14 @@ public static class TaskTools
         [Description("Due date: 2026-10-30, 30/10/2026, today, tomorrow, fri, or nodate. Leave out for today.")] string? due = null,
         [Description("Estimated hours, e.g. 1.5")] decimal? estHours = null,
         [Description("Notes")] string? notes = null,
-        [Description("Department name or part of it, for department support work instead of a project, e.g. 'engineering'")] string? department = null) =>
+        [Description("Department name or part of it, for department support work instead of a project, e.g. 'engineering'")] string? department = null,
+        [Description("Admin, Training, Reporting or Other, for work that isn't for a project or a department")] string? workType = null) =>
         McpAccess.Run(http, db, features, Log(logs), "pd_add_task", FeatureKeys.MyTasks, async c =>
         {
             if (!string.IsNullOrWhiteSpace(project) && !string.IsNullOrWhiteSpace(department))
                 return McpReply.Fail("A task is for a project or a department, not both. Nothing was added.");
+            var workTypeError = TaskOps.CheckWorkType(string.IsNullOrWhiteSpace(project) ? null : 0, string.IsNullOrWhiteSpace(department) ? null : 0, workType);
+            if (workTypeError != null) return McpReply.Fail(workTypeError + " Nothing was added.");
             int? departmentId = null;
             if (!string.IsNullOrWhiteSpace(department))
             {
@@ -121,7 +124,7 @@ public static class TaskTools
             if (!string.IsNullOrWhiteSpace(due) && !McpText.TryDue(due, DateTime.Today, out dueDate))
                 return McpReply.Fail($"Couldn't read the due date \"{due}\". Use 2026-10-30, 30/10/2026, today, tomorrow or a weekday. Nothing was added.");
 
-            var (task, error) = await TaskOps.Create(db, c.UserId, title, notes, projectId, null, dueDate, estHours, TaskCodes.Mcp, departmentId: departmentId);
+            var (task, error) = await TaskOps.Create(db, c.UserId, title, notes, projectId, null, dueDate, estHours, TaskCodes.Mcp, departmentId: departmentId, workType: workType);
             if (error != null) return McpReply.Fail(error);
             return new McpReply($"Added {await Line(db, task!, c)}");
         });

@@ -67,6 +67,19 @@ public static class TaskOps
         return null;
     }
 
+    // "training" → "Training"; null when it isn't one of TaskCodes.NonProjectWorkTypes
+    public static string? WorkTypeOf(string? text) =>
+        TaskCodes.NonProjectWorkTypes.FirstOrDefault(w => w.Equals((text ?? "").Trim(), StringComparison.OrdinalIgnoreCase));
+
+    // A task is for a project, a department or a work type (Admin / Training / Reporting / Other), only one
+    public static string? CheckWorkType(int? projectId, int? departmentId, string? workType)
+    {
+        if (string.IsNullOrWhiteSpace(workType)) return null;
+        if (WorkTypeOf(workType) == null) return $"Work type must be {string.Join(", ", TaskCodes.NonProjectWorkTypes)}.";
+        if (projectId != null || departmentId != null) return "A task is for a project, a department or a work type, only one.";
+        return null;
+    }
+
     // Open projects as (id, name) for matching a typed name
     public static async Task<List<(int Id, string Name)>> OpenProjects(AppDbContext db) =>
         (await db.Projects.AsNoTracking().ToListAsync()).Where(IsOpenProject).Select(p => (p.ProjectId, p.ProjectName)).ToList();
@@ -74,21 +87,22 @@ public static class TaskOps
     // ── Create ───────────────────────────────────────────────────────────────
 
     // assignee: someone else, already checked with CheckAssignee; extra: fills in anything else (email details);
-    // departmentId: instead of a project, so its hours go to Department support
+    // departmentId: instead of a project, so its hours go to Department support;
+    // workType: Admin / Training / Reporting / Other instead of either
     public static async Task<(TaskItem? Task, string? Error)> Create(AppDbContext db, int me, string? title, string? notes,
         int? projectId, int? phaseId, DateTime? due, decimal? est, string source,
-        (int Id, string Name)? assignee = null, Action<TaskItem>? extra = null, int? departmentId = null)
+        (int Id, string Name)? assignee = null, Action<TaskItem>? extra = null, int? departmentId = null, string? workType = null)
     {
         var t = Clean(title, 200);
         if (t == null) return (null, "Give the task a title.");
         var error = CheckDue(due) ?? CheckEst(est) ?? await CheckProjectAndPhase(db, projectId, phaseId, null)
-            ?? await CheckDepartment(db, projectId, departmentId, null);
+            ?? await CheckDepartment(db, projectId, departmentId, null) ?? CheckWorkType(projectId, departmentId, workType);
         if (error != null) return (null, error);
 
         var task = new TaskItem
         {
             Title = t, Notes = Clean(notes, 20000),
-            ProjectId = projectId, PhaseId = phaseId, DepartmentId = departmentId,
+            ProjectId = projectId, PhaseId = phaseId, DepartmentId = departmentId, WorkType = WorkTypeOf(workType),
             DueDate = due?.Date, EstHours = est,
             AssigneeId = me, CreatedById = me, Source = source
         };
@@ -162,14 +176,17 @@ public static class TaskOps
         var title = Clean(parsed.Title, 200);
         if (title == null) return (null, "Type what needs doing, e.g. Check coater tension #coating @fri ~2h", "");
 
+        // #admin, #training, #reporting and #other are work types, not project names
+        var workType = WorkTypeOf(parsed.ProjectTag);
         var match = new ProjectMatch(ProjectMatchKind.None, null, 0);
-        if (parsed.ProjectTag != null) match = ProjectMatcher.Match(parsed.ProjectTag, await OpenProjects(db));
+        if (parsed.ProjectTag != null && workType == null) match = ProjectMatcher.Match(parsed.ProjectTag, await OpenProjects(db));
 
         var task = new TaskItem
         {
             Title = title,
             ProjectId = match.ProjectId,
-            ProjectHint = match.Kind == ProjectMatchKind.Single ? null : Clean(parsed.ProjectTag, 100),
+            WorkType = workType,
+            ProjectHint = match.Kind == ProjectMatchKind.Single || workType != null ? null : Clean(parsed.ProjectTag, 100),
             DueDate = parsed.DueDate, EstHours = parsed.EstHours,
             AssigneeId = me, CreatedById = me, Source = TaskCodes.Manual
         };
@@ -181,6 +198,7 @@ public static class TaskOps
         var when = task.DueDate != null ? $"due {DayText(task.DueDate.Value)}" : "no due date";
         var message = match.Kind switch
         {
+            _ when workType != null    => $"Added as {workType}, {when}.",
             ProjectMatchKind.Single    => $"Added to {projectNameNow}, {when}.",
             ProjectMatchKind.Ambiguous => $"Added, {when}. #{parsed.ProjectTag} matched {match.Count} projects: pick one on the task.",
             _ when parsed.ProjectTag != null => $"Added, {when}. No open project matched #{parsed.ProjectTag}: pick one on the task.",
@@ -258,7 +276,7 @@ public static class TaskOps
         var hours    = Math.Round(hoursIn, 2);
         var workType = task.ProjectId != null ? "Project"
             : task.DepartmentId != null ? TaskCodes.DepartmentSupport
-            : TaskCodes.NonProjectWorkTypes.FirstOrDefault(w => w.Equals(workTypeIn ?? "", StringComparison.OrdinalIgnoreCase)) ?? (workTypeIn ?? "");
+            : task.WorkType ?? WorkTypeOf(workTypeIn) ?? (workTypeIn ?? "");
         var monday   = date.AddDays(-(((int)date.DayOfWeek + 6) % 7));
 
         var week = await db.TimesheetWeeks.FirstOrDefaultAsync(w => w.UserId == me && w.WeekStartDate == monday);

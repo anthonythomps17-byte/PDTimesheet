@@ -30,6 +30,7 @@ public class TaskItem
     public int?      ProjectId     { get; set; }
     public int?      PhaseId       { get; set; }   // projects.ProjectPhases
     public int?      DepartmentId  { get; set; }   // security.Departments: instead of a project; time goes to Department support
+    public string?   WorkType      { get; set; }   // Admin / Training / Reporting / Other: instead of a project or department
     public int?      AssigneeId    { get; set; }   // null: an action owned outside PD, or not yet given an owner
     public int       CreatedById   { get; set; }
     public int?      AssignedById  { get; set; }   // Phase 5
@@ -64,6 +65,7 @@ public class TaskRepeat
     public int?      ProjectId    { get; set; }
     public int?      PhaseId      { get; set; }
     public int?      DepartmentId { get; set; }
+    public string?   WorkType     { get; set; }
     public decimal?  EstHours     { get; set; }
     public string    Unit         { get; set; } = RepeatRules.Week;
     public int       Every        { get; set; } = 1;
@@ -120,6 +122,7 @@ public static class TaskModel
             e.Property(x => x.DueDate).HasColumnType("date");
             e.Property(x => x.EstHours).HasColumnType("decimal(5,2)");
             e.Property(x => x.ProjectHint).HasMaxLength(100);
+            e.Property(x => x.WorkType).HasMaxLength(20);
             e.Property(x => x.ExternalOwnerName).HasMaxLength(200);
             e.Property(x => x.EmailFrom).HasMaxLength(300);
             e.Property(x => x.SourceFile).HasMaxLength(500);
@@ -135,6 +138,7 @@ public static class TaskModel
             e.Property(x => x.Title).HasMaxLength(200).IsRequired();
             e.Property(x => x.EstHours).HasColumnType("decimal(5,2)");
             e.Property(x => x.Unit).HasMaxLength(10).IsRequired();
+            e.Property(x => x.WorkType).HasMaxLength(20);
             e.Property(x => x.Days).HasMaxLength(20);
             e.Property(x => x.StartDate).HasColumnType("date");
             e.Property(x => x.EndDate).HasColumnType("date");
@@ -164,6 +168,7 @@ public class TaskCreateRequest
     public int?      ProjectId { get; set; }
     public int?      PhaseId  { get; set; }
     public int?      DepartmentId { get; set; }    // instead of a project
+    public string?   WorkType { get; set; }        // Admin / Training / Reporting / Other, instead of a project or department
     public DateTime? DueDate  { get; set; }
     public decimal?  EstHours { get; set; }
     public int?      AssigneeId { get; set; }      // Phase 5: managers can give it to someone else

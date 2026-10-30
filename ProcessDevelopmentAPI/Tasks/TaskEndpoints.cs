@@ -20,6 +20,7 @@ public class TaskView
     public string?   PhaseName     { get; set; }
     public int?      DepartmentId  { get; set; }
     public string?   DepartmentName { get; set; }
+    public string?   WorkType      { get; set; }   // Admin / Training / Reporting / Other
     public string?   ProjectHint   { get; set; }
     public string    Status        { get; set; } = "";
     public string?   BlockedReason { get; set; }
@@ -114,7 +115,8 @@ public static class TaskEndpoints
             PhaseName     = t.PhaseId != null ? phases.GetValueOrDefault(t.PhaseId.Value) : null,
             DepartmentId  = t.DepartmentId,
             DepartmentName = t.DepartmentId != null ? depts.GetValueOrDefault(t.DepartmentId.Value) : null,
-            ProjectHint   = t.ProjectId == null && t.DepartmentId == null ? t.ProjectHint : null,
+            WorkType      = t.WorkType,
+            ProjectHint   = t.ProjectId == null && t.DepartmentId == null && t.WorkType == null ? t.ProjectHint : null,
             Status        = t.Status,
             BlockedReason = t.BlockedReason,
             DueDate       = t.DueDate != null ? Ymd(t.DueDate.Value) : null,
@@ -384,7 +386,7 @@ public static class TaskEndpoints
                 assignee = (aid, name);
             }
             var (task, error) = await TaskOps.Create(db, me, r.Title, r.Notes, r.ProjectId, r.PhaseId, r.DueDate, r.EstHours, TaskCodes.Email, assignee,
-                t => { t.EmailFrom = TaskOps.Clean(pending.From, 300); t.EmailDate = pending.Date; }, r.DepartmentId);
+                t => { t.EmailFrom = TaskOps.Clean(pending.From, 300); t.EmailDate = pending.Date; }, r.DepartmentId, r.WorkType);
             if (error != null) return Bad(error);
 
             task!.SourceFile = EmailCapture.Attach(config, token, task.Id, pending);
@@ -410,7 +412,7 @@ public static class TaskEndpoints
                 assignee = (aid, name);
             }
             var (task, error) = await TaskOps.Create(db, me, r.Title, r.Notes,
-                r.ProjectId, r.PhaseId, r.DueDate, r.EstHours, TaskCodes.Manual, assignee, departmentId: r.DepartmentId);
+                r.ProjectId, r.PhaseId, r.DueDate, r.EstHours, TaskCodes.Manual, assignee, departmentId: r.DepartmentId, workType: r.WorkType);
             if (error != null) return Bad(error);
             if (!string.IsNullOrWhiteSpace(r.Repeat?.Unit))
             {
@@ -463,13 +465,19 @@ public static class TaskEndpoints
                 // Picking a project drops the department and the other way round, unless both are sent
                 var departmentId = Has("departmentId") ? Int("departmentId") : Has("projectId") && projectId != null ? null : task.DepartmentId;
                 if (departmentId != null && !Has("projectId")) { projectId = null; phaseId = null; }
+                // Likewise a work type drops both, and either of them drops the work type
+                var workType = Has("workType") ? (IsNull("workType") ? null : f["workType"].GetString())
+                    : projectId != null || departmentId != null ? null : task.WorkType;
+                if (workType != null && !Has("projectId") && !Has("departmentId")) { projectId = null; phaseId = null; departmentId = null; }
                 var error = await TaskOps.CheckProjectAndPhase(db, projectId, phaseId, task.ProjectId)
-                    ?? await TaskOps.CheckDepartment(db, projectId, departmentId, task.DepartmentId);
+                    ?? await TaskOps.CheckDepartment(db, projectId, departmentId, task.DepartmentId)
+                    ?? TaskOps.CheckWorkType(projectId, departmentId, workType);
                 if (error != null) return Bad(error);
-                if (projectId != null || departmentId != null) task.ProjectHint = null;
+                if (projectId != null || departmentId != null || workType != null) task.ProjectHint = null;
                 task.ProjectId = projectId;
                 task.PhaseId = phaseId;
                 task.DepartmentId = departmentId;
+                task.WorkType = TaskOps.WorkTypeOf(workType);
 
                 if (Has("dueDate"))
                 {
@@ -553,7 +561,7 @@ public static class TaskEndpoints
             return Results.Ok(list.Select(r => new
             {
                 r.Id, r.Title,
-                forName = r.ProjectId != null ? projects.GetValueOrDefault(r.ProjectId.Value) : r.DepartmentId != null ? "Dept: " + depts.GetValueOrDefault(r.DepartmentId.Value) : null,
+                forName = r.ProjectId != null ? projects.GetValueOrDefault(r.ProjectId.Value) : r.DepartmentId != null ? "Dept: " + depts.GetValueOrDefault(r.DepartmentId.Value) : r.WorkType,
                 r.AssigneeId, assigneeName = names.GetValueOrDefault(r.AssigneeId),
                 text = RepeatRules.Describe(r.Rule()),
                 nextDate = r.NextDate != null ? Ymd(r.NextDate.Value) : null,

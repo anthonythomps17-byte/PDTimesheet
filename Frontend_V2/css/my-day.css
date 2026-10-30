@@ -112,6 +112,7 @@ details.md-section:not([open]) > summary { border-bottom: 0; }
 .md-done-when { font-size: 12px; color: var(--muted); margin-right: 4px; }
 
 .md-chip-dept { color: #0f5132; background: #ecfdf5; border-color: #a7f3d0; }
+.md-chip-work { color: #5b21b6; background: #f5f3ff; border-color: #ddd6fe; }
 .md-note-line {
   margin-top: 3px; font-size: 12px; color: var(--muted);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 70ch;

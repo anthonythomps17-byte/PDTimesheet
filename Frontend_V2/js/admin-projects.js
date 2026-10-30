@@ -719,6 +719,10 @@ const projectsModule = {
       host.innerHTML = `
         <div class="project-dashboard-shell">
 
+          ${canViewAll ? `<div style="display:flex;justify-content:flex-end;">
+            <button type="button" id="projNewBtn" class="primary-btn">+ New project</button>
+          </div>` : ""}
+
           <section class="project-summary-grid">
             <article class="project-summary-card">
               <span>Projects</span>
@@ -1142,6 +1146,9 @@ const projectsModule = {
         seg.addEventListener("mouseleave", () => { projSegTip.style.display = "none"; });
       });
 
+      document.getElementById("projNewBtn")?.addEventListener("click", () =>
+        projShowEditModal({ projectManagerUserId: currentId }, projectDashboardState.allUsers));
+
       // Edit project buttons
       host.querySelectorAll("[data-edit-proj]").forEach(btn => {
         btn.addEventListener("click", (e) => {
@@ -1357,6 +1364,7 @@ function projShowEditModal(project, allUsers) {
   const folderUrl = adminPick(project, "projectFolderUrl", "ProjectFolderUrl") || "";
   const stage = adminPick(project, "lifecycleStage", "LifecycleStage") || "";
   const ptype = adminPick(project, "projectType", "ProjectType") || "";
+  const isNew = !Number(id);
 
   const mgrOptions = (allUsers || []).map(u => {
     const uid = Number(u.userId||u.UserId);
@@ -1373,7 +1381,7 @@ function projShowEditModal(project, allUsers) {
     <div id="projEditBackdrop" style="position:absolute;inset:0;background:rgba(15,23,42,0.5);backdrop-filter:blur(3px);"></div>
     <div style="position:relative;background:#fff;border-radius:20px;box-shadow:0 32px 80px rgba(15,23,42,0.28);width:min(580px,95vw);max-height:85vh;display:flex;flex-direction:column;z-index:1;">
       <div style="display:flex;align-items:center;justify-content:space-between;padding:20px 24px 16px;border-bottom:1px solid #e2e8f0;">
-        <h3 style="margin:0;font-size:16px;font-weight:900;">Edit Project</h3>
+        <h3 style="margin:0;font-size:16px;font-weight:900;">${isNew ? "New project" : "Edit project"}</h3>
         <button id="projEditClose" style="width:32px;height:32px;border:1px solid #e2e8f0;border-radius:999px;background:#f8fafc;cursor:pointer;font-size:14px;color:#64748b;">✕</button>
       </div>
       <div style="padding:20px 24px;overflow-y:auto;flex:1;">
@@ -1436,7 +1444,7 @@ function projShowEditModal(project, allUsers) {
         </div>
         <div id="projEditMsg" style="margin-top:10px;font-size:12px;color:#dc2626;display:none;"></div>
         <div style="display:flex;gap:8px;margin-top:18px;">
-          <button id="projEditSave" class="primary-btn">Save changes</button>
+          <button id="projEditSave" class="primary-btn">${isNew ? "Create project" : "Save changes"}</button>
           <button id="projEditCancel" class="secondary-btn">Cancel</button>
         </div>
       </div>
@@ -1470,7 +1478,7 @@ function projShowEditModal(project, allUsers) {
   if (peTeam) {
     peTeam.dataset.addBtn = "peTeamAddBtn";
     projTeamBind(peTeam, allUsers || []);
-    apiRequest(`/api/projects/${id}/allocations`).then(list => {
+    if (!isNew) apiRequest(`/api/projects/${id}/allocations`).then(list => {
       (list || []).forEach(a => {
         if (peTeam._addRow) peTeam._addRow(adminPick(a, "userId", "UserId"), adminPick(a, "allocatedHours", "AllocatedHours"));
       });
@@ -1515,7 +1523,7 @@ function projShowEditModal(project, allUsers) {
       document.getElementById("projEditSave").textContent = "Saving…";
       document.getElementById("projEditSave").disabled    = true;
       await api.saveProject(payload);
-      showToast("Project updated.", "success");
+      showToast(isNew ? "Project created." : "Project updated.", "success");
       projectDashboardState.allRawProjects = [];
       close();
       await projectsModule.load();
@@ -1523,7 +1531,7 @@ function projShowEditModal(project, allUsers) {
       const msg = document.getElementById("projEditMsg");
       msg.textContent = err.message;
       msg.style.display = "block";
-      document.getElementById("projEditSave").textContent = "Save changes";
+      document.getElementById("projEditSave").textContent = isNew ? "Create project" : "Save changes";
       document.getElementById("projEditSave").disabled    = false;
     }
   });
@@ -1936,7 +1944,7 @@ function projTeamRecalcBudget(container) {
     const h = parseFloat(r.querySelector("[data-team-hours]").value);
     if (!isNaN(h)) sum += h;
   });
-  const bud = document.querySelector("#adminProjectForm [name='budgetHours']") || document.getElementById("peBudgH");
+  const bud = document.getElementById("peBudgH");
   if (bud && container.dataset.budgetTarget !== "none") bud.value = sum > 0 ? sum : "";
 }
 function projTeamBind(container, userList) {
@@ -1981,38 +1989,13 @@ function adminProjectOptions(selectedId) {
   }).join("");
 }
 
-function adminRenderProjectEditor() {
-  const projectHost = document.getElementById("adminProjectRows");
+function adminRenderAllocations() {
   const allocationHost = document.getElementById("adminAllocationRows");
-  if (!projectHost || !allocationHost) return;
+  if (!allocationHost) return;
 
-  const projects = adminAsArray(adminState.projectData?.projects, "projects");
   const allocations = adminAsArray(adminState.projectData?.allocations, "allocations");
   const yearStart = adminDateOnly(adminState.projectData?.holidayYear?.start || adminState.projectData?.holidayYear?.Start);
   const yearEnd = adminDateOnly(adminState.projectData?.holidayYear?.end || adminState.projectData?.holidayYear?.End);
-
-  projectHost.innerHTML = projects.map(project => {
-    const id = adminPick(project, "projectId", "ProjectId");
-    const code = adminPick(project, "projectCode", "ProjectCode") || "";
-    const name = adminPick(project, "projectName", "ProjectName");
-    const managerId = adminPick(project, "projectManagerUserId", "ProjectManagerUserId");
-    const managerName = adminAsArray(adminState.projectData?.users, "users")
-      .find(u => String(adminPick(u, "userId", "UserId")) === String(managerId));
-    const active = adminPick(project, "isActive", "IsActive") !== false;
-    const budgetHours = projectNumber(adminPick(project, "budgetHours", "BudgetHours"));
-    const budgetCost = projectNumber(adminPick(project, "budgetCost", "BudgetCost"));
-
-    return `
-      <div class="admin-project-row" data-admin-project-id="${id}">
-        <span><b>${code || "No code"}</b>${name}</span>
-        <span>${managerName ? adminPick(managerName, "fullName", "FullName") : "No manager"}</span>
-        <span>${projectHours(budgetHours)}</span>
-        <span>${projectMoney(budgetCost)}</span>
-        <span class="risk-pill ${active ? "green" : "red"}">${active ? "Active" : "Inactive"}</span>
-        <button type="button" class="secondary-btn" data-edit-project="${id}">Edit</button>
-      </div>
-    `;
-  }).join("") || `<div class="empty-state">No projects found.</div>`;
 
   allocationHost.innerHTML = allocations.map(allocation => `
     <div class="admin-allocation-row" data-allocation-row data-allocation-id="${adminPick(allocation, "projectResourceAllocationId", "ProjectResourceAllocationId") || 0}">
@@ -2026,108 +2009,6 @@ function adminRenderProjectEditor() {
 
   const year = document.getElementById("projectAllocationYearStart");
   if (year) year.textContent = yearStart ? `Allocation year: ${yearStart} to ${yearEnd}` : "";
-}
-
-function adminClearProjectForm() {
-  const form = document.getElementById("adminProjectForm");
-  if (!form) return;
-  form.reset();
-  adminPhaseView = null;
-  ["startDate", "targetEndDate"].forEach(n => {
-    const el = form.querySelector(`[name='${n}']`);
-    if (!el) return;
-    el.readOnly = false; el.style.background = ""; el.style.color = ""; el.title = "";
-    el.closest("label")?.querySelector(".ph-set-by")?.remove();
-  });
-  form.querySelector("[name='projectId']").value = "0";
-  form.querySelector("[name='isActive']").value = "true";
-  document.getElementById("adminProjectFormTitle").textContent = "Add Project";
-}
-
-// Phases of the project loaded in the Admin project form (null when none / new project)
-let adminPhaseView = null;
-
-function adminFillProjectForm(projectId) {
-  const project = adminAsArray(adminState.projectData?.projects, "projects")
-    .find(p => String(adminPick(p, "projectId", "ProjectId")) === String(projectId));
-  const form = document.getElementById("adminProjectForm");
-  if (!project || !form) return;
-
-  form.querySelector("[name='projectId']").value = adminPick(project, "projectId", "ProjectId") || 0;
-  form.querySelector("[name='projectCode']").value = adminPick(project, "projectCode", "ProjectCode") || "";
-  form.querySelector("[name='projectName']").value = adminPick(project, "projectName", "ProjectName") || "";
-  form.querySelector("[name='projectManagerUserId']").value = adminPick(project, "projectManagerUserId", "ProjectManagerUserId") || "";
-  form.querySelector("[name='budgetHours']").value = adminPick(project, "budgetHours", "BudgetHours") || 0;
-  form.querySelector("[name='budgetCost']").value = adminPick(project, "budgetCost", "BudgetCost") || 0;
-  form.querySelector("[name='internalOrderNumber']").value = adminPick(project, "internalOrderNumber", "InternalOrderNumber") || "";
-  form.querySelector("[name='startDate']").value = adminDateOnly(adminPick(project, "startDate", "StartDate"));
-  form.querySelector("[name='targetEndDate']").value = adminDateOnly(adminPick(project, "targetEndDate", "TargetEndDate"));
-  form.querySelector("[name='status']").value = adminPick(project, "status", "Status") || "Active";
-  const folderEl = form.querySelector("[name='projectFolderUrl']");
-  if (folderEl) folderEl.value = adminPick(project, "projectFolderUrl", "ProjectFolderUrl") || "";
-  const stageEl = form.querySelector("[name='lifecycleStage']");
-  if (stageEl) stageEl.value = adminPick(project, "lifecycleStage", "LifecycleStage") || "";
-  const typeEl = form.querySelector("[name='projectType']");
-  if (typeEl) typeEl.value = adminPick(project, "projectType", "ProjectType") || "";
-  const fyEl = form.querySelector("[name='fyDisplay']");
-  if (fyEl) fyEl.value = projFYSpan(
-    adminDateOnly(adminPick(project, "startDate", "StartDate")),
-    adminDateOnly(adminPick(project, "targetEndDate", "TargetEndDate"))
-  ) || "";
-  form.querySelector("[name='isActive']").value = adminPick(project, "isActive", "IsActive") === false ? "false" : "true";
-  document.getElementById("adminProjectFormTitle").textContent = "Edit Project";
-
-  // With phases, the dates are set by them (read-only here)
-  adminPhaseView = null;
-  const lockFor = adminPick(project, "projectId", "ProjectId");
-  phLockProjectDates(lockFor, form.querySelector("[name='startDate']"), form.querySelector("[name='targetEndDate']"))
-    .then(v => { if (String(form.querySelector("[name='projectId']").value) === String(lockFor)) adminPhaseView = v; });
-
-  // Load this project's team into the add-form team rows
-  const teamRows = document.getElementById("projTeamRows");
-  if (teamRows) {
-    teamRows.innerHTML = "";
-    const pid = adminPick(project, "projectId", "ProjectId");
-    apiRequest(`/api/projects/${pid}/allocations`).then(list => {
-      (list || []).forEach(a => {
-        if (teamRows._addRow) teamRows._addRow(adminPick(a, "userId", "UserId"), adminPick(a, "allocatedHours", "AllocatedHours"));
-      });
-      projTeamRecalcBudget(teamRows);
-    }).catch(() => {});
-  }
-}
-
-async function adminSaveProjectFromForm() {
-  const form = document.getElementById("adminProjectForm");
-  const payload = {
-    projectId: Number(form.querySelector("[name='projectId']").value || 0),
-    projectCode: form.querySelector("[name='projectCode']").value.trim(),
-    projectName: form.querySelector("[name='projectName']").value.trim(),
-    projectManagerUserId: Number(form.querySelector("[name='projectManagerUserId']").value || 0) || null,
-    budgetHours: Number(form.querySelector("[name='budgetHours']").value || 0),
-    budgetCost: Number(form.querySelector("[name='budgetCost']").value || 0),
-    internalOrderNumber: form.querySelector("[name='internalOrderNumber']").value.trim(),
-    startDate: form.querySelector("[name='startDate']").value || null,
-    targetEndDate: form.querySelector("[name='targetEndDate']").value || null,
-    status: form.querySelector("[name='status']").value || "Active",
-    projectFolderUrl: (form.querySelector("[name='projectFolderUrl']")?.value || "").trim() || null,
-    lifecycleStage: form.querySelector("[name='lifecycleStage']")?.value || null,
-    projectType: form.querySelector("[name='projectType']")?.value || null,
-    allocations: (() => { const t = document.getElementById("projTeamRows"); return t ? projTeamCollect(t) : []; })(),
-    isActive: form.querySelector("[name='isActive']").value === "true"
-  };
-
-  if (!payload.projectName) {
-    showToast("Project name is required.", "error");
-    return;
-  }
-  if (payload.projectId && !phConfirmTeamRemoval(adminPhaseView, payload.allocations.map(a => a.userId))) return;
-
-  await api.saveProject(payload);
-  showToast("Project saved.", "success");
-  adminClearProjectForm();
-  await adminLoadData();
-  adminRenderProjectEditor();
 }
 
 function adminAddAllocationRow() {
@@ -2163,7 +2044,7 @@ async function adminSaveAllocations() {
 
   showToast("Resource allocations saved.", "success");
   await adminLoadData();
-  adminRenderProjectEditor();
+  adminRenderAllocations();
 }
 
 function adminBindEvents() {
@@ -2181,19 +2062,8 @@ function adminBindEvents() {
     row.style.opacity = "0.55";
   });
 
-  document.getElementById("adminProjectForm")?.addEventListener("submit", event => {
-    event.preventDefault();
-    adminSaveProjectFromForm().catch(e => showToast(e.message, "error"));
-  });
-
-  document.getElementById("adminProjectClearBtn")?.addEventListener("click", adminClearProjectForm);
   document.getElementById("adminAddAllocationBtn")?.addEventListener("click", adminAddAllocationRow);
   document.getElementById("adminSaveAllocationsBtn")?.addEventListener("click", () => adminSaveAllocations().catch(e => showToast(e.message, "error")));
-
-  document.getElementById("adminProjectRows")?.addEventListener("click", event => {
-    const btn = event.target.closest("[data-edit-project]");
-    if (btn) adminFillProjectForm(btn.dataset.editProject);
-  });
 
   document.getElementById("adminAllocationRows")?.addEventListener("click", event => {
     const btn = event.target.closest("[data-remove-allocation]");
@@ -2313,44 +2183,6 @@ const adminModule = {
         </section>
 
         <section class="admin-card">
-          <h3 id="adminProjectFormTitle">Add Project</h3>
-          <form id="adminProjectForm" class="admin-project-form">
-            <input type="hidden" name="projectId" value="0" />
-            <input type="hidden" name="projectCode" />
-            <label>Project name<input name="projectName" required /></label>
-            <label>Manager<select name="projectManagerUserId">${adminProjectUserOptions("")}</select></label>
-            <label>Budget hours (auto)<input name="budgetHours" type="number" readonly placeholder="sum of team hours" style="background:#f8fafc;color:#64748b;" /></label>
-            <label>Budget cost<input name="budgetCost" type="number" min="0" step="0.01" /></label>
-            <label>Internal order<input name="internalOrderNumber" /></label>
-            <label>Start date<input name="startDate" type="date" /></label>
-            <label>Target end<input name="targetEndDate" type="date" /></label>
-            <label>Status<select name="status"><option value="Active">Active</option><option value="On Hold">On Hold</option><option value="Complete">Complete</option></select></label>
-            <label>Project folder link<input name="projectFolderUrl" type="url" placeholder="https://… (SharePoint / OneDrive)" /></label>
-            <label>Lifecycle stage<select name="lifecycleStage">${projStageOptions("")}</select></label>
-            <label>Project type<select name="projectType">${projTypeOptions("")}</select></label>
-            <label>Financial year<input name="fyDisplay" readonly placeholder="(from dates)" style="background:#f8fafc;color:#64748b;" /></label>
-            <label>Active<select name="isActive"><option value="true">Active</option><option value="false">Inactive</option></select></label>
-            <div style="grid-column:1 / -1;border-top:1px solid #e2e8f0;padding-top:10px;margin-top:6px;">
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-                <strong style="font-size:13px;color:#1e3a5f;">Project team &amp; hours</strong>
-                <button type="button" id="projTeamAddBtn" class="secondary-btn" style="font-size:12px;padding:3px 10px;">+ Add person</button>
-              </div>
-              <div id="projTeamRows"></div>
-              <div style="font-size:11px;color:#64748b;margin-top:4px;">Budget hours = sum of everyone\'s allocated hours. Add the manager here too if they will spend time on it.</div>
-            </div>
-            <div class="admin-project-actions">
-              <button type="submit" class="primary-btn">Save project</button>
-              <button type="button" id="adminProjectClearBtn" class="secondary-btn">Clear</button>
-            </div>
-          </form>
-        </section>
-
-        <section class="admin-card">
-          <h3>Projects</h3>
-          <div id="adminProjectRows" class="admin-project-list"></div>
-        </section>
-
-        <section class="admin-card">
           <h3>Project Resource Allocations</h3>
           <p id="projectAllocationYearStart" class="admin-muted"></p>
           <div id="adminAllocationRows" class="admin-allocation-list"></div>
@@ -2373,28 +2205,9 @@ const adminModule = {
       adminRenderUsers();
       adminPopulateUserForm();
       adminRenderUserList();
-      adminRenderProjectEditor();
-      // Re-render project manager dropdown now that users are loaded
-      const mgrSelect = document.querySelector("#adminProjectForm [name='projectManagerUserId']");
-      if (mgrSelect) mgrSelect.innerHTML = adminProjectUserOptions("");
+      adminRenderAllocations();
       adminRenderApiOutput();
       adminBindEvents();
-
-      // Live-update the derived FY display on the add/edit form when dates change
-      const afStart = document.querySelector("#adminProjectForm [name='startDate']");
-      const afEnd   = document.querySelector("#adminProjectForm [name='targetEndDate']");
-      const afFY    = document.querySelector("#adminProjectForm [name='fyDisplay']");
-      const updateAfFY = () => { if (afFY) afFY.value = projFYSpan(afStart?.value, afEnd?.value) || ""; };
-      afStart?.addEventListener("change", updateAfFY);
-      afEnd?.addEventListener("change", updateAfFY);
-
-      // Project team allocation rows (add-form) — use admin user list
-      const teamRows = document.getElementById("projTeamRows");
-      if (teamRows) {
-        teamRows.dataset.addBtn = "projTeamAddBtn";
-        const adminUsers = adminAsArray(adminState.projectData?.users || adminState.users, "users");
-        projTeamBind(teamRows, adminUsers);
-      }
 
       // Manager message — load from database
       try {
