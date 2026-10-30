@@ -424,12 +424,22 @@ function mdListHtml(groups) {
         ${g.tasks.map(mdRow).join("") || `<div class="md-empty">Nothing here.</div>`}</section>`).join("");
 }
 
-function mdTableHtml(tasks) {
+// Open tasks in the table; finished ones drop to a folded Done section underneath (shared with List's)
+function mdTableHtml(all) {
   const s = mdState.layout.sort;
   const th = (key, label) => key
     ? `<th><button type="button" class="md-th ${s === key ? "active" : ""}" data-md-sort="${key}">${label}${s === key ? " ▾" : ""}</button></th>` : `<th>${label}</th>`;
-  if (!tasks.length) return `<div class="card md-empty-all">Nothing matches.</div>`;
-  return `<div class="card md-table-wrap"><table class="md-table">
+  const tasks = all.filter(t => t._due !== "done");
+  const done = all.filter(t => t._due === "done");
+  if (!tasks.length && !done.length) return mdState.layout.search.trim() ? `<div class="card md-empty-all">Nothing matches.</div>` : "";
+  return (tasks.length ? `<div class="card md-table-wrap">${mdTable(tasks, th)}</div>` : "")
+    + (done.length ? `<details class="md-section md-tone-green md-table-done" data-md-sec="done" ${mdState.open_done ? "open" : ""}>
+        <summary class="md-sec-head"><span class="md-sec-title">Done</span><span class="md-count">${done.length}</span></summary>
+        <div class="md-table-wrap">${mdTable(done, th)}</div></details>` : "");
+}
+
+function mdTable(tasks, th) {
+  return `<table class="md-table">
     <thead><tr>${th("title", "Task")}${th("for", "For")}${th("due", "Due")}${th("", "Status")}${th("est", "Hours")}${th("", "From")}</tr></thead>
     <tbody>${tasks.map(t => `
       <tr class="${t.overdue ? "md-tr-overdue" : ""} md-tr-${t.status}">
@@ -440,7 +450,7 @@ function mdTableHtml(tasks) {
         <td>${t.status === "Done" ? `Done${t.canEdit ? ` <button type="button" class="md-status-btn" data-md-status="ToDo" data-id="${t.id}">Reopen</button>` : ""}` : mdStatusSelect(t)}</td>
         <td>${t.loggedHours > 0 ? `${mdHours(t.loggedHours)} / ` : ""}${t.estHours != null ? mdHours(t.estHours) : t.loggedHours > 0 ? "–" : ""}</td>
         <td>${t.repeat ? `<span title="${mdEsc(t.repeat.text)}">↻ </span>` : ""}${mdEsc(t.sourceLabel || "")}</td>
-      </tr>`).join("")}</tbody></table></div>`;
+      </tr>`).join("")}</tbody></table>`;
 }
 
 function mdToolbarHtml() {
