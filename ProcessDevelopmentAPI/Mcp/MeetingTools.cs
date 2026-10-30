@@ -19,7 +19,7 @@ public static class MeetingTools
     static ILogger Log(ILoggerFactory f) => f.CreateLogger("Mcp");
 
     // A project by name or part of it; null when not found, with the reply to give
-    static async Task<(int? Id, string? Name, string? Problem)> FindProject(AppDbContext db, string text, bool openOnly)
+    internal static async Task<(int? Id, string? Name, string? Problem)> FindProject(AppDbContext db, string text, bool openOnly)
     {
         var all = (await db.Projects.AsNoTracking().ToListAsync()).Where(p => openOnly ? TaskOps.IsOpenProject(p) : p.IsActive)
             .Select(p => (p.ProjectId, p.ProjectName)).ToList();

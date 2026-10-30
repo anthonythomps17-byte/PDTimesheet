@@ -70,7 +70,7 @@ builder.Services.AddSingleton<AllocatedHoursForWeek>(async (db, userId, weekStar
 // whose X-PD-Key decides the user (McpAccess.UsePdKeyForMcp).
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddMcpServer().WithHttpTransport(o => o.Stateless = true)
-    .WithTools((IEnumerable<Type>)[typeof(TaskTools), typeof(MeetingTools), typeof(ReportTools)])   // named, so a type elsewhere that fails to load can't stop the server
+    .WithTools((IEnumerable<Type>)[typeof(TaskTools), typeof(MeetingTools), typeof(ReportTools), typeof(ProjectTools)])   // named, so a type elsewhere that fails to load can't stop the server
     .WithPrompts((IEnumerable<Type>)[typeof(PdPrompts)])
     .WithRequestFilters(f => f.AddListPromptsFilter(PdPrompts.ListFilter));
 
@@ -497,53 +497,7 @@ app.MapPost("/api/projects/create", async (ProjectSaveRequest request, AppDbCont
         return Results.BadRequest(new { success = false, message = "Project name is required." });
     }
 
-    // Budget hours = sum of per-person allocations (falls back to any explicit value)
-    var allocList = request.Allocations ?? new List<ProjectAllocationInput>();
-    decimal? budgetFromAlloc = allocList.Any() ? allocList.Sum(a => a.AllocatedHours) : request.BudgetHours;
-
-    // Next continuous sequence number (PD-NNN-YY)
-    var maxSeq = await db.Projects.MaxAsync(p => (int?)p.ProjectSeq) ?? 0;
-    var nextSeq = maxSeq + 1;
-    var now = DateTime.UtcNow;
-    var projNumber = $"PD-{nextSeq:D3}-{now:yy}";
-
-    var project = new Project
-    {
-        ProjectCode = request.ProjectCode,
-        ProjectNumber = projNumber,
-        ProjectSeq = nextSeq,
-        ProjectName = request.ProjectName,
-        ProjectManagerUserId = request.ProjectManagerUserId,
-        BudgetHours = budgetFromAlloc,
-        BudgetCost = request.BudgetCost,
-        InternalOrderNumber = request.InternalOrderNumber,
-        StartDate = request.StartDate,
-        TargetEndDate = request.TargetEndDate,
-        Status = request.Status ?? "Active",
-        ProjectFolderUrl = request.ProjectFolderUrl,
-        LifecycleStage = request.LifecycleStage,
-        ProjectType = request.ProjectType,
-        StartFY = DeriveFY(request.StartDate),
-        EndFY = DeriveFY(request.TargetEndDate ?? request.StartDate),
-        IsActive = true,
-        CreatedAt = now
-    };
-
-    db.Projects.Add(project);
-    await db.SaveChangesAsync();
-
-    // Save allocations
-    foreach (var a in allocList.Where(a => a.UserId > 0))
-    {
-        db.ProjectAllocations.Add(new ProjectAllocation
-        {
-            ProjectId = project.ProjectId,
-            UserId = a.UserId,
-            AllocatedHours = a.AllocatedHours,
-            CreatedAt = DateTime.UtcNow
-        });
-    }
-    if (allocList.Any(a => a.UserId > 0)) await db.SaveChangesAsync();
+    var project = await ProjectOps.Create(db, request);
 
     return Results.Ok(new
     {
@@ -5289,14 +5243,7 @@ app.Run();
 static string StageLabel(string? stage) =>
     string.Equals(stage, "Delivery", StringComparison.OrdinalIgnoreCase) ? "Live" : (stage ?? "");
 
-static string? DeriveFY(DateTime? date)
-{
-    if (!date.HasValue) return null;
-    var d = date.Value;
-    int startYear = d.Month >= 4 ? d.Year : d.Year - 1;
-    int endYear = (startYear + 1) % 100;
-    return $"{startYear}/{endYear:D2}";
-}
+static string? DeriveFY(DateTime? date) => ProjectOps.DeriveFY(date);
 
 // True if targetFy falls within [startFy, endFy] inclusive. FYs compared by start year.
 static bool FyInSpan(string targetFy, string? startFy, string? endFy)
