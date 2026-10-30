@@ -31,7 +31,8 @@ public static class MeetingTools
     }
 
     [McpServerTool(Name = "pd_get_project_actions", ReadOnly = true, Title = "Project actions")]
-    [Description(McpText.Intro + "Lists a project's meeting actions: #id | action | owner | due | status | the meeting it came from. " +
+    [Description(McpText.Intro + "Lists a project's open actions, as on its Actions tab: its meeting actions and its other tasks. " +
+                 "#id | action | owner | due | status | the meeting it came from (or when the task was added). " +
                  "Leave the project out for the caller's own actions from every meeting. " + McpText.Scope)]
     public static Task<string> GetProjectActions(IHttpContextAccessor http, AppDbContext db, FeatureService features, ILoggerFactory logs,
         [Description("Project name or part of it. Leave out for your own actions across all meetings.")] string? project = null,
@@ -47,14 +48,15 @@ public static class MeetingTools
                 projectName = name!;
             }
             var today = DateTime.Today;
-            var rows = (await CarryForwardData.ProjectActions(db, features, projectId, ownerId: projectId == null ? c.UserId : null))
+            var rows = (projectId != null ? await CarryForwardData.ProjectActionsAndTasks(db, features, projectId.Value)
+                    : await CarryForwardData.ProjectActions(db, features, null, ownerId: c.UserId))
                 .Where(r => !openOnly || TaskCodes.IsOpen(r.Status)).ToList();
-            if (rows.Count == 0) return new McpReply($"{projectName}: no {(openOnly ? "open " : "")}meeting actions.");
+            if (rows.Count == 0) return new McpReply($"{projectName}: no {(openOnly ? "open " : "")}actions.");
             var lines = rows.Select(r => string.Join(" | ",
                 $"#{r.TaskId}", r.Text, r.OwnerName + (r.NoMyTasks ? " (no My Tasks: chase manually)" : ""),
                 McpText.DueText(r.DueDate, r.Status, today),
                 r.Status == TaskCodes.Blocked && r.BlockedReason != null ? $"Blocked: {r.BlockedReason}" : r.Status,
-                $"from {r.SourceMeetingTitle} {r.SourceMeetingDate:dd/MM/yyyy}"));
+                r.SourceMeetingId == 0 ? $"task added {r.SourceMeetingDate:dd/MM/yyyy}" : $"from {r.SourceMeetingTitle} {r.SourceMeetingDate:dd/MM/yyyy}"));
             return new McpReply($"{projectName} ({rows.Count}):\n{string.Join("\n", lines)}");
         });
 

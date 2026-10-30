@@ -887,8 +887,10 @@ async function meetingsProjectActionsTab(content, projectId) {
   const all = data.actions;
   const f = mtPaFilter;
   if (f.projectId !== projectId) Object.assign(f, { projectId, owner: "", status: "open", meeting: "", overdue: false });
-  const meetings = [...new Map(all.map(a => [a.sourceMeetingId, a])).values()]
+  // Tasks added for the project in My Day (or on the phone, or by Claude) have no source meeting
+  const meetings = [...new Map(all.filter(a => a.sourceMeetingId).map(a => [a.sourceMeetingId, a])).values()]
     .sort((a, b) => b.sourceMeetingDate.localeCompare(a.sourceMeetingDate));
+  const hasTasks = all.some(a => !a.sourceMeetingId);
   const label = s => MT_ACTION_STATUSES.find(x => x[0] === s)?.[1] || s;
   const today = mtYmd(new Date());
   const counts = () => {
@@ -904,7 +906,8 @@ async function meetingsProjectActionsTab(content, projectId) {
       <div class="mt-pa-filters">
         <label>Owner<select data-pa="owner"><option value="">Everyone</option>${owners.map(o => `<option ${o === f.owner ? "selected" : ""}>${mtEsc(o)}</option>`).join("")}</select></label>
         <label>Status<select data-pa="status">${MT_STATUS_FILTERS.map(([v, t]) => `<option value="${v}" ${v === f.status ? "selected" : ""}>${t}</option>`).join("")}</select></label>
-        <label>Meeting<select data-pa="meeting"><option value="">All meetings</option>${meetings.map(m =>
+        <label>From<select data-pa="meeting"><option value="">Everywhere</option>${hasTasks
+          ? `<option value="task" ${f.meeting === "task" ? "selected" : ""}>Not from a meeting</option>` : ""}${meetings.map(m =>
           `<option value="${m.sourceMeetingId}" ${String(m.sourceMeetingId) === f.meeting ? "selected" : ""}>${mtUkDate(m.sourceMeetingDate)} · ${mtEsc(m.sourceMeetingTitle)}</option>`).join("")}</select></label>
         <label class="mt-pa-check"><input type="checkbox" data-pa="overdue" ${f.overdue ? "checked" : ""} /> Overdue only</label>
       </div>
@@ -939,7 +942,9 @@ async function meetingsProjectActionsTab(content, projectId) {
           ${a.canEdit ? `<button type="button" class="secondary-btn" data-pa-comment>Comment…</button>` : ""}
         </div>
         <div class="mt-pa-foot">
-          From <a href="#" data-pa-open="${a.sourceMeetingId}">${mtEsc(a.sourceMeetingTitle)}</a> · ${mtUkDate(a.sourceMeetingDate)}
+          ${a.sourceMeetingId
+            ? `From <a href="#" data-pa-open="${a.sourceMeetingId}">${mtEsc(a.sourceMeetingTitle)}</a> · ${mtUkDate(a.sourceMeetingDate)}`
+            : `Task added ${mtUkDate(a.sourceMeetingDate)}`}
           ${a.latestComment ? `<span class="mt-latest">Latest: ${mtEsc(a.latestComment)}</span>` : ""}
         </div>
       </div>`;
@@ -949,7 +954,7 @@ async function meetingsProjectActionsTab(content, projectId) {
     const rows = all.filter(a =>
       (!f.owner || a.ownerName === f.owner) &&
       (f.status === "all" || (f.status === "open" ? a.status !== "Done" : a.status === f.status)) &&
-      (!f.meeting || String(a.sourceMeetingId) === f.meeting) &&
+      (!f.meeting || (f.meeting === "task" ? !a.sourceMeetingId : String(a.sourceMeetingId) === f.meeting)) &&
       (!f.overdue || a.overdue));
     content.innerHTML = head() + (rows.length ? `<div class="mt-pa-list">${rows.map(card).join("")}</div>`
       : `<div class="mt-muted">No actions match.</div>`);

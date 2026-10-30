@@ -134,11 +134,14 @@ public static class MeetingEndpoints
         };
     }
 
+    // A project task that didn't come from a meeting has no source meeting; its date is when it was added
     static object CarriedView(CarriedRow c, bool canEdit = false) => new
     {
         c.TaskId, c.Text, c.OwnerUserId, c.ExternalOwnerName, c.OwnerName,
         dueDate = c.DueDate != null ? Ymd(c.DueDate.Value) : null, c.Status, c.BlockedReason,
-        c.SourceMeetingId, c.SourceMeetingTitle, sourceMeetingDate = Local(c.SourceMeetingDate),
+        sourceMeetingId = c.SourceMeetingId == 0 ? (int?)null : c.SourceMeetingId,
+        sourceMeetingTitle = c.SourceMeetingId == 0 ? null : c.SourceMeetingTitle,
+        sourceMeetingDate = Local(c.SourceMeetingDate),
         c.LatestComment, c.NoMyTasks, c.Overdue, canEdit
     };
 
@@ -238,11 +241,11 @@ public static class MeetingEndpoints
             return Results.Ok(await ListRows(db, list));
         }).RequireAuthorization().RequireFeature(FeatureKeys.Meetings);
 
-        // The project's Actions tab: every published meeting action, with counts for the tab header.
+        // The project's Actions tab: every published meeting action and the project's other tasks, with counts for the tab header.
         // canEdit: the caller can change it there (see EditableActions).
         app.MapGet("/api/projects/{projectId:int}/actions", async (int projectId, ClaimsPrincipal user, AppDbContext db, FeatureService features) =>
         {
-            var rows = await CarryForwardData.ProjectActions(db, features, projectId);
+            var rows = await CarryForwardData.ProjectActionsAndTasks(db, features, projectId);
             var editable = await EditableActions(db, user, projectId, rows);
             return Results.Ok(new
             {
@@ -256,7 +259,7 @@ public static class MeetingEndpoints
         app.MapPost("/api/projects/{projectId:int}/actions/{taskId:int}", async (int projectId, int taskId, CarriedActionRequest r,
             ClaimsPrincipal user, AppDbContext db, FeatureService features) =>
         {
-            var row = (await CarryForwardData.ProjectActions(db, features, projectId)).FirstOrDefault(a => a.TaskId == taskId);
+            var row = (await CarryForwardData.ProjectActionsAndTasks(db, features, projectId)).FirstOrDefault(a => a.TaskId == taskId);
             if (row == null) return NotFound("Action");
             if (!(await EditableActions(db, user, projectId, new List<CarriedRow> { row })).Contains(taskId))
                 return Results.Json(new { success = false, message = "Only the action's owner, the project manager, managers and the meeting's attendees can change it." }, statusCode: 403);
@@ -264,7 +267,7 @@ public static class MeetingEndpoints
             if (task == null) return NotFound("Action");
             var (error, message) = await ChangeAction(db, task, FeatureAuth.UserId(user)!.Value, r, "");
             if (error != null) return Bad(error);
-            var now = (await CarryForwardData.ProjectActions(db, features, projectId)).First(a => a.TaskId == taskId);
+            var now = (await CarryForwardData.ProjectActionsAndTasks(db, features, projectId)).First(a => a.TaskId == taskId);
             return Results.Ok(new { success = true, message, action = CarriedView(now, true) });
         }).RequireAuthorization().RequireFeature(FeatureKeys.Meetings);
 

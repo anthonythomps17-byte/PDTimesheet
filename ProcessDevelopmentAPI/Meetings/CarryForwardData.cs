@@ -51,6 +51,36 @@ public static class CarryForwardData
             .ToList();
     }
 
+    // The project's tasks that didn't come from a meeting (My Day, the phone page, Claude), as rows
+    // with SourceMeetingId 0 and the (local) time the task was added. For the project's Actions tab only:
+    // they never carry forward into minutes.
+    public static async Task<List<CarriedRow>> ProjectTasks(AppDbContext db, FeatureService features, int projectId)
+    {
+        var tasks = await db.Tasks.AsNoTracking()
+            .Where(t => t.ProjectId == projectId && t.MeetingId == null && !t.IsDraft && t.Status != TaskCodes.Cancelled)
+            .ToListAsync();
+        var ownerIds = tasks.Where(t => t.AssigneeId != null).Select(t => t.AssigneeId!.Value).Distinct().ToList();
+        var names = await db.Users.AsNoTracking().Where(u => ownerIds.Contains(u.UserId)).ToDictionaryAsync(u => u.UserId, u => u.FullName);
+        var withTasks = await features.UsersWithAsync(FeatureKeys.MyTasks, ownerIds);
+        var comments = await LatestComments(db, tasks.Select(t => t.Id).ToList());
+        var today = DateTime.Today;
+
+        return tasks.Select(t => new CarriedRow(
+            t.Id, t.Title, t.AssigneeId, t.ExternalOwnerName,
+            t.AssigneeId != null ? names.GetValueOrDefault(t.AssigneeId.Value, "Unknown") : t.ExternalOwnerName ?? "No owner",
+            t.DueDate, t.Status, t.BlockedReason,
+            0, "", DateTime.SpecifyKind(t.CreatedAt, DateTimeKind.Utc).ToLocalTime(),
+            comments.GetValueOrDefault(t.Id) ?? t.BlockedReason,
+            t.AssigneeId != null && !withTasks.Contains(t.AssigneeId.Value),
+            TaskBuckets.IsOverdue(t.Status, t.DueDate, today)))
+            .OrderBy(r => r.SourceMeetingDate).ThenBy(r => r.TaskId)
+            .ToList();
+    }
+
+    // Everything on a project's Actions tab: meeting actions, then its other tasks
+    public static async Task<List<CarriedRow>> ProjectActionsAndTasks(AppDbContext db, FeatureService features, int projectId) =>
+        (await ProjectActions(db, features, projectId)).Concat(await ProjectTasks(db, features, projectId)).ToList();
+
     // Open actions from the project's earlier meetings, as they are now
     public static async Task<List<CarriedRow>> Live(AppDbContext db, FeatureService features, Meeting m)
     {
