@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#2563eb" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="PD Tasks" />
+  <title>PD Tasks</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+
+  <link rel="stylesheet" href="../css/base.css?v=20261029" />
+  <link rel="stylesheet" href="tasks.css?v=20261030" />
+</head>
+
+<body>
+  <div id="toastHost" class="toast-host tk-toasts"></div>
+
+  <!-- Same sign-in as the main platform: signing in on either carries over -->
+  <section id="tkLogin" class="tk-login hidden">
+    <div class="tk-login-card">
+      <div class="tk-brand">PD</div>
+      <h1>My tasks</h1>
+      <p>Sign in with your Process Development login.</p>
+      <form id="tkLoginForm" class="form-stack">
+        <label>Username<input id="tkUsername" autocomplete="username" autocapitalize="off" required /></label>
+        <label>Password<input id="tkPassword" type="password" autocomplete="current-password" required /></label>
+        <button type="submit" class="primary-btn">Sign in</button>
+      </form>
+      <div id="tkLoginMsg" class="form-message"></div>
+    </div>
+  </section>
+
+  <section id="tkApp" class="tk-app hidden">
+    <header class="tk-top">
+      <div>
+        <h1>My tasks</h1>
+        <span id="tkWho" class="tk-who"></span>
+      </div>
+      <div class="tk-top-actions">
+        <button id="tkRefresh" class="tk-icon-btn" aria-label="Refresh" title="Refresh">&#x21bb;</button>
+        <button id="tkSignOut" class="tk-text-btn">Sign out</button>
+      </div>
+    </header>
+
+    <form id="tkAdd" class="tk-add" autocomplete="off">
+      <input id="tkAddText" maxlength="300" placeholder="Add a task…" enterkeyhint="done" aria-label="New task" />
+      <button type="submit" class="primary-btn" aria-label="Add task">Add</button>
+    </form>
+    <p id="tkAddHint" class="tk-hint tk-add-hint hidden">#coating picks a project, @today or @fri sets the date, ~2h the estimate.</p>
+
+    <nav class="tk-tabs" aria-label="Show">
+      <button data-tk-tab="open" class="on">To do <span id="tkOpenCount"></span></button>
+      <button data-tk-tab="done">Done <span id="tkDoneCount"></span></button>
+    </nav>
+
+    <main id="tkList" class="tk-list"></main>
+
+    <p class="tk-foot"><a href="../">Open the full platform</a></p>
+  </section>
+
+  <div id="tkSheet" class="tk-sheet hidden"></div>
+
+  <script src="../js/api.js"></script>
+  <script src="tasks.js?v=20261030"></script>
+</body>
+</html>
