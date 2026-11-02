@@ -373,7 +373,8 @@ public static partial class PlannerOps
         }).RequireAuthorization();
 
         // The subscribed feed: no sign-in, the secret in the address says whose it is
-        app.MapGet("/cal/{key}.ics", async (string key, AppDbContext db, IConfiguration config, FeatureService features) =>
+        // GET and HEAD: some calendar clients check the address with HEAD before subscribing
+        app.MapMethods("/cal/{key}.ics", new[] { "GET", "HEAD" }, async (string key, AppDbContext db, IConfiguration config, FeatureService features) =>
         {
             var hash = ApiKeyCodes.Hash(key);
             var row = await db.CalendarFeedKeys.FirstOrDefaultAsync(k => k.KeyHash == hash && !k.Revoked);
