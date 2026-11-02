@@ -126,3 +126,20 @@
 .pl-short { margin: 0; padding-left: 18px; color: #b45309; font-weight: 700; font-size: 13px; }
 .pl-proposed { border: 2px dashed var(--c); background: color-mix(in srgb, var(--c) 8%, #fff); cursor: default; opacity: .95; }
 .pl-moving { opacity: .35; border-style: dotted; }
+
+/* Step 3: meetings, Outlook */
+.pl-busy { position: absolute; left: 0; right: 0; z-index: 1; font-size: 10px; color: #475569; overflow: hidden; cursor: pointer;
+           background: repeating-linear-gradient(45deg, #e2e8f0 0 5px, #cbd5e1 5px 10px); border-top: 1px solid #94a3b8; border-bottom: 1px solid #94a3b8; }
+.pl-busy span { display: block; padding: 2px 4px; font-weight: 800; background: rgba(255, 255, 255, .7); width: fit-content; max-width: 100%; }
+.pl-cap { display: flex; }
+.pl-cap .pl-cap-busy { background: #94a3b8; }
+.pl-outlookbtn { margin-left: 8px; min-height: 34px; padding: 4px 12px; }
+.pl-ol-sec { border-top: 1px solid var(--border); padding: 10px 0 4px; }
+.pl-ol-sec h4 { margin: 0 0 4px; }
+.pl-ol-sec p { margin: 0 0 6px; }
+.pl-ol-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.pl-ol-row input[type=time], .pl-ol-row input[type=date] { width: auto; }
+.pl-ol-url { flex: 1 1 320px; font-family: Consolas, monospace; font-size: 12px; }
+.pl-ol-how { margin: 6px 0; font-size: 13px; }
+.pl-ol-how ol { margin: 6px 0; padding-left: 20px; }
+.pl-ol-note { font-size: 11px; }

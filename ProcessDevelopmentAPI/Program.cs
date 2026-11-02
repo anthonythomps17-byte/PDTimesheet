@@ -70,7 +70,7 @@ builder.Services.AddSingleton<AllocatedHoursForWeek>(async (db, userId, weekStar
 // whose X-PD-Key decides the user (McpAccess.UsePdKeyForMcp).
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddMcpServer().WithHttpTransport(o => o.Stateless = true)
-    .WithTools((IEnumerable<Type>)[typeof(TaskTools), typeof(MeetingTools), typeof(ReportTools), typeof(ProjectTools)])   // named, so a type elsewhere that fails to load can't stop the server
+    .WithTools((IEnumerable<Type>)[typeof(TaskTools), typeof(MeetingTools), typeof(ReportTools), typeof(ProjectTools), typeof(PlannerTools)])   // named, so a type elsewhere that fails to load can't stop the server
     .WithPrompts((IEnumerable<Type>)[typeof(PdPrompts)])
     .WithRequestFilters(f => f.AddListPromptsFilter(PdPrompts.ListFilter));
 
@@ -5247,6 +5247,7 @@ app.MapTasks();
 app.MapMeetings();
 app.MapProjectNotes();
 app.MapPlanner();
+app.MapPlannerSchedule();
 app.MapApiKeys();
 app.MapMcp("/mcp");
 

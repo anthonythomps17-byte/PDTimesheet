@@ -40,7 +40,7 @@ function plColour(b) {
 async function plannerWeek(host, opts = {}) {
   plState.host = host;
   if (opts.highlight) { plState.highlight = opts.highlight; plState.selected = opts.highlight; }
-  if (!host.dataset.bound) { plBind(host); host.dataset.bound = "1"; }
+  if (!host.dataset.bound) { plBind(host); plBindIcsDrop(host); host.dataset.bound = "1"; }
   if (!plState.data) host.innerHTML = `<div class="card md-muted">Loading your week…</div>`;
   await plLoad();
 }
@@ -80,6 +80,7 @@ function plRender() {
         <button type="button" class="secondary-btn" data-pl-week="0" ${thisWeek ? "disabled" : ""}>This week</button>
         <button type="button" class="secondary-btn" data-pl-week="1" aria-label="Next week">→</button>
         <strong>${weekLabel}</strong>
+        <button type="button" class="secondary-btn pl-outlookbtn" data-pl-outlook title="Calendar feed, send the week to Outlook, import meetings, block time">Outlook…</button>
         ${plState.proposal ? "" : `<button type="button" class="primary-btn pl-planbtn" data-pl-plan="fill" title="Fill your free time from now with tasks that have hours left, earliest due first">Plan my week</button>`}
       </div>
       <span class="md-muted pl-help">${plState.selected ? `Tap a free slot to plan <strong>${mdEsc(d.tray.find(t => t.taskId === plState.selected)?.title || "the task")}</strong> · <a href="#" data-pl-unselect>cancel</a>`
@@ -93,12 +94,18 @@ function plRender() {
     .map(m => `<div class="pl-time" style="height:${slotH}px">${m % 60 === 0 ? plClock(m) : ""}</div>`).join("");
 
   const cols = days.map(day => {
-    const pct = day.availableHours > 0 ? Math.round(day.plannedHours / day.availableHours * 100) : (day.plannedHours > 0 ? 999 : 0);
+    const used = day.plannedHours + (day.busyHours || 0);
+    const pct = day.availableHours > 0 ? Math.round(used / day.availableHours * 100) : (used > 0 ? 999 : 0);
+    const seg = h => day.availableHours > 0 ? Math.min(100, h / day.availableHours * 100) : 0;
     const tone = pct > 100 ? "red" : pct > 90 ? "amber" : "ok";
     const past = day.date < today ? rows * slotH : day.date === today ? Math.max(0, Math.min(rows * slotH, (nowMin - open) / PL_SLOT * slotH)) : 0;
     const off = day.off.map(o => {
       const top = (plTime(o.start) - open) / PL_SLOT * slotH, h = (plTime(o.end) - plTime(o.start)) / PL_SLOT * slotH;
       return `<div class="pl-off pl-off-${o.kind}" style="top:${top}px;height:${h}px" title="${mdEsc(o.label)}"><span>${mdEsc(o.label)}</span></div>`;
+    }).join("");
+    const busy = (d.busy || []).filter(b => plDate(b.start) === day.date).map(b => {
+      const top = (plTime(b.start) - open) / PL_SLOT * slotH, h = (plTime(b.end) - plTime(b.start)) / PL_SLOT * slotH;
+      return `<div class="pl-busy" data-pl-busy="${b.id}" style="top:${top}px;height:${h}px" title="${mdEsc(b.label)} (${b.source === "Manual" ? "blocked out" : "from Outlook"}): click to remove"><span>${mdEsc(b.label)}</span></div>`;
     }).join("");
     const moving = new Set(plState.proposal?.removeIds || []);
     const blocks = d.blocks.filter(b => plDate(b.start) === day.date).map(b => plBlockHtml(b, open, slotH, moving.has(b.id))).join("")
@@ -108,15 +115,15 @@ function plRender() {
       <div class="pl-day ${day.date === today ? "pl-today" : ""}">
         <div class="pl-dayhead">
           <strong>${plDayText(day.date)}</strong>${dueMark}
-          <div class="pl-cap pl-cap-${tone}" title="${mdHours(day.plannedHours)} planned of ${mdHours(day.availableHours)} available">
-            <div style="width:${Math.min(100, pct)}%"></div></div>
-          <span class="pl-capnum">${mdHours(day.plannedHours)} / ${mdHours(day.availableHours)}</span>
+          <div class="pl-cap pl-cap-${tone}" title="${mdHours(day.plannedHours)} tasks + ${mdHours(day.busyHours || 0)} meetings of ${mdHours(day.availableHours)} available">
+            <div style="width:${seg(day.plannedHours)}%"></div><div class="pl-cap-busy" style="width:${Math.min(100 - seg(day.plannedHours), seg(day.busyHours || 0))}%"></div></div>
+          <span class="pl-capnum">${mdHours(used)} / ${mdHours(day.availableHours)}${day.busyHours ? ` · ${mdHours(day.busyHours)} meetings` : ""}</span>
         </div>
         <div class="pl-col" data-pl-col="${day.date}" style="height:${rows * slotH}px">
           ${Array.from({ length: rows }, (_, i) => `<div class="pl-slot ${(open + i * PL_SLOT) % 60 === 0 ? "pl-hour" : ""}" style="height:${slotH}px"></div>`).join("")}
           ${past ? `<div class="pl-past" style="height:${past}px"></div>` : ""}
           ${day.date === today && nowMin > open && nowMin < close ? `<div class="pl-now" style="top:${(nowMin - open) / PL_SLOT * slotH}px"></div>` : ""}
-          ${off}${blocks}
+          ${off}${busy}${blocks}
           <div class="pl-ghost hidden"></div>
         </div>
       </div>`;
@@ -159,7 +166,7 @@ function plRender() {
 
 function plCapDot(day) {
   if (!day.availableHours && !day.plannedHours) return "";
-  const pct = day.availableHours > 0 ? day.plannedHours / day.availableHours * 100 : 999;
+  const pct = day.availableHours > 0 ? (day.plannedHours + (day.busyHours || 0)) / day.availableHours * 100 : 999;
   return ` <span class="pl-dot pl-dot-${pct > 100 ? "red" : pct > 90 ? "amber" : "ok"}"></span>`;
 }
 
@@ -337,11 +344,13 @@ function plBind(host) {
   let drag = null;   // a block being moved or resized
 
   host.addEventListener("click", async e => {
-    const el = e.target.closest("[data-pl-plan], [data-pl-proposal], [data-pl-catchup]");
+    const el = e.target.closest("[data-pl-plan], [data-pl-proposal], [data-pl-catchup], [data-pl-outlook], [data-pl-busy]");
     if (!el) return;
     if (el.dataset.plPlan) await plPropose(el.dataset.plPlan);
     else if (el.dataset.plProposal) await plProposalClick(el.dataset.plProposal);
     else if (el.dataset.plCatchup) await plCatchUpClick(el.dataset.plCatchup, plState.data);
+    else if (el.dataset.plOutlook !== undefined) await plOutlookPanel();
+    else if (el.dataset.plBusy && !plState.selected) await plBusyClick(Number(el.dataset.plBusy));
   });
 
   host.addEventListener("click", async e => {
@@ -364,7 +373,7 @@ function plBind(host) {
     }
     // Tapping a free slot with a task picked plans it there
     const col = e.target.closest("[data-pl-col]");
-    if (col && plState.selected && !e.target.closest("[data-pl-block], .pl-off")) await plPlan(plState.selected, plAt(col.dataset.plCol, plSlotAt(col, e.clientY)));
+    if (col && plState.selected && !e.target.closest("[data-pl-block], .pl-off, .pl-busy")) await plPlan(plState.selected, plAt(col.dataset.plCol, plSlotAt(col, e.clientY)));
   });
 
   host.addEventListener("keydown", e => {
@@ -679,4 +688,151 @@ async function plAccept(undoToast) {
     await plLoad();
     return false;
   }
+}
+
+// ── Outlook: calendar feed, week download, meetings in, time blocked out ────
+// Graph isn't available, so Outlook gets a read-only subscribed calendar (classic Outlook on site
+// PCs only: new Outlook and Outlook on the web fetch from Microsoft's cloud and can't reach PC5),
+// plus a one-off .ics download. Meetings come the other way as an Outlook calendar export.
+
+async function plOutlookPanel() {
+  let feed = { hasFeed: false };
+  try { feed = await apiRequest("/api/planner/feed"); } catch { /* shown as not set up */ }
+  const d = plState.data;
+  const when = v => v ? mdUtc(v).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+  const m = mdModal(`
+    <h3>Outlook</h3>
+    <section class="pl-ol-sec">
+      <h4>See your plan in Outlook</h4>
+      <p class="md-muted">A calendar Outlook keeps up to date: your blocks from ${feed.weeksBack || 4} weeks back to ${feed.weeksAhead || 8} weeks ahead, shown as busy.
+        Changes reach Outlook when it next refreshes (about every 30 minutes), not straight away, and it's read-only there.</p>
+      <div data-ol-feed>${feed.hasFeed
+        ? `<p>Your calendar address is set up${feed.lastFetchedAt ? `; Outlook last fetched it ${when(feed.lastFetchedAt)}` : ", but Outlook hasn't fetched it yet"}.
+             For security it's only shown once. Lost it? Make a new one (the old one stops working).</p>`
+        : `<p>Not set up yet.</p>`}
+        <div class="md-actions">
+          <button type="button" class="primary-btn" data-ol="newfeed">${feed.hasFeed ? "Make a new address" : "Make my calendar address"}</button>
+          ${feed.hasFeed ? `<button type="button" class="secondary-btn" data-ol="stopfeed">Switch it off</button>` : ""}
+        </div>
+      </div>
+      <details class="pl-ol-how"><summary>How to add it to Outlook</summary>
+        <ol><li>In classic Outlook, go to the Calendar.</li><li>Choose <strong>Add Calendar › From Internet…</strong></li>
+          <li>Paste the address and press OK, then Yes to subscribe.</li></ol>
+        <p class="md-muted">This works in classic Outlook on site PCs. New Outlook and Outlook on the web can't reach PC5: use <em>Send week to Outlook</em> below instead.</p>
+      </details>
+    </section>
+    <section class="pl-ol-sec">
+      <h4>Send this week to Outlook</h4>
+      <p class="md-muted">Downloads <code>PD Planner ${d.start}.ics</code>. Open it to add the blocks; opening a newer one updates them rather than duplicating.</p>
+      <button type="button" class="secondary-btn" data-ol="download">Download this week</button>
+    </section>
+    <section class="pl-ol-sec">
+      <h4>Bring in your Outlook meetings</h4>
+      <p class="md-muted">In classic Outlook: <strong>File › Save Calendar</strong>, choose <em>More options</em> and a date range (e.g. the next 4 weeks), save the .ics, then choose it here
+        (or drop it on the week). Meetings become grey busy time; importing again replaces them. Planned blocks are never moved.</p>
+      <div class="pl-ol-row">
+        <input type="file" accept=".ics" data-ol-file />
+        <label class="md-check"><input type="checkbox" data-ol-titles /> Keep meeting titles</label>
+        <button type="button" class="secondary-btn" data-ol="import">Import</button>
+      </div>
+      <p class="md-muted pl-ol-note">Titles are stored as "Meeting" unless you tick the box, so other people's meeting names aren't kept.</p>
+    </section>
+    <section class="pl-ol-sec">
+      <h4>Block out time</h4>
+      <form class="pl-ol-row" data-ol-block>
+        <input type="date" name="date" value="${plDate(d.now) >= d.start ? plDate(d.now) : d.start}" required />
+        <input type="time" name="start" step="1800" value="09:00" required />
+        <input type="time" name="end" step="1800" value="10:00" required />
+        <input name="label" maxlength="200" placeholder="e.g. Site visit" />
+        <button type="submit" class="secondary-btn">Block it</button>
+      </form>
+    </section>
+    <div class="pl-ol-msg form-message"></div>
+    <div class="md-actions"><button type="button" class="secondary-btn" data-md-modal-close>Close</button></div>`);
+  m.querySelector(".md-modal").classList.add("md-modal-wide");
+  const msg = t => { m.querySelector(".pl-ol-msg").textContent = t; };
+  let changed = false;
+  m.querySelector("[data-md-modal-close]").addEventListener("click", async () => { mdCloseModal(); if (changed) await plLoad(); });
+  m.addEventListener("click", async e => {
+    const act = e.target.closest("[data-ol]")?.dataset.ol;
+    if (!act) return;
+    try {
+      if (act === "newfeed") {
+        if (feed.hasFeed && !confirm("Make a new address? The one Outlook has now will stop working.")) return;
+        const res = await apiRequest("/api/planner/feed", { method: "POST" });
+        feed.hasFeed = true;
+        m.querySelector("[data-ol-feed]").innerHTML = `
+          <p><strong>Your calendar address</strong> (copy it now: it won't be shown again):</p>
+          <div class="pl-ol-row"><input class="pl-ol-url" readonly value="${mdEsc(res.url)}" /><button type="button" class="primary-btn" data-ol="copy">Copy</button></div>`;
+        m.querySelector(".pl-ol-how").open = true;
+        m.querySelector(".pl-ol-url").select();
+      } else if (act === "copy") {
+        const input = m.querySelector(".pl-ol-url");
+        input.select();
+        let ok = false;
+        try { await navigator.clipboard.writeText(input.value); ok = true; } catch { ok = document.execCommand("copy"); }
+        showToast(ok ? "Copied. Paste it into Outlook: Add Calendar › From Internet." : "Couldn't copy: select the address and press Ctrl+C.", ok ? "success" : "error");
+      } else if (act === "stopfeed") {
+        if (!confirm("Switch off the calendar address? Outlook will stop getting updates.")) return;
+        const res = await apiRequest("/api/planner/feed", { method: "DELETE" });
+        msg(res.message);
+        m.querySelector("[data-ol-feed]").innerHTML = `<p>Switched off.</p><div class="md-actions"><button type="button" class="primary-btn" data-ol="newfeed">Make my calendar address</button></div>`;
+        feed.hasFeed = false;
+      } else if (act === "download") {
+        await mtDownload(`/api/planner/week.ics?start=${d.start}`);
+      } else if (act === "import") {
+        const file = m.querySelector("[data-ol-file]").files?.[0];
+        if (!file) { msg("Choose the .ics file Outlook saved."); return; }
+        const res = await plImportIcs(file, m.querySelector("[data-ol-titles]").checked);
+        if (res) { changed = true; msg(res.message + (res.clashes?.length ? ` Clashes: ${res.clashes.join("; ")}.` : "")); }
+      }
+    } catch (err) { msg(err.message); }
+  });
+  m.querySelector("[data-ol-block]").addEventListener("submit", async e => {
+    e.preventDefault();
+    const f = e.target;
+    try {
+      const res = await apiRequest("/api/planner/busy", { method: "POST",
+        body: JSON.stringify({ start: `${f.date.value}T${f.start.value}`, end: `${f.date.value}T${f.end.value}`, label: f.label.value }) });
+      changed = true;
+      msg(res.message);
+    } catch (err) { msg(err.message); }
+  });
+}
+
+async function plImportIcs(file, keepTitles) {
+  if (!/\.ics$/i.test(file.name)) { showToast(`${file.name} isn't a calendar file. In Outlook use File › Save Calendar.`, "error"); return null; }
+  const fd = new FormData();
+  fd.append("file", file, file.name);
+  fd.append("keepTitles", keepTitles ? "true" : "false");
+  showToast("Reading the calendar…", "info");
+  const res = await apiRequest("/api/planner/busy/import", { method: "POST", body: fd });
+  await plLoad();
+  showToast(res.message, res.clashes?.length ? "info" : "success");
+  return res;
+}
+
+// A meeting or blocked-out time: remove it (with Undo)
+async function plBusyClick(id) {
+  const b = plState.data.busy.find(x => x.id === id);
+  if (!b || !confirm(`Remove "${b.label}" ${b.start.slice(11)}–${b.end.slice(11)} from your planner? (It stays in Outlook.)`)) return;
+  try {
+    const res = await apiRequest(`/api/planner/busy/${id}`, { method: "DELETE" });
+    await plLoad();
+    plUndoToast(res.message, () => apiRequest("/api/planner/busy", { method: "POST", body: JSON.stringify(res.removed) }));
+  } catch (e) { showToast(e.message, "error"); }
+}
+
+// Dropping an Outlook .ics export on the Week imports its meetings (other files go to My Day's email drop)
+function plBindIcsDrop(host) {
+  const isIcs = e => [...(e.dataTransfer?.items || [])].some(i => i.kind === "file") && !plState.dragTask;
+  host.addEventListener("dragover", e => { if (isIcs(e)) { e.preventDefault(); e.stopPropagation(); } });
+  host.addEventListener("drop", async e => {
+    const files = [...(e.dataTransfer?.files || [])];
+    const ics = files.find(f => /\.ics$/i.test(f.name));
+    if (!ics) return;
+    e.preventDefault();
+    e.stopPropagation();
+    try { await plImportIcs(ics, false); } catch (err) { showToast(err.message, "error"); }
+  }, true);
 }

@@ -87,7 +87,7 @@ public static class PlannerRules
         if (!startChanged && end <= now) return "That block is over. Log its time instead.";
         var off = day.Off.FirstOrDefault(o => Overlaps(start, end, o.Start, o.End));
         if (off != null) return off.Kind == "lunch" ? $"That runs into lunch ({Clock(day.LunchStart)}–{Clock(day.LunchEnd)})." : $"You're off then ({off.Label}).";
-        if (others.Any(o => Overlaps(start, end, o.Start, o.End))) return "That overlaps another planned block.";
+        if (others.Any(o => Overlaps(start, end, o.Start, o.End))) return "That overlaps another block or a meeting.";
         return null;
     }
 
