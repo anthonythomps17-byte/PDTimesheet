@@ -234,18 +234,6 @@ async function plUnplan(b) {
   } catch (e) { showToast(e.message, "error"); }
 }
 
-async function plDone(b) {
-  try {
-    const res = await apiRequest(`/api/tasks/${b.taskId}/status`, { method: "POST", body: JSON.stringify({ status: "Done" }) });
-    if (mdState.data) await mdRefresh(); else await plLoad();
-    const freed = res.freedBlocks || [];
-    plUndoToast(res.message, async () => {
-      await apiRequest(`/api/tasks/${b.taskId}/status`, { method: "POST", body: JSON.stringify({ status: "ToDo" }) });
-      for (const f of freed) await apiRequest("/api/planner/blocks", { method: "POST", body: JSON.stringify({ taskId: b.taskId, start: f.start, end: f.end }) });
-    });
-  } catch (e) { showToast(e.message, "error"); }
-}
-
 // A block's options: open the task, log its time, mark done, unplan
 function plBlockMenu(b) {
   const logged = b.status === "Logged";
@@ -267,30 +255,32 @@ function plBlockMenu(b) {
     mdCloseModal();
     if (act === "open") mdOpenTask(b.taskId);
     else if (act === "log") plAskLog(b);
-    else if (act === "done") await plDone(b);
+    else if (act === "done") plAskLog(b, undefined, true);
     else if (act === "unplan") await plUnplan(b);
   });
 }
 
-// "Log this time": the block's length (editable), then how much is left
-function plAskLog(b, now = plState.data?.now) {
+// "Log this time" / "Mark task done": the block's length (editable), then how much is left.
+// Done, or a day still to come, goes on today's timesheet and the block moves to today.
+function plAskLog(b, now = plState.data?.now, finished = false) {
   const leftBefore = b.remainingHours ?? (b.estHours != null ? Math.max(0, b.estHours - (b.taskLoggedHours || 0)) : null);
-  const future = plDate(b.start) > plDate(now);
+  const today = plDate(now), day = plDate(b.start);
   const m = mdModal(`
-    <h3>Log this time?</h3>
-    <p class="md-muted">${mdEsc(b.title)} · ${plDayText(plDate(b.start))} ${b.start.slice(11)}–${b.end.slice(11)}</p>
-    ${future ? `<p class="md-over">That's a future day: time can only be logged once it's been worked.</p>` : ""}
+    <h3>${finished ? "Mark task done?" : "Log this time?"}</h3>
+    <p class="md-muted">${mdEsc(b.title)} · ${plDayText(day)} ${b.start.slice(11)}–${b.end.slice(11)}</p>
+    <p class="md-muted" data-pl-logday hidden>The hours go on today's timesheet (${plDayText(today)}) and the block moves to today.</p>
     <form id="plLogForm" class="md-log-form">
       <label>Hours<input type="number" name="hours" min="0.25" max="15" step="0.25" value="${b.hours}" required /></label>
       <label class="md-left-label"><span data-pl-left-q>How much is left?</span><input type="number" name="remainingHours" min="0" max="999" step="0.25" placeholder="hours" /></label>
-      <label class="md-check"><input type="checkbox" name="finished" /> Finished: nothing left, mark it done</label>
+      <label class="md-check"><input type="checkbox" name="finished" ${finished ? "checked" : ""} /> Finished: nothing left, mark it done</label>
       <div class="md-log-msg form-message"></div>
-      <div class="md-actions"><button type="submit" class="primary-btn">Log hours</button><button type="button" class="secondary-btn" data-md-modal-close>Cancel</button></div>
+      <div class="md-actions"><button type="submit" class="primary-btn">${finished ? "Log hours and mark done" : "Log hours"}</button><button type="button" class="secondary-btn" data-md-modal-close>Cancel</button></div>
     </form>`);
   m.querySelector("[data-md-modal-close]").addEventListener("click", mdCloseModal);
   const f = m.querySelector("#plLogForm");
   let edited = false;
   const sync = () => {
+    m.querySelector("[data-pl-logday]").hidden = !(day !== today && (f.finished.checked || day > today));
     f.remainingHours.disabled = f.finished.checked;
     if (f.finished.checked) { f.remainingHours.value = 0; return; }
     if (!edited) f.remainingHours.value = leftBefore == null ? "" : Math.max(0, leftBefore - Number(f.hours.value || 0));

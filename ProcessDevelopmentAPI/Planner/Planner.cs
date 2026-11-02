@@ -446,17 +446,20 @@ public static partial class PlannerOps
             var task = await db.Tasks.FirstOrDefaultAsync(t => t.Id == block.TaskId);
             if (task == null || task.IsDraft) return Bad("Task not found.");
             var hours = r.Hours > 0 ? r.Hours : PlannerRules.Hours(block.Start, block.End);
-            var result = await TaskOps.LogTime(db, allocated, task, me, hours, block.Start.Date, r.WorkType, r.Notes, r.RemainingHours, r.Finished);
+            // Finished, or a day still to come: the work was done today, so the hours go on today and
+            // the block moves to the same time today (planned Friday, done Monday → logged Monday)
+            var today = DateTime.Today;
+            var date = r.Finished || block.Start.Date > today ? today : block.Start.Date;
+            var shift = date - block.Start.Date;
+            block.Start += shift;
+            block.End += shift;
+            // Logged before the hours go in, so finishing the task frees its later blocks but not this one
+            block.Status = PlannerCodes.Logged;
+            block.LoggedHours = hours;
+            block.UpdatedAt = DateTime.UtcNow;
+            var result = await TaskOps.LogTime(db, allocated, task, me, hours, date, r.WorkType, r.Notes, r.RemainingHours, r.Finished);
             if (result.Error != null) return Bad(result.Error);
-            // Finishing the task may have freed later blocks; this one stays, logged
-            var logged = await db.TaskSchedules.FirstOrDefaultAsync(b => b.Id == id);
-            if (logged != null)
-            {
-                logged.Status = PlannerCodes.Logged;
-                logged.LoggedHours = hours;
-                logged.UpdatedAt = DateTime.UtcNow;
-                await db.SaveChangesAsync();
-            }
+            await db.SaveChangesAsync();
             return Results.Ok(new { success = true, message = result.Message, remainingHours = result.RemainingHours });
         });
     }

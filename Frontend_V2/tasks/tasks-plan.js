@@ -199,16 +199,18 @@ function tpOpenTray() {
   });
 }
 
-// "Log this time" / "Partly": hours (the block's, or half), how much is left, Finished
-function tpLogForm(b, partly) {
+// "Log this time" / "Partly" / "Done": hours (the block's, or half), how much is left, Finished.
+// Done, or a day still to come, goes on today's timesheet and the block moves to today.
+function tpLogForm(b, partly, finished = false) {
   const leftBefore = b.remainingHours ?? (b.estHours != null ? Math.max(0, b.estHours - (b.taskLoggedHours || 0)) : null);
   const hours = partly ? Math.max(0.25, Math.round(b.hours * 2) / 4) : b.hours;
   return `
     <form class="tp-form" data-tp-log="${b.id}" data-left="${leftBefore ?? ""}">
       <label>Hours<input type="number" name="hours" min="0.25" max="15" step="0.25" inputmode="decimal" value="${hours}" required /></label>
       <label><span data-tp-leftq>How much is left?</span><input type="number" name="remainingHours" min="0" step="0.25" inputmode="decimal" value="${leftBefore != null ? Math.max(0, leftBefore - hours) : ""}" placeholder="Hours left" /></label>
-      <label class="tp-check"><input type="checkbox" name="finished" /> Finished: mark it done</label>
-      <button class="primary-btn" type="submit">Log ${partly ? "what I did" : "this time"}</button>
+      <label class="tp-check"><input type="checkbox" name="finished" ${finished ? "checked" : ""} /> Finished: mark it done</label>
+      <p class="tk-hint" data-tp-logday hidden>The hours go on today's timesheet and the block moves to today.</p>
+      <button class="primary-btn" type="submit">${finished ? "Log and mark done" : `Log ${partly ? "what I did" : "this time"}`}</button>
     </form>`;
 }
 
@@ -237,7 +239,11 @@ function tpBlockSheet(b) {
   s.addEventListener("click", async e => {
     const act = e.target.closest("[data-tp-act]")?.dataset.tpAct;
     if (!act) return;
-    if (act === "log" || act === "partly") { more.innerHTML = tpLogForm(b, act === "partly"); tpBindLogForm(more.querySelector("form"), b); return; }
+    if (act === "log" || act === "partly" || act === "done") {
+      more.innerHTML = tpLogForm(b, act === "partly", act === "done");
+      tpBindLogForm(more.querySelector("form"), b);
+      return;
+    }
     if (act === "move") {
       more.innerHTML = `<form class="tp-form" data-tp-move>
         <label>Day<select name="day">${d.days.filter(x => x.date >= tpDate(d.now)).map(x => `<option value="${x.date}" ${x.date === tpDate(b.start) ? "selected" : ""}>${tpDayText(x.date)}</option>`).join("")}</select></label>
@@ -252,7 +258,6 @@ function tpBlockSheet(b) {
     }
     tpCloseSheet();
     if (act === "open") tkOpen(b.taskId);
-    else if (act === "done") await tpDone(b);
     else if (act === "didnt") await tpResolve(b, { outcome: "didnt" });
     else if (act === "plus") await tpChange(b, b.start, tpAt(tpDate(b.start), tpTime(b.end) + TP_SLOT));
     else if (act === "minus") await tpChange(b, b.start, tpAt(tpDate(b.start), tpTime(b.end) - TP_SLOT));
@@ -262,8 +267,10 @@ function tpBlockSheet(b) {
 
 function tpBindLogForm(f, b) {
   const leftBefore = f.dataset.left === "" ? null : Number(f.dataset.left);
+  const today = tpDate(tp.data.now), day = tpDate(b.start);
   let edited = false;
   const sync = () => {
+    f.querySelector("[data-tp-logday]").hidden = !(day !== today && (f.finished.checked || day > today));
     f.remainingHours.disabled = f.finished.checked;
     if (f.finished.checked) { f.remainingHours.value = 0; return; }
     if (!edited) f.remainingHours.value = leftBefore == null ? "" : Math.max(0, leftBefore - Number(f.hours.value || 0));
@@ -389,19 +396,6 @@ async function tpUnplan(b) {
     tkToast(res.message, "success", [{ label: "Undo", run: async () => {
       await tkReq("/api/planner/blocks", { method: "POST", body: JSON.stringify({ taskId: b.taskId, start: b.start, end: b.end }) });
       await tpReload();
-    } }]);
-  } catch (e) { tkFail(e); }
-}
-
-async function tpDone(b) {
-  try {
-    const res = await tkReq(`/api/tasks/${b.taskId}/status`, { method: "POST", body: JSON.stringify({ status: "Done" }) });
-    await Promise.all([tpReload(), tkLoad()]);
-    const freed = res.freedBlocks || [];
-    tkToast(res.message, "success", [{ label: "Undo", run: async () => {
-      await tkReq(`/api/tasks/${b.taskId}/status`, { method: "POST", body: JSON.stringify({ status: "ToDo" }) });
-      for (const f of freed) await tkReq("/api/planner/blocks", { method: "POST", body: JSON.stringify({ taskId: b.taskId, start: f.start, end: f.end }) });
-      await Promise.all([tpReload(), tkLoad()]);
     } }]);
   } catch (e) { tkFail(e); }
 }
