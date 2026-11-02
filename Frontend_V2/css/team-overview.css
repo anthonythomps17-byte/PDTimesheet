@@ -328,3 +328,10 @@
 .to-report input { width: auto; min-height: 34px; border-radius: 10px; }
 .to-report-who { flex: 1 1 200px; font-size: 12px; color: var(--muted); align-self: center; }
 .to-report .primary-btn { min-height: 34px; padding: 6px 16px; font-size: 13px; }
+
+/* Planned layer from the week planner: lane shaded by how full the week is */
+#teamOverviewPage .vis-item.vis-background.plan { background: rgba(22, 163, 74, .07); border-bottom: 3px solid rgba(22, 163, 74, .55); cursor: pointer; }
+#teamOverviewPage .vis-item.vis-background.plan-amber { background: rgba(245, 158, 11, .10); border-bottom-color: #f59e0b; }
+#teamOverviewPage .vis-item.vis-background.plan-red { background: rgba(220, 38, 38, .09); border-bottom-color: #dc2626; }
+#teamOverviewPage .vis-item.vis-background.plan .vis-item-content { position: absolute; bottom: 3px; left: 0; padding: 0 4px; font-size: 10px; color: #475569; white-space: nowrap; }
+.to-lg-plan { width: 22px; height: 8px; border-radius: 2px; background: rgba(22, 163, 74, .12); border-bottom: 3px solid rgba(22, 163, 74, .55); }

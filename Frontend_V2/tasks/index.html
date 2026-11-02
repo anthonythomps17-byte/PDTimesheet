@@ -14,7 +14,7 @@
   <link rel="apple-touch-icon" href="icon-180.png" />
 
   <link rel="stylesheet" href="../css/base.css?v=20261029" />
-  <link rel="stylesheet" href="tasks.css?v=20261102" />
+  <link rel="stylesheet" href="tasks.css?v=20261102d" />
 </head>
 
 <body>
@@ -56,6 +56,8 @@
     <nav class="tk-tabs" aria-label="Show">
       <button data-tk-tab="open" class="on">To do <span id="tkOpenCount"></span></button>
       <button data-tk-tab="done">Done <span id="tkDoneCount"></span></button>
+      <button data-tk-tab="today" data-tk-plan-tab class="hidden">Today</button>
+      <button data-tk-tab="week" data-tk-plan-tab class="hidden">Week</button>
     </nav>
 
     <main id="tkList" class="tk-list"></main>
@@ -66,6 +68,7 @@
   <div id="tkSheet" class="tk-sheet hidden"></div>
 
   <script src="../js/api.js"></script>
-  <script src="tasks.js?v=20261102"></script>
+  <script src="tasks.js?v=20261102b"></script>
+  <script src="tasks-plan.js?v=20261102"></script>
 </body>
 </html>

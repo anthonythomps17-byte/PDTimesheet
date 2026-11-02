@@ -125,6 +125,11 @@ function tkShowApp() {
   document.getElementById("tkApp").classList.remove("hidden");
   tkLoad();
   tkReq("/api/tasks/lookups").then(l => { tk.lookups = l; }).catch(() => { /* only used for the work-type names */ });
+  // Today and Week (the calendar) only with the Planner switch on
+  tkReq("/api/me/features").then(f => {
+    tk.features = new Set(f.features || []);
+    document.querySelectorAll("[data-tk-plan-tab]").forEach(b => b.classList.toggle("hidden", !tk.features.has("Planner")));
+  }).catch(() => { /* the list still works */ });
 }
 
 document.getElementById("tkLoginForm").addEventListener("submit", async e => {
@@ -194,6 +199,8 @@ function tkRender() {
   document.getElementById("tkOpenCount").textContent = d ? open.length : "";
   document.getElementById("tkDoneCount").textContent = d ? (d.done || []).length : "";
   document.querySelectorAll("[data-tk-tab]").forEach(b => b.classList.toggle("on", b.dataset.tkTab === tk.tab));
+  if (window.tpDrawer) tpDrawer();
+  if (tk.tab === "today" || tk.tab === "week") { tpRender(); return; }   // the calendar (tasks-plan.js)
   if (!d) { list.innerHTML = tkEmpty("Loading…"); return; }
 
   if (tk.tab === "done") {
@@ -268,6 +275,7 @@ tkAddText.addEventListener("blur", () => setTimeout(() => document.getElementByI
 
 document.getElementById("tkRefresh").addEventListener("click", async e => {
   e.currentTarget.classList.add("spin");
+  if (tk.tab === "today" || tk.tab === "week") tp.data = null;
   await tkLoad();
   e.currentTarget.classList.remove("spin");
 });

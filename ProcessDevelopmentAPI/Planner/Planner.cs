@@ -267,7 +267,8 @@ public static partial class PlannerOps
             remove.Select(b => b.Id).ToList(), plan.Shortfalls.Select(PlannerRules.ShortfallText).ToList(), plan.Unplaced, noEstimate);
     }
 
-    public static async Task<object> WeekView(AppDbContext db, IConfiguration config, int me, bool manager, DateTime monday)
+    // readOnly: a manager looking at someone else's week (from the Team Overview); personName says whose
+    public static async Task<object> WeekView(AppDbContext db, IConfiguration config, int me, bool manager, DateTime monday, bool readOnly = false, string? personName = null)
     {
         monday = PlannerRules.Monday(monday);
         var now = DateTime.Now;
@@ -285,6 +286,9 @@ public static partial class PlannerOps
             .ToListAsync();
         var views = (await TaskEndpoints.Views(db, tasks, me, manager)).ToDictionary(v => v.Id);
         var planned = await FuturePlanned(db, tasks.Select(t => t.Id).ToList(), now);
+        // Phase dates are guide rails: a block outside its task's phase gets a warning
+        var phaseIds = tasks.Where(t => t.PhaseId != null).Select(t => t.PhaseId!.Value).Distinct().ToList();
+        var phases = await db.ProjectPhases.AsNoTracking().Where(p => phaseIds.Contains(p.ProjectPhaseId)).ToDictionaryAsync(p => p.ProjectPhaseId);
 
         string? For(TaskView v) => v.ProjectName ?? (v.DepartmentName != null ? $"Dept: {v.DepartmentName}" : v.WorkType);
         var tray = tasks.Where(t => t.AssigneeId == me && TaskCodes.IsOpen(t.Status))
@@ -307,7 +311,7 @@ public static partial class PlannerOps
 
         return new
         {
-            start = Ymd(monday), now = Local(now),
+            start = Ymd(monday), now = Local(now), readOnly, personName,
             catchUp = await CatchUp(db, me, manager, now),
             busy = busy.Select(b => new { b.Id, start = Local(b.Start), end = Local(b.End), b.Label, b.Source }),
             dayStart = days.FirstOrDefault()?.DayStart.ToString(@"hh\:mm") ?? "08:00",
@@ -333,7 +337,9 @@ public static partial class PlannerOps
                     hours = PlannerRules.Hours(b.Start, b.End), b.Status, b.Pinned, b.LoggedHours, taskStatus = t.Status,
                     dueDate = t.DueDate != null ? Ymd(t.DueDate.Value) : null,
                     afterDue = t.DueDate != null && b.Start.Date > t.DueDate.Value.Date,
-                    past = b.End <= now, estHours = t.EstHours, remainingHours = v.RemainingHours, taskLoggedHours = v.LoggedHours
+                    past = b.End <= now, estHours = t.EstHours, remainingHours = v.RemainingHours, taskLoggedHours = v.LoggedHours,
+                    phaseName = t.PhaseId != null && phases.TryGetValue(t.PhaseId.Value, out var ph) ? ph.PhaseName : null,
+                    outsidePhase = t.PhaseId != null && phases.TryGetValue(t.PhaseId.Value, out var ph2) && (b.Start.Date < ph2.StartDate.Date || b.Start.Date > ph2.EndDate.Date)
                 };
             }),
             tray
@@ -347,10 +353,19 @@ public static partial class PlannerOps
         static IResult NotFound() => Results.NotFound(new { success = false, message = "That block wasn't found." });
         static string When(TaskSchedule b) => $"{b.Start.ToString("ddd d MMM HH:mm", Uk)}–{b.End:HH:mm}";
 
-        planner.MapGet("/week", async (string? start, ClaimsPrincipal user, AppDbContext db, IConfiguration config) =>
+        // userId: managers can look at someone else's week, read-only
+        planner.MapGet("/week", async (string? start, int? userId, ClaimsPrincipal user, AppDbContext db, IConfiguration config) =>
         {
             var monday = DateTime.TryParseExact(start, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var s) ? s : DateTime.Today;
-            return Results.Ok(await WeekView(db, config, FeatureAuth.UserId(user)!.Value, FeatureAuth.IsManagerOrAdmin(user), monday));
+            var me = FeatureAuth.UserId(user)!.Value;
+            if (userId != null && userId != me)
+            {
+                if (!FeatureAuth.IsManagerOrAdmin(user)) return Results.Json(new { success = false, message = "Only managers can see someone else's week." }, statusCode: 403);
+                var name = await db.Users.AsNoTracking().Where(u => u.UserId == userId).Select(u => u.FullName).FirstOrDefaultAsync();
+                if (name == null) return Results.NotFound(new { success = false, message = "That person wasn't found." });
+                return Results.Ok(await WeekView(db, config, userId.Value, false, monday, readOnly: true, personName: name));
+            }
+            return Results.Ok(await WeekView(db, config, me, FeatureAuth.IsManagerOrAdmin(user), monday));
         });
 
         // Plan a task: drop it on a slot. With no end it gets its default length, cut short at

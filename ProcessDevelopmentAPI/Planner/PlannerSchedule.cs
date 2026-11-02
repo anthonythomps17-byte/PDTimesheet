@@ -338,6 +338,40 @@ public static partial class PlannerOps
             return Results.File(Encoding.UTF8.GetBytes(ics), "text/calendar; charset=utf-8", $"PD Planner {monday:yyyy-MM-dd}.ics");
         });
 
+        // ── Team Overview: planned hours per person per week ─────────────────
+        // For the swimlane's planned layer: task blocks and meetings against the hours each person
+        // has that week (working pattern less holidays), by project and phase. Hours only.
+        app.MapGet("/api/overview/planned", async (DateTime? from, DateTime? to, AppDbContext db, IConfiguration config) =>
+        {
+            var start = PlannerRules.Monday(from ?? DateTime.Today.AddDays(-7));
+            var end = (to ?? DateTime.Today.AddDays(7 * 12)).Date;
+            if (end > start.AddDays(7 * 27)) end = start.AddDays(7 * 27);
+            var blocks = await db.TaskSchedules.AsNoTracking()
+                .Where(b => b.Start >= start && b.Start < end.AddDays(1) && b.Status != PlannerCodes.Returned)
+                .Join(db.Tasks.AsNoTracking(), b => b.TaskId, t => t.Id, (b, t) => new { b.UserId, b.Start, b.End, t.ProjectId, t.PhaseId })
+                .ToListAsync();
+            var busy = await db.CalendarBusy.AsNoTracking().Where(b => b.Start >= start && b.Start < end.AddDays(1))
+                .Select(b => new { b.UserId, b.Start, b.End }).ToListAsync();
+            var weeks = blocks.Select(b => (b.UserId, Week: PlannerRules.Monday(b.Start)))
+                .Concat(busy.Select(b => (b.UserId, Week: PlannerRules.Monday(b.Start)))).Distinct().ToList();
+            var rows = new List<object>();
+            foreach (var (userId, monday) in weeks.OrderBy(w => w.UserId).ThenBy(w => w.Week))
+            {
+                var inWeek = blocks.Where(b => b.UserId == userId && PlannerRules.Monday(b.Start) == monday).ToList();
+                var available = (await Week(db, config, userId, monday)).Sum(d => d.AvailableHours);
+                rows.Add(new
+                {
+                    personId = userId, weekStart = monday.ToString("yyyy-MM-dd", Inv),
+                    plannedHours = inWeek.Sum(b => PlannerRules.Hours(b.Start, b.End)),
+                    busyHours = busy.Where(b => b.UserId == userId && PlannerRules.Monday(b.Start) == monday).Sum(b => PlannerRules.Hours(b.Start, b.End)),
+                    availableHours = available,
+                    projects = inWeek.Where(b => b.ProjectId != null).GroupBy(b => (b.ProjectId, b.PhaseId))
+                        .Select(g => new { projectId = g.Key.ProjectId, phaseId = g.Key.PhaseId, hours = g.Sum(b => PlannerRules.Hours(b.Start, b.End)) })
+                });
+            }
+            return Results.Ok(rows);
+        }).RequireAuthorization();
+
         // The subscribed feed: no sign-in, the secret in the address says whose it is
         app.MapGet("/cal/{key}.ics", async (string key, AppDbContext db, IConfiguration config, FeatureService features) =>
         {

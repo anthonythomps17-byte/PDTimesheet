@@ -1501,8 +1501,14 @@ async function myWorkTab(tab, highlight = null, fromLoad = false) {
   document.getElementById("mdTodayArea").hidden = tab !== "today";
   document.getElementById("plannerHost").hidden = tab !== "week";
   const hash = tab === "week" ? "#myDay/week" : "#myDay";
-  if (location.hash !== hash && (!fromLoad || location.hash.startsWith("#myDay"))) history.replaceState(null, "", hash);
-  if (tab === "week") await plannerWeek(document.getElementById("plannerHost"), { highlight });
+  if (!location.hash.startsWith(hash) && (!fromLoad || location.hash.startsWith("#myDay"))) history.replaceState(null, "", hash);
+  if (tab === "week") {
+    // #myDay/week?user=12&start=2026-11-09: a manager looking at someone's week from the Team Overview
+    const q = new URLSearchParams(location.hash.split("?")[1] || "");
+    if (q.get("user")) { plState.viewUser = Number(q.get("user")); plState.start = q.get("start"); plState.proposal = null; }
+    else if (!fromLoad) plState.viewUser = null;
+    await plannerWeek(document.getElementById("plannerHost"), { highlight });
+  }
   else if (planner) await plannerToday(document.getElementById("plTodayHost"));
   else document.getElementById("plTodayHost").innerHTML = "";
 }

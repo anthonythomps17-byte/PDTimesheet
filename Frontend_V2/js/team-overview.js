@@ -735,6 +735,7 @@ function toRenderShell(host) {
       </div>
       <div class="to-legend">
         <span><i class="to-lg-strip"></i>Hours logged that week (darker = more)</span>
+        <span><i class="to-lg-plan"></i>Planned in the week planner (amber over 90%, red over 100% of the hours free)</span>
         <span><i class="to-lg-over"></i>Time logged outside project dates or phases</span>
         <span><i class="to-lg-hold"></i>Project on hold</span>
         <span><i class="to-lg-done"></i>Project complete</span>
@@ -863,6 +864,14 @@ function toBuild(data) {
   });
   toState.timeline = tl;
   tl.on("changed", toDrawStrips);
+  toAddPlanned();
+  // Managers: click a lane's week to open that person's planner for it, read-only
+  tl.on("click", props => {
+    if (!props.group || !props.time || (props.what !== "background" && props.item)) return;
+    if (!toIsManager() || !window.hasFeature?.("Planner")) return;
+    location.hash = `#myDay/week?user=${props.group}&start=${toKey(toMonday(props.time))}`;
+    navigateTo("myDay");
+  });
 
   // Clicking a bar selects it in every (visible) lane so a drag moves them together: a project's
   // bars, or a phase's bars. Shift+click on a phase selects every phase of its project.
@@ -900,3 +909,35 @@ async function toLoad() {
 }
 
 const teamOverviewModule = { async load() { await toLoad(); } };
+
+// ── Planned layer (week planner) ──────────────────────────────────────────────
+// Each person's planned task hours and meetings per week against the hours they have that week
+// (working pattern less holidays), shading the lane by how full it is, so overload shows before
+// more work is given out. Only weeks someone has planned are shown.
+
+const toIsManager = () => (getSessionUser()?.roles || []).some(r => /^(admin|manager)$/i.test(String(r)));
+
+async function toAddPlanned() {
+  const items = toState.items;
+  if (!items || !toState.thisWeek) return;
+  let rows;
+  try {
+    rows = await apiRequest(`/api/overview/planned?from=${toKey(toAddDays(toState.thisWeek, -7))}&to=${toKey(toAddDays(toState.thisWeek, 7 * 12))}`);
+  } catch { return; }   // the planned layer is extra: the swimlane works without it
+  if (items !== toState.items) return;
+  items.remove(items.getIds({ filter: x => x.kind === "plan" }));
+  const click = toIsManager() && window.hasFeature?.("Planner") ? " Click to open their week." : "";
+  items.add(rows.filter(r => toState.people.has(r.personId)).map(r => {
+    const used = Number(r.plannedHours) + Number(r.busyHours);
+    const avail = Number(r.availableHours);
+    const pct = avail > 0 ? used / avail * 100 : (used > 0 ? 999 : 0);
+    const tone = pct > 100 ? "red" : pct > 90 ? "amber" : "ok";
+    const start = toD(r.weekStart);
+    const text = `${toNum(r.plannedHours)}h planned${Number(r.busyHours) ? ` + ${toNum(r.busyHours)}h meetings` : ""} of ${toNum(avail)}h`;
+    return {
+      id: `plan|${r.personId}|${r.weekStart}`, group: r.personId, type: "background", kind: "plan",
+      className: `plan plan-${tone}`, start, end: toAddDays(start, 7),
+      content: `<span class="to-plan-lbl" title="${toEsc(text + "." + click)}">${toEsc(text)}</span>`
+    };
+  }));
+}

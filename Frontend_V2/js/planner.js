@@ -11,6 +11,7 @@ const PL_COLOURS = ["#2563eb", "#0d9488", "#7c3aed", "#db2777", "#ea580c", "#16a
 
 const plState = {
   start: null,      // Monday shown (yyyy-MM-dd); null = this week
+  viewUser: null,   // a manager looking at someone else's week (read-only), from the Team Overview
   data: null,       // /api/planner/week
   selected: null,   // tray task picked to plan by tapping a slot
   highlight: null,  // task to point out in the tray ("Plan it")
@@ -48,7 +49,8 @@ async function plannerWeek(host, opts = {}) {
 async function plLoad() {
   if (!plState.host) return;
   try {
-    plState.data = await apiRequest(`/api/planner/week${plState.start ? `?start=${plState.start}` : ""}`);
+    const q = [plState.start ? `start=${plState.start}` : "", plState.viewUser ? `userId=${plState.viewUser}` : ""].filter(Boolean).join("&");
+    plState.data = await apiRequest(`/api/planner/week${q ? `?${q}` : ""}`);
     plState.start = plState.data.start;
     const today = plDate(plState.data.now);
     const idx = plState.data.days.findIndex(d => d.date === today);
@@ -144,12 +146,16 @@ function plRender() {
         </div>`).join("") : `<div class="md-muted">Everything with hours left is planned.</div>`}
     </aside>`;
 
+  // A manager looking at someone else's week: no tray, no changes
+  const ro = !!d.readOnly;
   plState.host.innerHTML = `
-    ${head}
-    ${plCatchUpBanner(d)}
-    ${plProposalBanner()}
-    <div class="pl-wrap">
-      ${tray}
+    ${ro ? `<div class="pl-readonly"><strong>${mdEsc(d.personName || "")}'s week</strong> · read-only
+      <a href="#teamOverview" data-pl-back-team>← Team Overview</a> <a href="#myDay/week" data-pl-own>My own week</a></div>` : ""}
+    ${ro ? head.replace(/<button[^>]*data-pl-(outlook|plan)[^>]*>[\s\S]*?<\/button>/g, "") : head}
+    ${ro ? "" : plCatchUpBanner(d)}
+    ${ro ? "" : plProposalBanner()}
+    <div class="pl-wrap ${ro ? "pl-ro" : ""}">
+      ${ro ? "" : tray}
       <div class="pl-main">
         ${dayTabs}
         <div class="pl-grid" style="--days:${days.length}">
@@ -176,8 +182,8 @@ function plBlockHtml(b, open, slotH, moving = false) {
   const logged = b.status === "Logged";
   const missed = !logged && b.past && b.taskStatus !== "Done";
   const done = b.taskStatus === "Done";
-  const cls = ["pl-block", moving ? "pl-moving" : "", logged ? "pl-logged" : "", missed ? "pl-missed" : "", done ? "pl-done" : "", b.afterDue ? "pl-afterdue" : ""].join(" ");
-  const tip = `${b.title}\n${b.forName ? b.forName + "\n" : ""}${b.start.slice(11)}–${b.end.slice(11)} (${mdHours(b.hours)})${b.afterDue ? `\nAfter its due date (${mdUk(b.dueDate)})` : ""}`;
+  const cls = ["pl-block", moving ? "pl-moving" : "", logged ? "pl-logged" : "", missed ? "pl-missed" : "", done ? "pl-done" : "", b.afterDue ? "pl-afterdue" : "", b.outsidePhase ? "pl-outphase" : ""].join(" ");
+  const tip = `${b.title}\n${b.forName ? b.forName + "\n" : ""}${b.start.slice(11)}–${b.end.slice(11)} (${mdHours(b.hours)})${b.afterDue ? `\nAfter its due date (${mdUk(b.dueDate)})` : ""}${b.outsidePhase ? `\nOutside its phase (${b.phaseName})` : ""}`;
   return `
     <div class="${cls}" data-pl-block="${b.id}" style="top:${top}px;height:${h}px;--c:${plColour(b)}" title="${mdEsc(tip)}" tabindex="0" role="button">
       <div class="pl-block-title">${logged ? "✓ " : ""}${mdEsc(b.title)}</div>
@@ -344,6 +350,16 @@ function plBind(host) {
   let drag = null;   // a block being moved or resized
 
   host.addEventListener("click", async e => {
+    const nav = e.target.closest("[data-pl-back-team], [data-pl-own]");
+    if (nav) {
+      e.preventDefault();
+      plState.viewUser = null;
+      plState.start = null;
+      if (nav.dataset.plBackTeam !== undefined) { history.replaceState(null, "", "#teamOverview"); navigateTo("teamOverview"); }
+      else { history.replaceState(null, "", "#myDay/week"); await plLoad(); }
+      return;
+    }
+    if (plState.data?.readOnly) return;
     const el = e.target.closest("[data-pl-plan], [data-pl-proposal], [data-pl-catchup], [data-pl-outlook], [data-pl-busy]");
     if (!el) return;
     if (el.dataset.plPlan) await plPropose(el.dataset.plPlan);
@@ -377,6 +393,7 @@ function plBind(host) {
   });
 
   host.addEventListener("keydown", e => {
+    if (plState.data?.readOnly) return;
     const el = e.target.closest("[data-pl-block]");
     if (el && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); plBlockMenu(plState.data.blocks.find(b => b.id === Number(el.dataset.plBlock))); }
   });
@@ -410,6 +427,7 @@ function plBind(host) {
 
   // Blocks: drag to move (across days too), drag the bottom edge to resize, click for options
   host.addEventListener("pointerdown", e => {
+    if (plState.data?.readOnly) return;
     const el = e.target.closest("[data-pl-block]");
     if (!el || e.button !== 0) return;
     const b = plState.data.blocks.find(x => x.id === Number(el.dataset.plBlock));
@@ -828,6 +846,7 @@ function plBindIcsDrop(host) {
   const isIcs = e => [...(e.dataTransfer?.items || [])].some(i => i.kind === "file") && !plState.dragTask;
   host.addEventListener("dragover", e => { if (isIcs(e)) { e.preventDefault(); e.stopPropagation(); } });
   host.addEventListener("drop", async e => {
+    if (plState.data?.readOnly) return;
     const files = [...(e.dataTransfer?.files || [])];
     const ics = files.find(f => /\.ics$/i.test(f.name));
     if (!ics) return;
