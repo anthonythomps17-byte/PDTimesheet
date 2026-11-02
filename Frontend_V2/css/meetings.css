@@ -112,6 +112,8 @@
 .mt-pa-fields label { display: grid; gap: 3px; font-size: 11px; font-weight: 800; color: var(--muted); }
 .mt-pa-fields select, .mt-pa-fields input { min-height: 32px; font-size: 13px; min-width: 150px; }
 .mt-pa-fields .secondary-btn { min-height: 32px; padding: 4px 12px; font-size: 12px; }
+.mt-pa-hours { align-self: center; font-size: 12px; font-weight: 700; color: var(--muted); }
+.mt-over { color: var(--red, #dc2626); font-weight: 800; }
 .mt-pa-foot { font-size: 12px; color: var(--muted); }
 .mt-pa-foot a { color: var(--blue); font-weight: 700; }
 .mt-pa-foot .mt-latest { display: block; margin-top: 2px; font-style: italic; }
@@ -121,3 +123,18 @@
 .mt-scroll { overflow-x: auto; }
 .mt-carried-table select[data-cf=owner] { min-width: 150px; }
 .mt-carried-table input[data-cf=due] { min-width: 130px; }
+
+/* Project Notes tab, and notes under a meeting's Background */
+.mt-notes { display: grid; gap: 10px; }
+.mt-note { border: 1px solid var(--border); border-radius: 14px; padding: 10px 14px; background: #fff; display: grid; gap: 8px; }
+.mt-note header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; }
+.mt-note header .mt-muted { font-size: 12px; }
+.mt-note-edit { margin-left: auto; border: none; background: none; color: #2563eb; font-weight: 800; cursor: pointer; }
+.mt-note-body { min-height: 0; border: none; padding: 0; }
+.mt-note-links { margin: 0; padding-left: 18px; font-size: 12px; word-break: break-all; }
+.mt-tag-research { background: #ecfeff; color: #0e7490; border-color: #a5f3fc; }
+.mt-note-form { display: grid; gap: 10px; border: 1px solid var(--border); border-radius: 14px; padding: 12px; background: #f8fafc; margin-bottom: 10px; }
+.mt-note-form label { display: grid; gap: 4px; font-size: 12px; font-weight: 800; color: var(--muted); }
+.mt-danger { color: var(--red, #dc2626); }
+.mt-background textarea { width: 100%; }
+.mt-notes-linked { display: grid; gap: 8px; margin-top: 10px; }

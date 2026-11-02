@@ -28,6 +28,15 @@ function mtUkDate(v) {
   const s = String(v || "").split("T")[0].split("-");
   return s.length === 3 ? `${s[2]}/${s[1]}/${s[0]}` : "";
 }
+function mtH(h) {   // 1.5 → "1.5h"
+  return `${Math.round(Number(h || 0) * 100) / 100}h`;
+}
+// " · Hours: 12h est · 8h logged · 6h left · forecast 14h" for the project's Actions tab
+function mtPaHoursText(h) {
+  if (!h || (!h.est && !h.logged)) return "";
+  const over = h.est > 0 && h.forecast > h.est;
+  return ` · Hours: ${mtH(h.est)} est · ${mtH(h.logged)} logged · ${mtH(h.left)} left · <span class="${over ? "mt-over" : ""}" title="Logged plus hours left">forecast ${mtH(h.forecast)}${over ? ` (+${mtH(h.forecast - h.est)})` : ""}</span>${h.overrunning ? ` · ${h.overrunning} overrunning` : ""}`;
+}
 function mtWhen(v) {   // "2026-10-28T14:00" (local, from the server) → "Wed 28/10/2026 14:00"
   if (!v) return "";
   const [d, t] = String(v).split("T");
@@ -373,6 +382,15 @@ function mtMeetingHtml() {
         ${locked ? "" : `<button type="button" class="secondary-btn" data-mt-add-dec>Add decision</button>`}
       </div>
 
+      <div class="mt-wide mt-section mt-background">
+        <h3>Background / research</h3>
+        <p class="mt-muted">Context gathered for the meeting. It prints in its own section after the minutes, never as part of them.</p>
+        ${mtState.preview || locked
+          ? (m.background ? `<div class="mt-preview">${mtMarkdown(m.background)}</div>` : `<div class="mt-muted">None.</div>`)
+          : `<textarea name="background" rows="5" placeholder="Research, links and context, e.g. supplier options found before the meeting (with sources)">${mtEsc(m.background || "")}</textarea>`}
+        ${(mtState.d.notes || []).length ? `<div class="mt-notes-linked"><strong>Project notes for this meeting</strong>${mtState.d.notes.map(mtNoteHtml).join("")}</div>` : ""}
+      </div>
+
       ${m.canEdit && (!issued || mtState.revising) ? `<div class="mt-wide mt-actions">
         <button type="submit" class="primary-btn">${issued ? `Save as revision ${m.revision + 1}` : "Save draft"}</button>
         ${mtState.revising ? `<button type="button" class="secondary-btn" data-mt-cancel-revise>Cancel</button>` : ""}
@@ -452,6 +470,7 @@ function mtCollect() {
     location: f.location.value,
     phaseId: f.phaseId.value ? Number(f.phaseId.value) : null,
     minutes: f.minutes.value,
+    background: f.background ? f.background.value : (mtState.d.meeting.background ?? ""),
     attendees: d.attendees.map(a => ({ userId: a.userId || null, externalName: a.userId ? null : a.externalName, externalEmail: a.userId ? null : a.externalEmail, attendance: a.attendance })),
     decisions: d.decisions
   };
@@ -467,6 +486,7 @@ function mtSyncForm() {
   m.location = f.location.value;
   m.phaseId = f.phaseId.value ? Number(f.phaseId.value) : null;
   m.minutes = f.minutes.value;
+  if (f.background) m.background = f.background.value;
   document.querySelectorAll("[data-dec]").forEach(el => { mtState.d.decisions[Number(el.dataset.dec)] = el.value; });
   document.querySelectorAll("[data-att-email]").forEach(el => { mtState.d.attendees[Number(el.dataset.attEmail)].externalEmail = el.value; });
 }
@@ -853,6 +873,102 @@ async function meetingsProjectTab(content, projectId) {
     tr.addEventListener("click", () => mtDrawerMeeting(content, Number(tr.dataset.ptmOpen), "All meetings", () => meetingsProjectTab(content, projectId))));
 }
 
+// ── Project drawer › Notes tab ──────────────────────────────────────────────
+// Research and context for the project, newest first; kept apart from minutes. Claude's
+// research comes in through pd_add_project_note. A note can be linked to one of the project's
+// meetings, and then also shows under that meeting's Background section.
+
+const MT_NOTE_SOURCES = { Research: "Research via Claude", Mcp: "Added by Claude", Manual: "" };
+
+function mtNoteHtml(n) {
+  const when = mtUtc(n.createdAt).toLocaleDateString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric" });
+  return `
+    <article class="mt-note" data-note="${n.id}">
+      <header>
+        <strong>${mtEsc(n.title)}</strong>
+        ${MT_NOTE_SOURCES[n.source] ? `<span class="mt-tag mt-tag-research">${MT_NOTE_SOURCES[n.source]}</span>` : ""}
+        <span class="mt-muted">${mtEsc(n.createdByName || "")} · ${when}${n.meetingId ? ` · for <a href="#meetings/${n.meetingId}">${mtEsc(n.meetingTitle || "a meeting")}</a>` : ""}</span>
+      </header>
+      ${n.body ? `<div class="mt-preview mt-note-body">${mtMarkdown(n.body)}</div>` : ""}
+      ${n.links?.length ? `<ul class="mt-note-links">${n.links.map(l => `<li><a href="${mtEsc(l)}" target="_blank" rel="noopener noreferrer">${mtEsc(l)}</a></li>`).join("")}</ul>` : ""}
+    </article>`;
+}
+
+async function meetingsProjectNotesTab(content, projectId) {
+  let notes, meetings = [];
+  try {
+    [notes, meetings] = await Promise.all([
+      apiRequest(`/api/projects/${projectId}/notes`),
+      window.hasFeature?.("Meetings") ? apiRequest(`/api/projects/${projectId}/meetings`).catch(() => []) : Promise.resolve([])
+    ]);
+  } catch (e) {
+    content.innerHTML = `<div class="mt-muted" style="padding:16px;">${mtEsc(e.message)}</div>`;
+    return;
+  }
+  let editing = null;   // a note's id, "new", or null
+  const meetingOptions = sel => `<option value="">No meeting</option>${meetings.map(m =>
+    `<option value="${m.id}" ${Number(sel) === m.id ? "selected" : ""}>${mtWhen(m.meetingDate)} · ${mtEsc(m.title)}</option>`).join("")}`;
+  const form = n => `
+    <form class="mt-note-form" data-note-form="${n?.id || "new"}" autocomplete="off">
+      <label>Title<input name="title" maxlength="200" value="${mtEsc(n?.title || "")}" required /></label>
+      <label>Note <span class="mt-muted">(markdown: # heading, - bullet, **bold**)</span><textarea name="body" rows="8">${mtEsc(n?.body || "")}</textarea></label>
+      <label>Links <span class="mt-muted">(one per line)</span><textarea name="links" rows="3" placeholder="https://…">${mtEsc((n?.links || []).join("\n"))}</textarea></label>
+      ${meetings.length ? `<label>Show under a meeting's Background<select name="meetingId">${meetingOptions(n?.meetingId)}</select></label>` : ""}
+      <div class="mt-actions">
+        <button type="submit" class="primary-btn">${n ? "Save note" : "Add note"}</button>
+        <button type="button" class="secondary-btn" data-note-cancel>Cancel</button>
+        ${n?.canEdit ? `<button type="button" class="secondary-btn mt-danger" data-note-remove="${n.id}">Remove</button>` : ""}
+      </div>
+    </form>`;
+  const draw = () => {
+    content.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:10px;">
+        <span><strong>${notes.length} note${notes.length === 1 ? "" : "s"}</strong>
+          <span class="mt-muted"> · research and context, kept apart from meeting minutes</span></span>
+        ${editing ? "" : `<button type="button" class="primary-btn" data-note-new>Add note</button>`}
+      </div>
+      ${editing === "new" ? form(null) : ""}
+      <div class="mt-notes">${notes.map(n => editing === n.id ? form(n)
+        : mtNoteHtml(n).replace("</header>", `${n.canEdit && !editing ? `<button type="button" class="mt-note-edit" data-note-edit="${n.id}">Edit</button>` : ""}</header>`)).join("")
+        || (editing ? "" : `<div class="mt-muted">No notes yet. Ask Claude to research something for this project, or add one here.</div>`)}</div>`;
+  };
+  const reload = async () => { notes = await apiRequest(`/api/projects/${projectId}/notes`); editing = null; draw(); };
+  draw();
+
+  content.onclick = async e => {
+    const el = e.target.closest("button");
+    if (!el) return;
+    if (el.dataset.noteNew !== undefined) { editing = "new"; draw(); content.querySelector("input[name=title]")?.focus(); }
+    else if (el.dataset.noteEdit) { editing = Number(el.dataset.noteEdit); draw(); }
+    else if (el.dataset.noteCancel !== undefined) { editing = null; draw(); }
+    else if (el.dataset.noteRemove) {
+      if (!confirm("Remove this note? It can't be brought back.")) return;
+      try {
+        const res = await apiRequest(`/api/projects/${projectId}/notes/${el.dataset.noteRemove}`, { method: "DELETE" });
+        showToast(res.message, "success");
+        await reload();
+      } catch (err) { showToast(err.message, "error"); }
+    }
+  };
+  content.onsubmit = async e => {
+    const f = e.target.closest("[data-note-form]");
+    if (!f) return;
+    e.preventDefault();
+    const id = f.dataset.noteForm;
+    const body = {
+      title: f.elements.title.value, body: f.elements.body.value,
+      links: f.elements.links.value.split("\n").map(s => s.trim()).filter(Boolean),
+      meetingId: f.elements.meetingId?.value ? Number(f.elements.meetingId.value) : null
+    };
+    try {
+      const res = await apiRequest(`/api/projects/${projectId}/notes${id === "new" ? "" : `/${id}`}`,
+        { method: id === "new" ? "POST" : "PUT", body: JSON.stringify(body) });
+      showToast(res.message, "success");
+      await reload();
+    } catch (err) { showToast(err.message, "error"); }
+  };
+}
+
 // ── Project drawer › Actions tab ────────────────────────────────────────────
 // Every published meeting action on the project, filtered by owner, status, meeting or overdue.
 // Status, owner and due date change in place (where canEdit), comments open a small prompt,
@@ -911,7 +1027,7 @@ async function meetingsProjectActionsTab(content, projectId) {
           `<option value="${m.sourceMeetingId}" ${String(m.sourceMeetingId) === f.meeting ? "selected" : ""}>${mtUkDate(m.sourceMeetingDate)} · ${mtEsc(m.sourceMeetingTitle)}</option>`).join("")}</select></label>
         <label class="mt-pa-check"><input type="checkbox" data-pa="overdue" ${f.overdue ? "checked" : ""} /> Overdue only</label>
       </div>
-      <div class="mt-muted" style="margin:6px 0 10px;">${c.open} open · ${c.overdue} overdue · ${all.length} in total</div>`;
+      <div class="mt-muted" style="margin:6px 0 10px;">${c.open} open · ${c.overdue} overdue · ${all.length} in total${mtPaHoursText(data.hours)}</div>`;
   };
 
   const card = a => {
@@ -939,6 +1055,7 @@ async function meetingsProjectActionsTab(content, projectId) {
         <div class="mt-pa-fields">
           <label>Owner ${owner}</label>
           <label>Due ${due}</label>
+          ${a.estHours != null || a.loggedHours > 0 ? `<span class="mt-pa-hours" title="Logged / estimate · hours left">${a.loggedHours > 0 ? `${mtH(a.loggedHours)} / ` : ""}${a.estHours != null ? `${mtH(a.estHours)} est` : "no estimate"}${a.status !== "Done" && a.remainingHours != null && a.loggedHours > 0 ? ` · ${mtH(a.remainingHours)} left` : ""}${a.estimateState === "Overrunning" ? ` <span class="mt-tag mt-tag-warn">+${mtH(a.varianceHours)}${a.variancePct != null ? ` (+${a.variancePct}%)` : ""}</span>` : a.estimateState === "FinishedOver" ? ` <span class="mt-tag mt-tag-warn">${a.variancePct != null ? `+${a.variancePct}% over` : "over"}</span>` : ""}</span>` : ""}
           ${a.canEdit ? `<button type="button" class="secondary-btn" data-pa-comment>Comment…</button>` : ""}
         </div>
         <div class="mt-pa-foot">

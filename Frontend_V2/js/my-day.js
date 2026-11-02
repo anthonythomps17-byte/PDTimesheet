@@ -148,6 +148,20 @@ function mdWorkChip(t) {
   return t.workType ? `<span class="md-chip md-chip-work" title="Hours go on your timesheet as ${mdEsc(t.workType)}">${mdEsc(t.workType)}</span>` : "";
 }
 
+// " · 3h left" on an open task once time is logged or the person has changed what's left
+function mdLeftText(t) {
+  const open = t.status !== "Done" && t.status !== "Cancelled";
+  return open && t.remainingHours != null && (t.loggedHours > 0 || Number(t.remainingHours) !== Number(t.estHours))
+    ? ` · ${mdHours(t.remainingHours)} left` : "";
+}
+
+// Amber "+2h (+50%)" when logged + hours left is over the estimate
+function mdOverrunChip(t) {
+  if (t.estimateState !== "Overrunning") return "";
+  const pct = t.variancePct != null ? ` (+${t.variancePct}%)` : "";
+  return ` <span class="md-chip md-chip-overrun" title="Logged ${mdHours(t.loggedHours)} + ${mdHours(t.remainingHours || 0)} left = ${mdHours(t.forecastHours)}, against an estimate of ${mdHours(t.estHours)}">+${mdHours(t.varianceHours)}${pct}</span>`;
+}
+
 // The phase list follows the "For" pick: only a project has phases
 function mdSyncPhase(form) {
   const phase = form?.phaseId;
@@ -257,7 +271,7 @@ function mdRow(t) {
   const due = t.dueDate
     ? `<span class="md-chip ${t.overdue ? "md-chip-overdue" : ""}" title="${mdUk(t.dueDate)}">${t.overdue ? "Overdue · " : ""}${mdDueText(t)}</span>` : "";
   const hours = t.estHours != null || t.loggedHours > 0
-    ? `<span class="md-chip" title="Logged / estimated">${t.loggedHours > 0 ? `${mdHours(t.loggedHours)} / ` : ""}${t.estHours != null ? `${mdHours(t.estHours)} est` : "no estimate"}</span>` : "";
+    ? `<span class="md-chip" title="Logged / estimated">${t.loggedHours > 0 ? `${mdHours(t.loggedHours)} / ` : ""}${t.estHours != null ? `${mdHours(t.estHours)} est` : "no estimate"}${mdLeftText(t)}</span>${mdOverrunChip(t)}` : "";
   const source = !t.sourceLabel ? ""
     : t.meetingId && hasFeature("Meetings")
       ? `<a class="md-chip md-chip-source" href="#meetings/${t.meetingId}" title="Open the meeting">${mdEsc(t.sourceLabel)}</a>`
@@ -395,7 +409,7 @@ function mdCard(t) {
     : t.dueDate ? `<span class="md-due md-due-${dueTone}" title="${mdUk(t.dueDate)}">${t.overdue ? "Overdue · " : ""}${mdDueText(t)}</span>`
     : `<span class="md-due md-due-none">No date</span>`;
   const hours = t.estHours != null || t.loggedHours > 0
-    ? `<span title="Logged / estimated">⏱ ${t.loggedHours > 0 ? `${mdHours(t.loggedHours)}/` : ""}${t.estHours != null ? mdHours(t.estHours) : "–"}</span>` : "";
+    ? `<span title="Logged / estimated${mdLeftText(t)}">⏱ ${t.loggedHours > 0 ? `${mdHours(t.loggedHours)}/` : ""}${t.estHours != null ? mdHours(t.estHours) : "–"}</span>${mdOverrunChip(t)}` : "";
   return `
     <article class="md-card md-card-${t.status} ${t.overdue ? "md-card-overdue" : ""} ${t.awaitingAnswer && mine ? "md-card-ask" : ""}"
       data-md-card="${t.id}" ${t.canEdit ? `draggable="true"` : ""}>
@@ -458,7 +472,7 @@ function mdTable(tasks, th) {
         <td>${mdEsc(mdForText(t)) || `<span class="md-muted">–</span>`}</td>
         <td class="${t.overdue ? "md-over" : ""}">${t.dueDate ? `${t.overdue ? "Overdue · " : ""}${mdDueText(t)}` : `<span class="md-muted">No date</span>`}</td>
         <td>${t.status === "Done" ? `Done${t.canEdit ? ` <button type="button" class="md-status-btn" data-md-status="ToDo" data-id="${t.id}">Reopen</button>` : ""}` : mdStatusSelect(t)}</td>
-        <td>${t.loggedHours > 0 ? `${mdHours(t.loggedHours)} / ` : ""}${t.estHours != null ? mdHours(t.estHours) : t.loggedHours > 0 ? "–" : ""}</td>
+        <td>${t.loggedHours > 0 ? `${mdHours(t.loggedHours)} / ` : ""}${t.estHours != null ? mdHours(t.estHours) : t.loggedHours > 0 ? "–" : ""}${mdLeftText(t)}${mdOverrunChip(t)}</td>
         <td>${t.repeat ? `<span title="${mdEsc(t.repeat.text)}">↻ </span>` : ""}${mdEsc(t.sourceLabel || "")}</td>
       </tr>`).join("")}</tbody></table>`;
 }
@@ -501,7 +515,13 @@ function mdRender() {
     <span class="md-sum"><strong>${sec.today?.length || 0}</strong> due today</span>
     <span class="md-sum"><strong>${sec.week?.length || 0}</strong> later this week</span>
     <span class="md-sum ${sec.blocked?.length ? "md-sum-amber" : ""}"><strong>${sec.blocked?.length || 0}</strong> blocked</span>
-    <span class="md-sum"><strong>${done.length}</strong> done in the last 7 days</span>`;
+    <span class="md-sum"><strong>${done.length}</strong> done in the last 7 days</span>
+    ${(() => {
+      const over = Object.values(sec).flat().filter(t => t.estimateState === "Overrunning").length;
+      return over ? `<span class="md-sum md-sum-amber" title="Logged hours plus hours left is over the estimate"><strong>${over}</strong> overrunning</span>` : "";
+    })()}
+    ${mdState.data.accuracy?.ratio != null ? `<span class="md-sum" title="Actual hours ÷ estimate on the ${mdState.data.accuracy.tasks} task${mdState.data.accuracy.tasks === 1 ? "" : "s"} you finished in the last ${mdState.data.accuracy.days} days with an estimate">
+      Estimates: you take <strong>${Number(mdState.data.accuracy.ratio).toFixed(1)}×</strong></span>` : ""}`;
 
   // Keep the search box (and its cursor) when only the results change
   if (!toolbar.querySelector("[data-md-search]") || toolbar.dataset.shape !== mdState.layout.view) {
@@ -657,7 +677,6 @@ function mdTaskHtml() {
   const ro = t.canEdit ? "" : "disabled";
   const isOpen = t.status !== "Done" && t.status !== "Cancelled";
   const mine = t.assigneeId === getCurrentUserId();
-  const remaining = t.estHours != null ? Number(t.estHours) - Number(t.loggedHours || 0) : null;
   const tabs = MD_TABS.filter(x => !x.show || x.show(d));
   if (!tabs.some(x => x.key === mdState.tab)) mdState.tab = "details";
   const panel = (key, html) => `<div class="md-tm-panel" data-md-panel="${key}" role="tabpanel" ${mdState.tab === key ? "" : "hidden"}>${html}</div>`;
@@ -690,7 +709,9 @@ function mdTaskHtml() {
       <label>For<select name="for" ${ro}>${mdForOptions(t.projectId, t.departmentId, t.workType)}</select></label>
       <label>Phase<select name="phaseId" ${ro || (t.projectId ? "" : "disabled")}>${mdPhaseOptions(t.projectId, t.phaseId)}</select></label>
       <label>Due<input type="date" name="dueDate" value="${t.dueDate || ""}" ${ro} /></label>
-      <label>Estimated hours<input type="number" name="estHours" min="0.25" max="999" step="0.25" value="${t.estHours ?? ""}" ${ro} /></label>
+      <label>Estimated hours<input type="number" name="estHours" min="0.25" max="999" step="0.25" value="${t.estHours ?? ""}" ${ro || (t.estLocked && !mdIsManager() ? "disabled" : "")}
+        ${t.estLocked ? `title="Fixed once time is logged${mdIsManager() ? ": give a reason to change it" : ". Change the hours left on the Time tab instead."}"` : ""} /></label>
+      ${t.estLocked && mdIsManager() && t.canEdit ? `<label class="md-wide md-est-reason hidden">Why is the estimate changing?<input name="estReason" maxlength="400" placeholder="Time is logged against this task, so the change is noted on it" /></label>` : ""}
       ${!t.meetingId && (isOpen || t.repeat) ? mdRepeatHtml(t.repeat, t.dueDate, ro || (isOpen ? "" : "disabled")) : ""}
       ${mdIsManager() && t.canEdit && !t.meetingId && isOpen
         ? `<label class="md-wide">Assigned to<select name="assigneeId">${mdPeopleOptions(t.assigneeId)}</select></label>`
@@ -720,10 +741,20 @@ function mdTaskHtml() {
 
   const time = `
     <div class="md-hours-box">
-      <div><span>Estimated</span><strong>${t.estHours != null ? mdHours(t.estHours) : "—"}</strong></div>
+      <div><span>Estimated${t.estLocked ? " 🔒" : ""}</span><strong>${t.estHours != null ? mdHours(t.estHours) : "—"}</strong></div>
       <div><span>Logged</span><strong>${mdHours(t.loggedHours)}</strong></div>
-      <div><span>Left</span><strong class="${remaining != null && remaining < 0 ? "md-over" : ""}">${remaining != null ? mdHours(remaining) : "—"}</strong></div>
+      <div><span>Left</span><strong>${t.remainingHours != null ? mdHours(t.remainingHours) : "—"}</strong></div>
+      <div><span>Forecast</span><strong>${t.forecastHours != null ? mdHours(t.forecastHours) : "—"}</strong></div>
+      <div><span>${isOpen ? "Variance" : "Actual vs est"}</span><strong class="${t.varianceHours > 0 ? "md-over" : t.varianceHours < 0 ? "md-under" : ""}">${t.varianceHours != null
+        ? `${t.varianceHours > 0 ? "+" : t.varianceHours < 0 ? "−" : ""}${mdHours(Math.abs(t.varianceHours))}${t.variancePct ? ` <small>(${t.variancePct > 0 ? "+" : "−"}${Math.abs(t.variancePct)}%)</small>` : ""}` : "—"}</strong></div>
     </div>
+    ${t.estimateText ? `<div class="md-est-state md-est-${t.estimateState}">${mdEsc(t.estimateText.charAt(0).toUpperCase() + t.estimateText.slice(1))}</div>`
+      : t.estimateState === "OnTrack" && t.loggedHours > 0 ? `<div class="md-est-state md-est-OnTrack">On track</div>` : ""}
+    ${isOpen && t.canEdit ? `<form class="md-left-form" data-md-remaining="${t.id}">
+      <label>How much is left?<input type="number" name="remainingHours" min="0" max="999" step="0.25" value="${t.remainingHours ?? ""}" placeholder="hours" /></label>
+      <button type="submit" class="secondary-btn">Save</button>
+      <span class="md-muted">Your own judgement, not just the estimate less the hours logged.</span>
+    </form>` : ""}
     ${d.time.length ? `<table class="md-time"><thead><tr><th>Date</th><th>Hours</th><th>Who</th></tr></thead><tbody>${d.time.map(e =>
       `<tr><td>${mdUk(e.entryDate)}</td><td>${mdHours(e.hours)}</td><td>${mdEsc(e.userName)}</td></tr>`).join("")}</tbody></table>`
       : `<div class="md-muted">No hours logged yet.</div>`}
@@ -959,9 +990,12 @@ function mdBindDrop() {
 }
 
 // "Log hours against [project]?" — after Done, or from the task detail
+// Logging from an open task then asks "How much is left?", pre-filled with what was left less these
+// hours (accept, edit, or tick Finished); at 0 it asks how much more instead.
 function mdAskLogTime(task, afterDone) {
   const remaining = task.estHours != null ? Number(task.estHours) - Number(task.loggedHours || 0) : null;
-  const hours = task.loggedHours > 0 ? (remaining > 0 ? remaining : "") : (task.estHours ?? "");
+  const leftBefore = afterDone ? null : task.remainingHours ?? (remaining != null ? Math.max(0, remaining) : null);
+  const hours = afterDone ? (task.loggedHours > 0 ? (remaining > 0 ? remaining : "") : (task.estHours ?? "")) : "";
   const workTypes = mdState.lookups?.nonProjectWorkTypes || ["Admin", "Training", "Reporting", "Other"];
   const m = mdModal(`
     <h3>${task.projectName ? `Log hours against ${mdEsc(task.projectName)}?`
@@ -972,6 +1006,9 @@ function mdAskLogTime(task, afterDone) {
       <label>Hours<input type="number" name="hours" min="0.25" max="15" step="0.25" value="${hours}" required /></label>
       <label>Date<input type="date" name="date" value="${mdYmd(new Date())}" max="${mdYmd(new Date())}" required /></label>
       ${task.projectId || task.departmentId || task.workType ? "" : `<label>Work type<select name="workType">${workTypes.map(w => `<option ${w === "Other" ? "selected" : ""}>${w}</option>`).join("")}</select></label>`}
+      ${afterDone ? "" : `
+      <label class="md-left-label"><span data-md-left-q>How much is left?</span><input type="number" name="remainingHours" min="0" max="999" step="0.25" placeholder="hours" /></label>
+      <label class="md-check"><input type="checkbox" name="finished" /> Finished: nothing left, mark it done</label>`}
       <div class="md-log-msg form-message"></div>
       <div class="md-actions">
         <button type="submit" class="primary-btn">Log hours</button>
@@ -979,15 +1016,37 @@ function mdAskLogTime(task, afterDone) {
       </div>
     </form>`);
   m.querySelector("[data-md-modal-close]").addEventListener("click", mdCloseModal);
-  m.querySelector("#mdLogForm").addEventListener("submit", async e => {
+  const lf = m.querySelector("#mdLogForm");
+  if (lf.remainingHours) {
+    let edited = false;
+    const sync = () => {
+      const finished = lf.finished.checked;
+      lf.remainingHours.disabled = finished;
+      if (finished) { lf.remainingHours.value = 0; return; }
+      if (!edited) lf.remainingHours.value = leftBefore == null ? "" : Math.max(0, leftBefore - Number(lf.hours.value || 0));
+      // The estimate's used up but the task isn't finished: how much more?
+      const usedUp = leftBefore != null && lf.remainingHours.value !== "" && Number(lf.remainingHours.value) === 0;
+      lf.querySelector("[data-md-left-q]").textContent = usedUp ? "Estimate used up – how much more?" : "How much is left?";
+    };
+    lf.hours.addEventListener("input", sync);
+    lf.finished.addEventListener("change", () => { if (!lf.finished.checked) edited = false; sync(); });
+    lf.remainingHours.addEventListener("input", () => { edited = true; sync(); });
+    sync();
+  }
+  lf.addEventListener("submit", async e => {
     e.preventDefault();
     const f = e.target;
     const btn = f.querySelector("button[type=submit]");
     btn.disabled = true;
+    const finished = !!f.finished?.checked;
     try {
       const res = await apiRequest(`/api/tasks/${task.id}/log-time`, {
         method: "POST",
-        body: JSON.stringify({ hours: Number(f.hours.value), date: f.date.value, workType: f.workType?.value || null })
+        body: JSON.stringify({
+          hours: Number(f.hours.value), date: f.date.value, workType: f.workType?.value || null,
+          remainingHours: f.remainingHours && !finished && f.remainingHours.value !== "" ? Number(f.remainingHours.value) : null,
+          finished
+        })
       });
       mdCloseModal();
       showToast(res.message, "success");
@@ -1107,6 +1166,7 @@ function mdBind() {
         estHours: form.estHours.value ? Number(form.estHours.value) : null,
         notes: form.notes.value
       };
+      if (form.estReason) body.estReason = form.estReason.value.trim() || null;
       if (form.assigneeId && !form.assigneeId.disabled) body.assigneeId = Number(form.assigneeId.value);
       // The schedule saves with the rest, but only when it changed
       const box = form.querySelector("[data-md-repeat]");
@@ -1122,6 +1182,14 @@ function mdBind() {
         showToast(message, "success");
       } catch (err) { showToast(err.message, "error"); }
       await mdRefresh();
+    }
+
+
+    // "How much is left?" from the Time tab
+    if (form.dataset.mdRemaining) {
+      e.preventDefault();
+      const v = form.remainingHours.value;
+      await mdPatch(Number(form.dataset.mdRemaining), { remainingHours: v === "" ? null : Number(v) }, "Hours left saved.");
     }
 
     if (form.dataset.mdComment) {
@@ -1274,6 +1342,12 @@ function mdBind() {
   });
 
   page.addEventListener("input", e => {
+    // A manager changing an estimate that's fixed by logged time says why
+    if (e.target.name === "estHours" && e.target.form?.dataset.mdEdit) {
+      const reason = e.target.form.querySelector(".md-est-reason");
+      const was = mdState.detail?.task?.estHours;
+      reason?.classList.toggle("hidden", Number(e.target.value || 0) === Number(was ?? 0));
+    }
     if (e.target.dataset.mdSearch === undefined) return;
     mdState.layout.search = e.target.value;
     mdRender();

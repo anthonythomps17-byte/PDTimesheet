@@ -12,7 +12,7 @@ public static class TaskCodes
     public const string ToDo = "ToDo", InProgress = "InProgress", Blocked = "Blocked", Done = "Done", Cancelled = "Cancelled";
     public static readonly string[] Statuses = { ToDo, InProgress, Blocked, Done, Cancelled };
 
-    public const string Manual = "Manual", Email = "Email", Assigned = "Assigned", Meeting = "Meeting", Mcp = "Mcp", Repeat = "Repeat";
+    public const string Manual = "Manual", Email = "Email", Assigned = "Assigned", Meeting = "Meeting", Mcp = "Mcp", Repeat = "Repeat", Research = "Research";
 
     public static bool IsOpen(string status) => status != Done && status != Cancelled;
 
@@ -244,6 +244,88 @@ public static class TimesheetRules
         if (dayHoursAlready + hours > MaxDayHours)
             return $"That would take {date:dd/MM/yyyy} to {dayHoursAlready + hours:0.##} hours.";
         return null;
+    }
+}
+
+// ── Estimates, remaining and overruns ────────────────────────────────────────
+// Logged hours are fact (timesheet entries carrying the task's id). Remaining is the person's own
+// answer to "how much is left?", never just estimate − logged. Forecast = logged + remaining;
+// variance = forecast − estimate (actual − estimate once done). The estimate is fixed from the
+// first hours logged, so overruns stay visible.
+
+public record EstimateFigures(decimal? Est, decimal Logged, decimal? Remaining, decimal? Forecast, decimal? Variance, int? VariancePct, string? State);
+public record EstimateSample(string Status, decimal? Est, decimal Logged, DateTime? CompletedAt);
+
+public static class EstimateRules
+{
+    public const string OnTrack = "OnTrack", Overrunning = "Overrunning",
+        FinishedUnder = "FinishedUnder", FinishedOver = "FinishedOver", FinishedOn = "FinishedOn";
+    public const int AccuracyDays = 90;
+
+    // What's left with no answer yet: the estimate less what's logged, never below 0
+    public static decimal? DefaultRemaining(decimal? est, decimal logged) => est == null ? null : Math.Max(0, est.Value - logged);
+
+    // "How much is left?" after logging, pre-filled with what was left less the hours just logged.
+    // Null when the task has neither an estimate nor a remaining figure.
+    public static decimal? LeftAfter(decimal? remaining, decimal? est, decimal loggedBefore, decimal hours)
+    {
+        var before = remaining ?? DefaultRemaining(est, loggedBefore);
+        return before == null ? null : Math.Max(0, before.Value - hours);
+    }
+
+    public static EstimateFigures Figures(decimal? est, decimal logged, decimal? remaining, string status)
+    {
+        if (status == TaskCodes.Cancelled) return new(est, logged, null, null, null, null, null);
+        var done = status == TaskCodes.Done;
+        var left = done ? 0 : remaining ?? DefaultRemaining(est, logged);
+        decimal? forecast = left != null ? logged + left.Value : null;
+        decimal? variance = est != null && forecast != null ? forecast - est : null;
+        int? pct = variance != null && est > 0 ? (int)Math.Round(variance.Value / est!.Value * 100m, MidpointRounding.AwayFromZero) : null;
+        string? state = est == null || variance == null ? null
+            : done ? (logged == 0 ? null : variance > 0 ? FinishedOver : variance < 0 ? FinishedUnder : FinishedOn)
+            : variance > 0 ? Overrunning : OnTrack;
+        return new(est, logged, left, forecast, variance, pct, state);
+    }
+
+    // "+2h (+50%)", "6h vs 4h est, +50%" — empty when there's nothing to say
+    public static string Describe(EstimateFigures f)
+    {
+        static string H(decimal h) => $"{h:0.##}h";
+        static string Signed(decimal h) => (h > 0 ? "+" : h < 0 ? "−" : "") + H(Math.Abs(h));
+        static string Pct(int p) => (p > 0 ? "+" : p < 0 ? "−" : "") + Math.Abs(p) + "%";
+        return f.State switch
+        {
+            Overrunning => $"overrunning {Signed(f.Variance!.Value)}" + (f.VariancePct != null ? $" ({Pct(f.VariancePct.Value)})" : ""),
+            FinishedOver or FinishedUnder => $"{H(f.Logged)} vs {H(f.Est!.Value)} est" + (f.VariancePct != null ? $", {Pct(f.VariancePct.Value)}" : ""),
+            FinishedOn => $"{H(f.Logged)}, on estimate",
+            _ => ""
+        };
+    }
+
+    // Actual ÷ estimate over tasks finished in the last 90 days that had an estimate and logged
+    // hours. Open and cancelled tasks don't count. Null with nothing to go on.
+    public static (decimal? Ratio, int Tasks) Accuracy(IEnumerable<EstimateSample> tasks, DateTime nowUtc, int days = AccuracyDays)
+    {
+        var since = nowUtc.AddDays(-days);
+        var done = tasks.Where(t => t.Status == TaskCodes.Done && t.CompletedAt >= since && t.Est > 0 && t.Logged > 0).ToList();
+        if (done.Count == 0) return (null, 0);
+        return (Math.Round(done.Sum(t => t.Logged) / done.Sum(t => t.Est!.Value), 2), done.Count);
+    }
+
+    // "You usually take 1.4× on similar tasks": only from 3 or more tasks, and only when well off
+    public static string? UsuallyTakes((decimal? Ratio, int Tasks) a, string? project) =>
+        a.Ratio == null || a.Tasks < 3 || (a.Ratio < 1.2m && a.Ratio > 0.8m) ? null
+            : $"You usually take {a.Ratio:0.#}× your estimate on {(project != null ? project + " tasks" : "similar tasks")}.";
+
+    public static string? CheckRemaining(decimal? remaining) =>
+        remaining != null && (remaining < 0 || remaining >= 1000) ? "Hours left must be 0 or more, and under 1000." : null;
+
+    // The estimate is fixed once time is logged against the task; managers can change it with a reason
+    public static string? CheckEstChange(bool locked, bool manager, string? reason)
+    {
+        if (!locked) return null;
+        if (!manager) return "The estimate is fixed once time is logged. Change how much is left instead, or ask a manager to change the estimate.";
+        return string.IsNullOrWhiteSpace(reason) ? "Time is logged against this task, so say why the estimate is changing." : null;
     }
 }
 

@@ -113,6 +113,7 @@ details.md-section:not([open]) > summary { border-bottom: 0; }
 
 .md-chip-dept { color: #0f5132; background: #ecfdf5; border-color: #a7f3d0; }
 .md-chip-work { color: #5b21b6; background: #f5f3ff; border-color: #ddd6fe; }
+.md-chip-overrun { color: #b45309; background: #fffbeb; border-color: #fde68a; font-weight: 800; }
 .md-note-line {
   margin-top: 3px; font-size: 12px; color: var(--muted);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 70ch;
@@ -250,14 +251,23 @@ details.md-section:not([open]) > summary { border-bottom: 0; }
 .md-tm-panel { display: grid; gap: 12px; align-content: start; }
 .md-tm-panel[hidden] { display: none; }
 .md-tm-panel .md-edit { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.md-hours-box { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.md-hours-box { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: 6px; }
 .md-hours-box div {
   background: #fff; border: 1px solid var(--border); border-radius: 12px;
   padding: 6px 10px; display: grid;
 }
-.md-hours-box span { font-size: 11px; color: var(--muted); font-weight: 800; }
+.md-hours-box span { font-size: 11px; color: var(--muted); font-weight: 800; white-space: nowrap; }
 .md-hours-box strong { font-size: 16px; }
 .md-over { color: var(--red); }
+.md-under { color: #15803d; }
+.md-hours-box small { font-size: 11px; font-weight: 700; }
+.md-est-state { font-size: 12px; font-weight: 800; padding: 6px 10px; border-radius: 10px; border: 1px solid var(--border); background: #f8fafc; }
+.md-est-Overrunning, .md-est-FinishedOver { color: #b45309; background: #fffbeb; border-color: #fde68a; }
+.md-est-OnTrack, .md-est-FinishedUnder, .md-est-FinishedOn { color: #15803d; background: #f0fdf4; border-color: #bbf7d0; }
+.md-left-form { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.md-left-form label { display: grid; gap: 4px; font-size: 12px; font-weight: 800; color: var(--muted); }
+.md-left-form input { width: 110px; }
+.md-left-form .md-muted { flex-basis: 100%; font-size: 11px; }
 .md-time { width: 100%; border-collapse: collapse; font-size: 12px; }
 .md-time th { text-align: left; padding: 3px 6px; color: var(--muted); font-size: 11px; }
 .md-time td { padding: 3px 6px; border-bottom: 1px solid #eef2f7; }
@@ -284,6 +294,8 @@ details.md-section:not([open]) > summary { border-bottom: 0; }
 .md-log-form { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .md-log-form label { display: grid; gap: 4px; font-size: 12px; font-weight: 800; color: var(--muted); }
 .md-log-form .md-actions, .md-log-form .form-message { grid-column: 1 / -1; margin: 0; min-height: 0; }
+.md-log-form .md-check { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; color: var(--text); font-weight: 700; }
+.md-log-form .md-check input { width: auto; }
 
 /* ── Phase 5: assignment, Assigned by me, email capture ───── */
 .nav-badge {

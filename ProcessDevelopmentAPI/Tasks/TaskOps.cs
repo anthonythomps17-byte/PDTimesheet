@@ -9,7 +9,7 @@ using Microsoft.EntityFrameworkCore;
 // The timesheet's allocated hours for a user's week (CalculateAllocatedHours in Program.cs)
 public delegate Task<decimal> AllocatedHoursForWeek(AppDbContext db, int userId, DateTime weekStart);
 
-public record LogTimeResult(string? Error, string Message, decimal LoggedHours, decimal DayTotal);
+public record LogTimeResult(string? Error, string Message, decimal LoggedHours, decimal DayTotal, decimal? RemainingHours = null);
 
 public static class TaskOps
 {
@@ -103,7 +103,7 @@ public static class TaskOps
         {
             Title = t, Notes = Clean(notes, 20000),
             ProjectId = projectId, PhaseId = phaseId, DepartmentId = departmentId, WorkType = WorkTypeOf(workType),
-            DueDate = due?.Date, EstHours = est,
+            DueDate = due?.Date, EstHours = est, RemainingHours = est, RemainingUpdatedAt = est != null ? DateTime.UtcNow : null,
             AssigneeId = me, CreatedById = me, Source = source
         };
         extra?.Invoke(task);
@@ -188,6 +188,7 @@ public static class TaskOps
             WorkType = workType,
             ProjectHint = match.Kind == ProjectMatchKind.Single || workType != null ? null : Clean(parsed.ProjectTag, 100),
             DueDate = parsed.DueDate, EstHours = parsed.EstHours,
+            RemainingHours = parsed.EstHours, RemainingUpdatedAt = parsed.EstHours != null ? DateTime.UtcNow : null,
             AssigneeId = me, CreatedById = me, Source = TaskCodes.Manual
         };
         db.Tasks.Add(task);
@@ -204,6 +205,8 @@ public static class TaskOps
             _ when parsed.ProjectTag != null => $"Added, {when}. No open project matched #{parsed.ProjectTag}: pick one on the task.",
             _                          => $"Added, {when}."
         };
+        if (task.EstHours != null && EstimateRules.UsuallyTakes(await Accuracy(db, me, task.ProjectId), projectNameNow) is { } usually)
+            message += " " + usually;
         return (task, null, message);
     }
 
@@ -229,6 +232,7 @@ public static class TaskOps
         task.BlockedReason = status == TaskCodes.Blocked ? reason : null;
         task.CompletedAt   = status == TaskCodes.Done ? (was == TaskCodes.Done ? task.CompletedAt : DateTime.UtcNow) : null;
         task.UpdatedAt     = DateTime.UtcNow;
+        if (status == TaskCodes.Done) NothingLeft(task);
 
         db.TaskComments.Add(new TaskComment
         {
@@ -264,12 +268,93 @@ public static class TaskOps
         return null;
     }
 
+    // ── Estimate and hours left ──────────────────────────────────────────────
+
+    public static async Task<decimal> LoggedHours(AppDbContext db, int taskId) =>
+        await db.TimesheetEntries.Where(e => e.TaskId == taskId).SumAsync(e => (decimal?)e.Hours) ?? 0m;
+
+    // Before any time is logged the estimate can change freely, and what's left follows it unless the
+    // person has already said otherwise. After that only a manager can change it, with a reason. The caller saves.
+    public static string? SetEstimate(AppDbContext db, TaskItem task, int me, bool manager, decimal? est, string? reason)
+    {
+        if (est == task.EstHours) return null;
+        var error = CheckEst(est) ?? EstimateRules.CheckEstChange(task.EstLockedAt != null, manager, reason);
+        if (error != null) return error;
+        if (task.EstLockedAt == null && (task.RemainingHours == null || task.RemainingHours == task.EstHours))
+        {
+            task.RemainingHours = est;
+            task.RemainingUpdatedAt = DateTime.UtcNow;
+        }
+        if (task.EstLockedAt != null)
+            db.TaskComments.Add(new TaskComment
+            {
+                TaskId = task.Id, UserId = me, IsSystem = true, CreatedAt = DateTime.UtcNow,
+                Text = $"Estimate changed from {(task.EstHours != null ? $"{task.EstHours:0.##}h" : "none")} to {(est != null ? $"{est:0.##}h" : "none")}: {Clean(reason, 400)}"
+            });
+        task.EstHours = est;
+        task.UpdatedAt = DateTime.UtcNow;
+        return null;
+    }
+
+    // Done: nothing left (for tasks with an estimate or a remaining figure). The caller saves.
+    public static void NothingLeft(TaskItem task)
+    {
+        if (task.RemainingHours == 0 || (task.RemainingHours == null && task.EstHours == null)) return;
+        task.RemainingHours = 0;
+        task.RemainingUpdatedAt = DateTime.UtcNow;
+    }
+
+    // "How much is left?" The caller saves.
+    public static string? SetRemaining(TaskItem task, decimal? remaining)
+    {
+        var error = EstimateRules.CheckRemaining(remaining);
+        if (error != null) return error;
+        task.RemainingHours = remaining == null ? null : Math.Round(remaining.Value, 2);
+        task.RemainingUpdatedAt = DateTime.UtcNow;
+        task.UpdatedAt = DateTime.UtcNow;
+        return null;
+    }
+
+    // Estimate, logged, left, forecast and variance for a batch of tasks
+    public static async Task<Dictionary<int, EstimateFigures>> Figures(AppDbContext db, List<int> taskIds)
+    {
+        if (taskIds.Count == 0) return new Dictionary<int, EstimateFigures>();
+        var tasks = await db.Tasks.AsNoTracking().Where(t => taskIds.Contains(t.Id))
+            .Select(t => new { t.Id, t.EstHours, t.RemainingHours, t.Status }).ToListAsync();
+        var logged = await db.TimesheetEntries.AsNoTracking().Where(e => e.TaskId != null && taskIds.Contains(e.TaskId.Value))
+            .GroupBy(e => e.TaskId!.Value).Select(g => new { g.Key, Hours = g.Sum(e => e.Hours) })
+            .ToDictionaryAsync(g => g.Key, g => g.Hours);
+        return tasks.ToDictionary(t => t.Id, t => EstimateRules.Figures(t.EstHours, logged.GetValueOrDefault(t.Id), t.RemainingHours, t.Status));
+    }
+
+    // Actual ÷ estimate on the person's tasks finished in the last 90 days, optionally for one project
+    public static async Task<(decimal? Ratio, int Tasks)> Accuracy(AppDbContext db, int userId, int? projectId = null)
+    {
+        var since = DateTime.UtcNow.AddDays(-EstimateRules.AccuracyDays);
+        var done = await db.Tasks.AsNoTracking()
+            .Where(t => t.AssigneeId == userId && t.Status == TaskCodes.Done && t.CompletedAt >= since && t.EstHours > 0)
+            .Where(t => projectId == null || t.ProjectId == projectId)
+            .Select(t => new { t.Id, t.EstHours, t.CompletedAt })
+            .ToListAsync();
+        if (done.Count == 0) return (null, 0);
+        var ids = done.Select(t => t.Id).ToList();
+        var logged = await db.TimesheetEntries.AsNoTracking().Where(e => e.TaskId != null && ids.Contains(e.TaskId.Value))
+            .GroupBy(e => e.TaskId!.Value).Select(g => new { g.Key, Hours = g.Sum(e => e.Hours) })
+            .ToDictionaryAsync(g => g.Key, g => g.Hours);
+        return EstimateRules.Accuracy(done.Select(t => new EstimateSample(TaskCodes.Done, t.EstHours, logged.GetValueOrDefault(t.Id), t.CompletedAt)), DateTime.UtcNow);
+    }
+
     // ── Log hours ────────────────────────────────────────────────────────────
     // One entry on the user's own week, with the timesheet page's checks (TimesheetRules).
+    // Then "how much is left?": the answer given, or what was left less these hours; Finished
+    // sets nothing left and marks the task done. The first hours logged fix the estimate.
     public static async Task<LogTimeResult> LogTime(AppDbContext db, AllocatedHoursForWeek allocated, TaskItem task, int me,
-        decimal hoursIn, DateTime? dateIn, string? workTypeIn, string? notes)
+        decimal hoursIn, DateTime? dateIn, string? workTypeIn, string? notes, decimal? remainingIn = null, bool finished = false)
     {
         if (task.AssigneeId != me) return new("Only the person doing the task can log time against it.", "", 0, 0);
+        var remainingError = EstimateRules.CheckRemaining(remainingIn);
+        if (remainingError != null) return new(remainingError, "", 0, 0);
+        var loggedBefore = await LoggedHours(db, task.Id);
 
         var today    = DateTime.Today;
         var date     = (dateIn ?? today).Date;
@@ -311,16 +396,25 @@ public static class TaskOps
             CreatedAt = DateTime.UtcNow
         });
         task.UpdatedAt = DateTime.UtcNow;
+        task.EstLockedAt ??= DateTime.UtcNow;
+        var left = finished ? 0 : remainingIn ?? EstimateRules.LeftAfter(task.RemainingHours, task.EstHours, loggedBefore, hours);
+        if (left != null) SetRemaining(task, left);
         await db.SaveChangesAsync();
+        if (finished && TaskCodes.IsOpen(task.Status)) await SetStatus(db, task, me, TaskCodes.Done, null, null);
 
-        var logged = await db.TimesheetEntries.Where(e => e.TaskId == task.Id).SumAsync(e => (decimal?)e.Hours) ?? 0m;
+        var logged = loggedBefore + hours;
         var against = task.ProjectId != null
             ? (await db.Projects.AsNoTracking().Where(p => p.ProjectId == task.ProjectId).Select(p => p.ProjectName).FirstOrDefaultAsync())
             : task.DepartmentId != null
                 ? "Department support · " + await db.Departments.AsNoTracking().Where(d => d.DepartmentId == task.DepartmentId).Select(d => d.DepartmentName).FirstOrDefaultAsync()
                 : workType;
+        var figures = EstimateRules.Figures(task.EstHours, logged, task.RemainingHours, task.Status);
+        var after = task.Status == TaskCodes.Done ? (finished ? " Marked done." : "")
+            : task.RemainingHours != null ? $" {task.RemainingHours:0.##}h left." : "";
+        var over = EstimateRules.Describe(figures);
         return new(null,
-            $"Logged {hours:0.##}h to {against} on {DayText(date)}. You have {dayHours + hours:0.##}h on the timesheet that day.",
-            logged, dayHours + hours);
+            $"Logged {hours:0.##}h to {against} on {DayText(date)}. You have {dayHours + hours:0.##}h on the timesheet that day.{after}" +
+            (over != "" ? $" {char.ToUpperInvariant(over[0])}{over[1..]}." : ""),
+            logged, dayHours + hours, task.RemainingHours);
     }
 }

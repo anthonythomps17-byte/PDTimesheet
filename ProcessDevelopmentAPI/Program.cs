@@ -200,6 +200,15 @@ app.MapGet("/api/projects/financial-dashboard", async (AppDbContext db) =>
         .Where(u => u.MonthYear == curMonth && u.IsSubmitted)
         .Select(u => u.ProjectId).ToListAsync()).ToHashSet();
 
+    // Hours still to do on each project's open tasks (each task's "how much is left?"), so the forecast
+    // shows an overrun before the project ends
+    var openTasks = await db.Tasks.AsNoTracking()
+        .Where(t => t.ProjectId != null && !t.IsDraft && t.Status != TaskCodes.Done && t.Status != TaskCodes.Cancelled)
+        .Select(t => new { t.Id, ProjectId = t.ProjectId!.Value, t.EstHours, t.RemainingHours }).ToListAsync();
+    var loggedByTask = timeEntries.Where(e => e.TaskId != null).GroupBy(e => e.TaskId!.Value).ToDictionary(g => g.Key, g => g.Sum(e => e.Hours));
+    var taskHoursLeft = openTasks.GroupBy(t => t.ProjectId).ToDictionary(g => g.Key,
+        g => g.Sum(t => t.RemainingHours ?? EstimateRules.DefaultRemaining(t.EstHours, loggedByTask.GetValueOrDefault(t.Id)) ?? 0));
+
     var cards = projects.Select(p =>
     {
         var actualHours = timeEntries.Where(e => e.ProjectId == p.ProjectId).Sum(e => e.Hours);
@@ -237,6 +246,8 @@ app.MapGet("/api/projects/financial-dashboard", async (AppDbContext db) =>
             BudgetHours = budgetHours,
             ActualHours = decimal.Round(actualHours, 2),
             RemainingHours = decimal.Round(budgetHours - actualHours, 2),
+            TaskHoursLeft = decimal.Round(taskHoursLeft.GetValueOrDefault(p.ProjectId), 2),
+            ForecastHours = decimal.Round(actualHours + taskHoursLeft.GetValueOrDefault(p.ProjectId), 2),
             HoursPercentUsed = hoursPercent,
             BudgetCost = budgetCost,
             ActualCost = decimal.Round(actualCost, 2),
@@ -5234,6 +5245,7 @@ app.MapMaintenance();
 app.MapFeatures();
 app.MapTasks();
 app.MapMeetings();
+app.MapProjectNotes();
 app.MapApiKeys();
 app.MapMcp("/mcp");
 

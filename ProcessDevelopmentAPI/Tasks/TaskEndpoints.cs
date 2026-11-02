@@ -28,6 +28,13 @@ public class TaskView
     public bool      Overdue       { get; set; }
     public decimal?  EstHours      { get; set; }
     public decimal   LoggedHours   { get; set; }
+    public decimal?  RemainingHours { get; set; }  // the latest "how much is left?" (0 once done)
+    public decimal?  ForecastHours { get; set; }   // logged + remaining
+    public decimal?  VarianceHours { get; set; }   // forecast (actual once done) − estimate
+    public int?      VariancePct   { get; set; }
+    public string?   EstimateState { get; set; }   // OnTrack / Overrunning / FinishedUnder / FinishedOver / FinishedOn
+    public string?   EstimateText  { get; set; }   // "overrunning +2h (+50%)", "6h vs 4h est, +50%"
+    public bool      EstLocked     { get; set; }   // time is logged, so only a manager can change the estimate
     public string    Source        { get; set; } = "";
     public string?   SourceLabel   { get; set; }   // "from meeting: X", "from Anthony"
     public int?      AssigneeId    { get; set; }
@@ -104,7 +111,7 @@ public static class TaskEndpoints
             : await db.Meetings.AsNoTracking().Where(m => meetingIds.Contains(m.Id)).ToDictionaryAsync(m => m.Id, m => m.Title);
 
         var today = Today;
-        return tasks.Select(t => new TaskView
+        var views = tasks.Select(t => new TaskView
         {
             Id            = t.Id,
             Title         = t.Title,
@@ -131,6 +138,7 @@ public static class TaskEndpoints
                     $"from {users.GetValueOrDefault(t.AssignedById.Value)}" + (string.IsNullOrWhiteSpace(t.EmailFrom) ? " (email)" : $" (email from {t.EmailFrom})"),
                 TaskCodes.Email    => string.IsNullOrWhiteSpace(t.EmailFrom) ? "from email" : $"from email: {t.EmailFrom}",
                 TaskCodes.Mcp      => "via Claude",
+                TaskCodes.Research => "from research (via Claude)",
                 TaskCodes.Repeat   => t.AssignedById != null && t.AssignedById != t.AssigneeId ? $"repeats, from {users.GetValueOrDefault(t.AssignedById.Value)}" : "repeats",
                 TaskCodes.Meeting  => t.MeetingId != null && meetings.TryGetValue(t.MeetingId.Value, out var mt) ? $"from meeting: {mt}" : "from meeting",
                 _                  => t.CreatedById != t.AssigneeId ? $"from {users.GetValueOrDefault(t.CreatedById)}" : null
@@ -152,8 +160,20 @@ public static class TaskEndpoints
             CreatedAt     = t.CreatedAt,
             UpdatedAt     = t.UpdatedAt,
             CanEdit       = CanEdit(t, me, manager),
-            Repeat        = t.RepeatId != null && repeats.TryGetValue(t.RepeatId.Value, out var rp) ? RepeatView(rp) : null
+            Repeat        = t.RepeatId != null && repeats.TryGetValue(t.RepeatId.Value, out var rp) ? RepeatView(rp) : null,
+            EstLocked     = t.EstLockedAt != null
         }).ToList();
+        foreach (var (v, t) in views.Zip(tasks))
+        {
+            var f = EstimateRules.Figures(t.EstHours, v.LoggedHours, t.RemainingHours, t.Status);
+            v.RemainingHours = f.Remaining;
+            v.ForecastHours  = f.Forecast;
+            v.VarianceHours  = f.Variance;
+            v.VariancePct    = f.VariancePct;
+            v.EstimateState  = f.State;
+            v.EstimateText   = EstimateRules.Describe(f) is { Length: > 0 } s ? s : null;
+        }
+        return views;
     }
 
     static TaskRepeatView RepeatView(TaskRepeat r) => new(r.Id, r.Unit, r.Every, RepeatRules.ParseDays(r.Days), r.MonthDay,
@@ -195,12 +215,14 @@ public static class TaskEndpoints
                 sections[TaskBuckets.For(v.Status, due, today)].Add(v);
             }
 
+            var (ratio, rated) = await TaskOps.Accuracy(db, me);
             return Results.Ok(new
             {
                 today = Ymd(today),
                 sections,
                 done = views.Where(v => v.Status == TaskCodes.Done).OrderByDescending(v => v.CompletedAt),
-                toRespond = openViews.Count(v => v.AwaitingAnswer)
+                toRespond = openViews.Count(v => v.AwaitingAnswer),
+                accuracy = new { ratio, tasks = rated, days = EstimateRules.AccuracyDays }   // actual ÷ estimate on finished tasks
             });
         });
 
@@ -486,12 +508,13 @@ public static class TaskEndpoints
                     if ((error = TaskOps.CheckDue(due)) != null) return Bad(error);
                     task.DueDate = due;
                 }
-                if (Has("estHours"))
-                {
-                    var est = Dec("estHours");
-                    if ((error = TaskOps.CheckEst(est)) != null) return Bad(error);
-                    task.EstHours = est;
-                }
+                // The estimate is fixed once time is logged (managers can change it with estReason);
+                // what's left can always change
+                if (Has("estHours") && (error = TaskOps.SetEstimate(db, task, me, manager, Dec("estHours"),
+                        Has("estReason") && !IsNull("estReason") ? f["estReason"].GetString() : null)) != null)
+                    return Bad(error);
+                if (Has("remainingHours") && (error = TaskOps.SetRemaining(task, Dec("remainingHours"))) != null)
+                    return Bad(error);
 
                 // Giving it to someone else (managers), or taking it back
                 if (Has("assigneeId") && !IsNull("assigneeId") && Int("assigneeId") != task.AssigneeId)
@@ -612,9 +635,10 @@ public static class TaskEndpoints
             if (task == null || task.IsDraft) return NotFound();
             if (task.AssigneeId != me) return Results.Json(new { success = false, message = "Only the person doing the task can log time against it." }, statusCode: 403);
 
-            var result = await TaskOps.LogTime(db, allocated, task, me, r.Hours, r.Date, r.WorkType, r.Notes);
+            var result = await TaskOps.LogTime(db, allocated, task, me, r.Hours, r.Date, r.WorkType, r.Notes, r.RemainingHours, r.Finished);
             if (result.Error != null) return Bad(result.Error);
-            return Results.Ok(new { success = true, message = result.Message, loggedHours = result.LoggedHours, dayTotal = result.DayTotal });
+            return Results.Ok(new { success = true, message = result.Message, loggedHours = result.LoggedHours, dayTotal = result.DayTotal,
+                remainingHours = result.RemainingHours, task = await View(db, task, user) });
         });
     }
 }

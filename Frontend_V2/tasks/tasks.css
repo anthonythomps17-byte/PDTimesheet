@@ -601,11 +601,43 @@ body.tk-sheet-open {
 
 .tk-log .primary-btn {
   min-height: 44px;
+  grid-column: 1 / -1;
 }
 
-/* No work-type picker: the button takes the whole row */
-.tk-log .primary-btn:nth-child(3) {
+/* "How much is left?" and Finished take whole rows */
+.tk-left {
   grid-column: 1 / -1;
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted, #64748b);
+}
+
+.tk-finished {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.tk-finished input {
+  width: 22px;
+  height: 22px;
+}
+
+.tk-over {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #b45309;
+}
+
+.tk-over.tk-under {
+  color: #15803d;
 }
 
 .tk-comment-add {

@@ -167,7 +167,7 @@ public record MinutesData(
     bool Issued, int Revision, DateTime? IssuedAt, string? IssuedBy,
     List<MinutesPerson> Attended, List<MinutesPerson> Apologies,
     string? Minutes, List<string> Decisions, List<MinutesAction> Actions,
-    string? AppLink, List<MinutesCarried>? Previous = null)
+    string? AppLink, List<MinutesCarried>? Previous = null, string? Background = null)
 {
     static readonly CultureInfo Uk = CultureInfo.GetCultureInfo("en-GB");
     public List<MinutesCarried> PreviousActions => Previous ?? new List<MinutesCarried>();
@@ -183,6 +183,8 @@ public record MinutesData(
 
 public static class MinutesText
 {
+    public const string BackgroundHeading = "Background / research";
+    public const string BackgroundNote = "Context gathered for the meeting. Not part of the minutes: nothing here was said or decided at the meeting.";
     // Inline styles only (Outlook ignores <style> blocks in pasted content), simple tables, Calibri/Arial.
     const string Font = "font-family:Calibri,Arial,sans-serif;";
     const string Ink = "color:#1e293b;";
@@ -288,6 +290,11 @@ public static class MinutesText
         if (m.PreviousActions.Count > 0)
             sb.Append($"<p {H2}>{E(m.PreviousHeading)}</p>").Append(PreviousHtml(m));
 
+        if (!string.IsNullOrWhiteSpace(m.Background))
+            sb.Append($"<p {H2}>{E(BackgroundHeading)}</p>")
+              .Append($"<p style=\"{Font}font-size:9pt;font-style:italic;color:#64748b;margin:0 0 6px 0;\">{E(BackgroundNote)}</p>")
+              .Append(MinutesHtml(m.Background));
+
         if (m.AppLink != null)
             sb.Append($"<p style=\"{Font}font-size:9pt;color:#64748b;margin:14px 0 0 0;\">Open this meeting in the PD platform: <a href=\"{E(m.AppLink)}\" style=\"color:#2563eb;\">{E(m.AppLink)}</a></p>");
         sb.Append("</div>");
@@ -311,6 +318,19 @@ public static class MinutesText
         Table(new[] { "#", "Action", "Owner", "Due", "Status" },
             m.Actions.Select((a, i) => new[] { (i + 1).ToString(CultureInfo.InvariantCulture), a.Text, Owner(a), a.Due ?? "-", a.Status }).ToList());
 
+    // One markdown block as plain text
+    static string BlockText(MdBlock b)
+    {
+        var t = MiniMarkdown.PlainSpans(b.Spans);
+        return b.Kind switch
+        {
+            MdKind.Heading  => $"\n{t.ToUpperInvariant()}",
+            MdKind.Bullet   => $"  - {t}",
+            MdKind.Numbered => $"  {b.Level}. {t}",
+            _               => t
+        };
+    }
+
     public static string Text(MinutesData m)
     {
         var sb = new StringBuilder();
@@ -324,17 +344,7 @@ public static class MinutesText
         sb.AppendLine("MINUTES");
         var blocks = MiniMarkdown.Parse(m.Minutes);
         if (blocks.Count == 0) sb.AppendLine("No minutes recorded.");
-        foreach (var b in blocks)
-        {
-            var t = MiniMarkdown.PlainSpans(b.Spans);
-            sb.AppendLine(b.Kind switch
-            {
-                MdKind.Heading  => $"\n{t.ToUpperInvariant()}",
-                MdKind.Bullet   => $"  - {t}",
-                MdKind.Numbered => $"  {b.Level}. {t}",
-                _               => t
-            });
-        }
+        foreach (var b in blocks) sb.AppendLine(BlockText(b));
         sb.AppendLine().AppendLine("DECISIONS");
         if (m.Decisions.Count == 0) sb.AppendLine("None recorded.");
         for (var i = 0; i < m.Decisions.Count; i++) sb.AppendLine($"  {i + 1}. {m.Decisions[i]}");
@@ -342,6 +352,11 @@ public static class MinutesText
         sb.AppendLine().AppendLine("ACTIONS").AppendLine(ActionsText(m));
         if (m.PreviousActions.Count > 0)
             sb.AppendLine().AppendLine(m.PreviousHeading.ToUpperInvariant()).AppendLine(PreviousText(m));
+        if (!string.IsNullOrWhiteSpace(m.Background))
+        {
+            sb.AppendLine().AppendLine(BackgroundHeading.ToUpperInvariant()).AppendLine($"({BackgroundNote})");
+            foreach (var b in MiniMarkdown.Parse(m.Background)) sb.AppendLine(BlockText(b));
+        }
         if (m.AppLink != null) sb.AppendLine().AppendLine($"Open this meeting in the PD platform: {m.AppLink}");
         return sb.ToString().TrimEnd();
     }

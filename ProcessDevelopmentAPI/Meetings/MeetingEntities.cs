@@ -13,6 +13,7 @@ public class Meeting
     public DateTime  MeetingDate             { get; set; }
     public string?   Location                { get; set; }
     public string?   Minutes                 { get; set; }   // markdown
+    public string?   Background              { get; set; }   // markdown: research and context, never part of the minutes
     public string    Status                  { get; set; } = MeetingCodes.Draft;
     public int       CreatedById             { get; set; }
     public DateTime  CreatedAt               { get; set; } = DateTime.UtcNow;
@@ -155,6 +156,7 @@ public class MeetingSaveRequest
     public string?   Location    { get; set; }
     public int?      PhaseId     { get; set; }
     public string?   Minutes     { get; set; }
+    public string?   Background  { get; set; }   // research / context; null leaves it as it is, "" clears it
     public List<MeetingAttendeeRequest> Attendees { get; set; } = new();
     public List<string> Decisions { get; set; } = new();
 }

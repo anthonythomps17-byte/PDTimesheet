@@ -59,7 +59,7 @@ public static class ReportTools
     [McpServerTool(Name = "pd_get_time_summary", ReadOnly = true, Title = "Hours summary")]
     [Description(McpText.Intro + "Totals hours booked on PD timesheets for a date range, grouped by project, phase, person, week or month " +
                  "(or two of them, e.g. \"project, month\"), with each row's share and the total. Also compares estimated and actual hours " +
-                 "on tasks completed in the range. Your own hours by default; managers can ask for another person or everyone. " +
+                 "on tasks completed in the range, and lists open tasks overrunning their estimate (logged + hours left over the estimate). Your own hours by default; managers can ask for another person or everyone. " +
                  "Convert phrases like \"this month\" or \"last week\" into from/to dates. " + McpText.Scope)]
     public static Task<string> GetTimeSummary(IHttpContextAccessor http, AppDbContext db, FeatureService features, ILoggerFactory logs,
         [Description("Project name or part of it. Leave out for all work.")] string? project = null,
@@ -161,6 +161,32 @@ public static class ReportTools
                 lines.AddRange(done.OrderByDescending(t => Math.Abs(Actual(t.Id) - t.Est)).Take(10)
                     .Select(t => $"#{t.Id} | {t.Title} | {McpText.Hours(t.Est)} est | {McpText.Hours(Actual(t.Id))} actual"));
                 if (done.Count > 10) lines.Add($"(and {done.Count - 10} more)");
+            }
+
+            // Open tasks heading over their estimate now: logged + hours left > estimate
+            var open = await db.Tasks.AsNoTracking()
+                .Where(t => !t.IsDraft && t.EstHours != null && t.AssigneeId != null && t.Status != TaskCodes.Done && t.Status != TaskCodes.Cancelled)
+                .Where(t => userIds == null || userIds.Contains(t.AssigneeId!.Value))
+                .Where(t => projectId == null || t.ProjectId == projectId)
+                .Select(t => new { t.Id, t.Title, t.EstHours, t.RemainingHours, t.Status })
+                .ToListAsync();
+            if (open.Count > 0)
+            {
+                var openIds = open.Select(t => t.Id).ToList();
+                var openLogged = await db.TimesheetEntries.AsNoTracking().Where(e => e.TaskId != null && openIds.Contains(e.TaskId.Value))
+                    .GroupBy(e => e.TaskId!.Value).Select(g => new { Id = g.Key, Hours = g.Sum(e => e.Hours) })
+                    .ToDictionaryAsync(g => g.Id, g => g.Hours);
+                var overruns = open
+                    .Select(t => (t.Id, t.Title, F: EstimateRules.Figures(t.EstHours, openLogged.GetValueOrDefault(t.Id), t.RemainingHours, t.Status)))
+                    .Where(x => x.F.State == EstimateRules.Overrunning)
+                    .OrderByDescending(x => x.F.Variance).ToList();
+                if (overruns.Count > 0)
+                {
+                    lines.Add($"Open tasks overrunning their estimate ({overruns.Count}):");
+                    lines.AddRange(overruns.Take(10).Select(x =>
+                        $"#{x.Id} | {x.Title} | {McpText.Hours(x.F.Est!.Value)} est | {McpText.Hours(x.F.Logged)} logged + {McpText.Hours(x.F.Remaining ?? 0)} left = {McpText.Hours(x.F.Forecast!.Value)} | {EstimateRules.Describe(x.F)}"));
+                    if (overruns.Count > 10) lines.Add($"(and {overruns.Count - 10} more)");
+                }
             }
             return new McpReply(string.Join("\n", lines));
         });

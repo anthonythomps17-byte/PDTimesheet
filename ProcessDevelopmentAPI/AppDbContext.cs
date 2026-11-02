@@ -77,6 +77,7 @@ public class AppDbContext : DbContext
     public DbSet<MeetingDecision> MeetingDecisions { get; set; }
     public DbSet<MeetingRevision> MeetingRevisions { get; set; }
     public DbSet<MeetingCarriedAction> MeetingCarriedActions { get; set; }
+    public DbSet<ProjectNote> ProjectNotes { get; set; }
 
     // CLAUDE ACCESS (see Mcp/McpAccess.cs)
     public DbSet<ApiKey> ApiKeys { get; set; }
@@ -103,6 +104,7 @@ public class AppDbContext : DbContext
         MntModel.Configure(modelBuilder);
         TaskModel.Configure(modelBuilder);
         MeetingModel.Configure(modelBuilder);
+        ProjectNote.Configure(modelBuilder);
         McpModel.Configure(modelBuilder);
 
         // SECURITY

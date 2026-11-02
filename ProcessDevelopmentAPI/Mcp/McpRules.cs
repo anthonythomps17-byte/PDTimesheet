@@ -63,8 +63,13 @@ public static class McpText
         "Returns only titles, dates, hours, statuses and names - never costs, supplier rates or holiday data.";
 
     public const string CostScope =
-        "The only PD tool that returns money. Labour cost is only ever totalled per project or month, never per person; " +
+        "With pd_get_project_status (includeCost), the only PD tools that return money. Labour cost is only ever totalled per project or month, never per person; " +
         "no individual rates and no holiday data.";
+
+    // Put in the descriptions of tools that save research
+    public const string ResearchRules =
+        "For research: give a source link for every claim, say the date the research was done, mark safety, legal or compliance points " +
+        "\"verify against source\", and list what will be saved and get the person's OK before calling this tool.";
 
     public static string Day(DateTime d) => d.ToString("ddd d MMM", Uk);
 
@@ -147,13 +152,16 @@ public static class McpText
     public static string Hours(decimal h) => h.ToString("0.##", CultureInfo.InvariantCulture) + "h";
 
     // #142 | Check coater tension | Mini Coating Line | Due Fri 30 Oct | 2h est | InProgress
-    public static string TaskLine(int id, string title, string? project, DateTime? due, decimal? est, decimal logged, string status, DateTime today, string? blockedReason = null)
+    public static string TaskLine(int id, string title, string? project, DateTime? due, decimal? est, decimal logged, string status, DateTime today, string? blockedReason = null,
+        decimal? remaining = null, string? estimateText = null)
     {
         var parts = new List<string> { $"#{id}", title };
         if (!string.IsNullOrWhiteSpace(project)) parts.Add(project);
         parts.Add(DueText(due, status, today));
         if (est != null) parts.Add($"{Hours(est.Value)} est");
         if (logged > 0) parts.Add($"{Hours(logged)} logged");
+        if (remaining != null && TaskCodes.IsOpen(status) && (logged > 0 || remaining != est)) parts.Add($"{Hours(remaining.Value)} left");
+        if (!string.IsNullOrWhiteSpace(estimateText)) parts.Add(estimateText);
         parts.Add(status == TaskCodes.Blocked && blockedReason != null ? $"Blocked: {blockedReason}" : status);
         return string.Join(" | ", parts);
     }

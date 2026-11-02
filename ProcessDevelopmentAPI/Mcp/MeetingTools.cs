@@ -63,7 +63,8 @@ public static class MeetingTools
     [McpServerTool(Name = "pd_create_meeting_draft", Title = "Draft a meeting")]
     [Description(McpText.Intro + "Creates a DRAFT meeting in the PD platform with attendees, minutes (markdown), decisions and actions, and returns a link to review " +
                  "and issue it in the app. Nothing is sent to anyone and no action reaches My Day until someone issues it there. " +
-                 "People are matched to PD users by name; anyone else is recorded as outside PD. " + McpText.Scope)]
+                 "People are matched to PD users by name; anyone else is recorded as outside PD. Research or context goes in background, never in the minutes: " +
+                 "the minutes are only what the meeting said and decided. Suggested actions from research stay drafts until the meeting is issued. " + McpText.Scope)]
     public static Task<string> CreateMeetingDraft(IHttpContextAccessor http, AppDbContext db, FeatureService features, ILoggerFactory logs, IConfiguration config,
         [Description("Meeting title")] string title,
         [Description("Project name or part of it. Leave out for a general / team meeting.")] string? project = null,
@@ -73,7 +74,8 @@ public static class MeetingTools
         [Description("Apologies: people who couldn't come")] string[]? apologies = null,
         [Description("The minutes, in markdown (# headings, - bullets, **bold**)")] string? minutes = null,
         [Description("Decisions made, one per item")] string[]? decisions = null,
-        [Description("Actions agreed")] McpActionInput[]? actions = null) =>
+        [Description("Actions agreed")] McpActionInput[]? actions = null,
+        [Description("Background / research for the meeting in markdown, kept in its own section and never in the minutes. " + McpText.ResearchRules)] string? background = null) =>
         McpAccess.Run(http, db, features, Log(logs), "pd_create_meeting_draft", FeatureKeys.Meetings, async c =>
         {
             var today = DateTime.Today;
@@ -123,6 +125,7 @@ public static class MeetingTools
             var decisionRows = MeetingOps.CleanDecisions(decisions ?? Array.Empty<string>());
             MeetingOps.ReplaceContent(db, meeting!, attendeeRows!, decisionRows);
             meeting!.Minutes = string.IsNullOrWhiteSpace(minutes) ? null : minutes.TrimEnd();
+            meeting.Background = string.IsNullOrWhiteSpace(background) ? null : background.TrimEnd();
             await db.SaveChangesAsync();
 
             var added = 0;

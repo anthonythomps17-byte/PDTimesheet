@@ -331,6 +331,7 @@ function tkRenderSheet() {
   const { task: t, comments = [] } = tk.detail;
   const me = getCurrentUserId();
   const isMine = t.assigneeId === me;
+  const isOpen = t.status !== "Done" && t.status !== "Cancelled";
   const forText = tkFor(t);
   const sheet = document.getElementById("tkSheet");
   const userNotes = comments.filter(c => !c.isSystem).length;
@@ -401,11 +402,15 @@ function tkRenderSheet() {
 
       ${isMine ? `
       <section class="tk-block" id="tkLogBlock">
-        <h3>Log time <span>${t.loggedHours > 0 ? `${tkHours(t.loggedHours)} logged${est}` : t.estHours != null ? `estimate ${tkHours(t.estHours)}` : ""}</span></h3>
+        <h3>Log time <span>${t.loggedHours > 0 ? `${tkHours(t.loggedHours)} logged${est}` : t.estHours != null ? `estimate ${tkHours(t.estHours)}` : ""}${isOpen && t.remainingHours != null && (t.loggedHours > 0 || Number(t.remainingHours) !== Number(t.estHours)) ? ` · ${tkHours(t.remainingHours)} left` : ""}</span></h3>
+        ${t.estimateText ? `<p class="tk-over ${t.estimateState === "Overrunning" || t.estimateState === "FinishedOver" ? "" : "tk-under"}">${tkEsc(t.estimateText.charAt(0).toUpperCase() + t.estimateText.slice(1))}</p>` : ""}
         <form id="tkLogForm" class="tk-log">
           <input type="number" name="hours" min="0.25" max="15" step="0.25" inputmode="decimal" placeholder="Hours" aria-label="Hours" required />
           <input type="date" name="date" value="${tkAddDays(0)}" max="${tkAddDays(0)}" aria-label="Date" required />
           ${t.projectId || t.departmentId || t.workType ? "" : `<select name="workType" aria-label="Work type">${workTypes.map(w => `<option ${w === "Other" ? "selected" : ""}>${tkEsc(w)}</option>`).join("")}</select>`}
+          ${isOpen ? `<label class="tk-left"><span data-tk-left-q>How much is left?</span>
+            <input type="number" name="remainingHours" min="0" max="999" step="0.25" inputmode="decimal" placeholder="Hours left" /></label>
+          <label class="tk-finished"><input type="checkbox" name="finished" /> Finished: mark it done</label>` : ""}
           <button class="primary-btn" type="submit">Log</button>
         </form>
         <p class="tk-hint">${t.projectName ? `Goes on your timesheet against ${tkEsc(t.projectName)}.`
@@ -445,6 +450,24 @@ function tkRenderSheet() {
   });
   document.getElementById("tkNotes").addEventListener("change", e => tkPatch({ notes: e.target.value }, "Notes saved."));
   document.getElementById("tkDueInput").addEventListener("change", e => tkPatch({ dueDate: e.target.value || null }, "Due date changed.", true));
+
+  // "How much is left?" follows the hours typed (what was left less them) until it's edited
+  const lf = document.getElementById("tkLogForm");
+  if (lf?.remainingHours) {
+    const leftBefore = t.remainingHours ?? (t.estHours != null ? Math.max(0, Number(t.estHours) - Number(t.loggedHours || 0)) : null);
+    let edited = false;
+    const sync = () => {
+      lf.remainingHours.disabled = lf.finished.checked;
+      if (lf.finished.checked) { lf.remainingHours.value = 0; return; }
+      if (!edited) lf.remainingHours.value = leftBefore == null ? "" : Math.max(0, leftBefore - Number(lf.hours.value || 0));
+      const usedUp = leftBefore != null && lf.remainingHours.value !== "" && Number(lf.remainingHours.value) === 0;
+      lf.querySelector("[data-tk-left-q]").textContent = usedUp ? "Estimate used up – how much more?" : "How much is left?";
+    };
+    lf.hours.addEventListener("input", sync);
+    lf.finished.addEventListener("change", () => { if (!lf.finished.checked) edited = false; sync(); });
+    lf.remainingHours.addEventListener("input", () => { edited = true; sync(); });
+    sync();
+  }
 
   if (tk.focus === "log") document.getElementById("tkLogBlock")?.scrollIntoView({ block: "center" });
   tk.focus = "";
@@ -558,9 +581,14 @@ document.getElementById("tkSheet").addEventListener("submit", async e => {
     } else if (f.id === "tkLogForm") {
       const res = await tkReq(`/api/tasks/${t.id}/log-time`, {
         method: "POST",
-        body: JSON.stringify({ hours: Number(f.hours.value), date: f.date.value, workType: f.workType?.value || null })
+        body: JSON.stringify({
+          hours: Number(f.hours.value), date: f.date.value, workType: f.workType?.value || null,
+          remainingHours: f.remainingHours && !f.finished.checked && f.remainingHours.value !== "" ? Number(f.remainingHours.value) : null,
+          finished: !!f.finished?.checked
+        })
       });
       tkToast(res.message || "Hours logged.", "success");
+      if (f.finished?.checked) await tkLoad();
       await tkLoadDetail(t.id);
     }
   } catch (err) {

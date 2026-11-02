@@ -97,7 +97,7 @@ public static class MeetingOps
             Title = t, ProjectId = m.ProjectId, PhaseId = m.PhaseId,
             AssigneeId = ownerId, ExternalOwnerName = external,
             CreatedById = me, Source = TaskCodes.Meeting, MeetingId = m.Id,
-            DueDate = due?.Date, EstHours = est,
+            DueDate = due?.Date, EstHours = est, RemainingHours = est, RemainingUpdatedAt = est != null ? DateTime.UtcNow : null,
             IsDraft = m.Status == MeetingCodes.Draft
         };
         db.Tasks.Add(task);

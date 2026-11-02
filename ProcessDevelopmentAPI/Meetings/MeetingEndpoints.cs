@@ -97,15 +97,18 @@ public static class MeetingEndpoints
         var withTasks = await features.UsersWithAsync(FeatureKeys.MyTasks, actions.Where(t => t.AssigneeId != null).Select(t => t.AssigneeId!.Value));
         var today = DateTime.Today;
         var carried = await CarryForwardData.For(db, features, m);
+        // Project notes linked to this meeting show under its Background section
+        var notes = await ProjectNoteOps.Views(db, db.ProjectNotes.Where(n => n.MeetingId == m.Id), FeatureAuth.UserId(user)!.Value, FeatureAuth.IsManagerOrAdmin(user));
 
         return new
         {
             // Open actions from the project's earlier meetings: live on a draft, as at issue once issued
             carried = carried.Select(c => CarriedView(c)),
+            notes,
             carriedFrozen = m.Status == MeetingCodes.Issued,
             meeting = new
             {
-                m.Id, m.Title, meetingDate = Local(m.MeetingDate), m.Location, m.Minutes, m.Status, m.Revision,
+                m.Id, m.Title, meetingDate = Local(m.MeetingDate), m.Location, m.Minutes, m.Background, m.Status, m.Revision,
                 m.ProjectId, projectName = project?.ProjectName, projectFolderUrl = project?.ProjectFolderUrl,
                 m.PhaseId, phaseName,
                 createdByName = Name(m.CreatedById), m.CreatedAt, m.UpdatedAt,
@@ -135,14 +138,16 @@ public static class MeetingEndpoints
     }
 
     // A project task that didn't come from a meeting has no source meeting; its date is when it was added
-    static object CarriedView(CarriedRow c, bool canEdit = false) => new
+    static object CarriedView(CarriedRow c, bool canEdit = false, EstimateFigures? h = null) => new
     {
         c.TaskId, c.Text, c.OwnerUserId, c.ExternalOwnerName, c.OwnerName,
         dueDate = c.DueDate != null ? Ymd(c.DueDate.Value) : null, c.Status, c.BlockedReason,
         sourceMeetingId = c.SourceMeetingId == 0 ? (int?)null : c.SourceMeetingId,
         sourceMeetingTitle = c.SourceMeetingId == 0 ? null : c.SourceMeetingTitle,
         sourceMeetingDate = Local(c.SourceMeetingDate),
-        c.LatestComment, c.NoMyTasks, c.Overdue, canEdit
+        c.LatestComment, c.NoMyTasks, c.Overdue, canEdit,
+        estHours = h?.Est, loggedHours = h?.Logged ?? 0, remainingHours = h?.Remaining, forecastHours = h?.Forecast,
+        varianceHours = h?.Variance, variancePct = h?.VariancePct, estimateState = h?.State
     };
 
     // The version being replaced, kept when issued minutes are edited
@@ -152,7 +157,7 @@ public static class MeetingEndpoints
             .Select(a => new { a.UserId, a.ExternalName, a.ExternalEmail, a.Attendance }).ToListAsync();
         var decisions = await db.MeetingDecisions.AsNoTracking().Where(d => d.MeetingId == m.Id).OrderBy(d => d.SortOrder)
             .Select(d => d.Text).ToListAsync();
-        return JsonSerializer.Serialize(new { m.Title, m.MeetingDate, m.Location, m.PhaseId, m.Minutes, attendees, decisions });
+        return JsonSerializer.Serialize(new { m.Title, m.MeetingDate, m.Location, m.PhaseId, m.Minutes, m.Background, attendees, decisions });
     }
 
     // Build and save the PDF; a failure to save doesn't stop anything else
@@ -197,6 +202,7 @@ public static class MeetingEndpoints
                 if (status == task.Status && status != TaskCodes.Blocked) return (null, "No change.");
                 Note($"Status: {TaskCodes.StatusText(task.Status)} → {TaskCodes.StatusText(status)}{(status == TaskCodes.Blocked ? $" ({reason})" : "")}{at}", true);
                 task.CompletedAt = status == TaskCodes.Done ? (task.Status == TaskCodes.Done ? task.CompletedAt : DateTime.UtcNow) : null;
+                if (status == TaskCodes.Done) TaskOps.NothingLeft(task);
                 task.Status = status;
                 task.BlockedReason = status == TaskCodes.Blocked ? reason : null;
                 message = status == TaskCodes.Done ? "Action closed." : $"Action is now {TaskCodes.StatusText(status).ToLowerInvariant()}.";
@@ -247,11 +253,20 @@ public static class MeetingEndpoints
         {
             var rows = await CarryForwardData.ProjectActionsAndTasks(db, features, projectId);
             var editable = await EditableActions(db, user, projectId, rows);
+            var hours = await TaskOps.Figures(db, rows.Select(r => r.TaskId).ToList());
+            var all = hours.Values.ToList();
             return Results.Ok(new
             {
                 open = rows.Count(r => TaskCodes.IsOpen(r.Status)),
                 overdue = rows.Count(r => r.Overdue),
-                actions = rows.Select(r => CarriedView(r, editable.Contains(r.TaskId)))
+                actions = rows.Select(r => CarriedView(r, editable.Contains(r.TaskId), hours.GetValueOrDefault(r.TaskId))),
+                // Hours across the tab: estimates, logged, left on open tasks, and logged + left
+                hours = new
+                {
+                    est = all.Sum(f => f.Est ?? 0), logged = all.Sum(f => f.Logged), left = all.Sum(f => f.Remaining ?? 0),
+                    forecast = all.Sum(f => f.Logged + (f.Remaining ?? 0)),
+                    overrunning = all.Count(f => f.State == EstimateRules.Overrunning)
+                }
             });
         }).RequireAuthorization().RequireFeature(FeatureKeys.Meetings);
 
@@ -356,6 +371,7 @@ public static class MeetingEndpoints
             m.Location = Clean(r.Location, 200);
             m.PhaseId = r.PhaseId;
             m.Minutes = string.IsNullOrWhiteSpace(r.Minutes) ? null : r.Minutes.TrimEnd();
+            if (r.Background != null) m.Background = string.IsNullOrWhiteSpace(r.Background) ? null : r.Background.TrimEnd();
             m.UpdatedAt = DateTime.UtcNow;
 
             MeetingOps.ReplaceContent(db, m, attendees!, decisions);
@@ -399,6 +415,7 @@ public static class MeetingEndpoints
             var (ownerId, external, error) = await Owner(db, r.OwnerUserId, r.ExternalOwnerName);
             if (error != null) return Bad(error);
             if (r.EstHours != null && (r.EstHours <= 0 || r.EstHours >= 1000)) return Bad("Estimated hours must be more than 0 and under 1000.");
+            if (r.EstHours != task.EstHours && task.EstLockedAt != null) return Bad("Time is logged against this action, so its estimate is fixed. Change how much is left on the task instead.");
             string? status = null;
             if (r.Status != null)
             {
@@ -419,6 +436,7 @@ public static class MeetingEndpoints
                 db.TaskComments.Add(new TaskComment { TaskId = task.Id, UserId = me, IsSystem = true, CreatedAt = DateTime.UtcNow,
                     Text = $"Status: {TaskCodes.StatusText(task.Status)} → {TaskCodes.StatusText(status)}" });
                 task.CompletedAt = status == TaskCodes.Done ? (task.Status == TaskCodes.Done ? task.CompletedAt : DateTime.UtcNow) : null;
+                if (status == TaskCodes.Done) TaskOps.NothingLeft(task);
                 task.BlockedReason = null;
                 task.Status = status;
             }
@@ -427,7 +445,7 @@ public static class MeetingEndpoints
             task.AssigneeId = ownerId;
             task.ExternalOwnerName = external;
             task.DueDate = r.DueDate?.Date;
-            task.EstHours = r.EstHours;
+            if (r.EstHours != task.EstHours) TaskOps.SetEstimate(db, task, me, false, r.EstHours, null);
             task.UpdatedAt = DateTime.UtcNow;
             await db.SaveChangesAsync();
             return Results.Ok(new

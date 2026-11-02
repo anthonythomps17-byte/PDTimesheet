@@ -112,7 +112,7 @@ public static class TaskRepeatOps
     {
         Title = r.Title, Notes = r.Notes,
         ProjectId = r.ProjectId, PhaseId = r.PhaseId, DepartmentId = r.DepartmentId, WorkType = r.WorkType,
-        EstHours = r.EstHours, DueDate = due,
+        EstHours = r.EstHours, RemainingHours = r.EstHours, RemainingUpdatedAt = r.EstHours != null ? DateTime.UtcNow : null, DueDate = due,
         AssigneeId = r.AssigneeId, CreatedById = r.CreatedById,
         AssignedById = r.AssignedById, Accepted = r.AssignedById != null ? true : null,
         Source = TaskCodes.Repeat, RepeatId = r.Id,

@@ -41,7 +41,10 @@ public class TaskItem
     public string    Status        { get; set; } = TaskCodes.ToDo;
     public string?   BlockedReason { get; set; }
     public DateTime? DueDate       { get; set; }
-    public decimal?  EstHours      { get; set; }
+    public decimal?  EstHours      { get; set; }   // original estimate; fixed once time is logged (EstLockedAt)
+    public DateTime? EstLockedAt   { get; set; }   // when time was first logged
+    public decimal?  RemainingHours { get; set; }  // the latest answer to "how much is left?"
+    public DateTime? RemainingUpdatedAt { get; set; }
     public DateTime? CompletedAt   { get; set; }
     public DateTime  CreatedAt     { get; set; } = DateTime.UtcNow;
     public DateTime  UpdatedAt     { get; set; } = DateTime.UtcNow;
@@ -121,6 +124,7 @@ public static class TaskModel
             e.Property(x => x.BlockedReason).HasMaxLength(500);
             e.Property(x => x.DueDate).HasColumnType("date");
             e.Property(x => x.EstHours).HasColumnType("decimal(5,2)");
+            e.Property(x => x.RemainingHours).HasColumnType("decimal(5,2)");
             e.Property(x => x.ProjectHint).HasMaxLength(100);
             e.Property(x => x.WorkType).HasMaxLength(20);
             e.Property(x => x.ExternalOwnerName).HasMaxLength(200);
@@ -196,4 +200,6 @@ public class TaskLogTimeRequest
     public DateTime? Date     { get; set; }        // default today
     public string?   WorkType { get; set; }        // tasks without a project: Admin / Training / Reporting / Other
     public string?   Notes    { get; set; }        // default the task title
+    public decimal?  RemainingHours { get; set; }  // the answer to "how much is left?"; null takes off the hours logged
+    public bool      Finished { get; set; }        // "Finished": nothing left, and the task is marked done
 }

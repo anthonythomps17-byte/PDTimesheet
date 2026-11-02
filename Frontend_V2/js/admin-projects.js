@@ -498,6 +498,8 @@ const projectsModule = {
           : actualHours > budgetHours && budgetHours > 0 ? "At risk" : "No risk");
         return {
           raw: p, name, code, manager, managerId, budgetHours, actualHours, budgetCost, actualCost,
+          taskHoursLeft: projectNumber(adminPick(p, "taskHoursLeft", "TaskHoursLeft")),
+          forecastHours: projectNumber(adminPick(p, "forecastHours", "ForecastHours")),
           folderUrl:   adminPick(p, "projectFolderUrl", "ProjectFolderUrl") || "",
           stage:       adminPick(p, "lifecycleStage", "LifecycleStage") || "",
           projType:    adminPick(p, "projectType", "ProjectType") || "",
@@ -915,7 +917,7 @@ const projectsModule = {
                   </div>`;
                 })() : '<div style="font-size:11px;color:#94a3b8;margin:6px 0 2px;font-style:italic;">No dates set — use Edit to add start &amp; end dates</div>'}
                 <div class="project-card-metrics">
-                  <span>${projectHours(p.actualHours)} / ${projectHours(p.budgetHours)}</span>
+                  <span>${projectHours(p.actualHours)} / ${projectHours(p.budgetHours)}${p.taskHoursLeft > 0 ? `<span title="Hours logged plus the hours left on the project's open tasks" style="display:block;font-size:11px;font-weight:700;color:${p.budgetHours > 0 && p.forecastHours > p.budgetHours ? "#dc2626" : "#64748b"};">Forecast ${projectHours(p.forecastHours)}${p.budgetHours > 0 && p.forecastHours > p.budgetHours ? " ⚠ over budget" : ""}</span>` : ""}</span>
                   <span>${projectMoney(p.actualCost)} / ${projectMoney(p.budgetCost)}</span>
                 </div>
                 ${p.endDate ? `<div style="font-size:11px;color:#64748b;margin-top:6px;display:flex;align-items:center;gap:4px;">
@@ -2379,6 +2381,8 @@ async function projShowDetailPanel(project) {
   const budgH   = Number(adminPick(project, "budgetHours",  "BudgetHours")  || 0);
   const budgC   = Number(adminPick(project, "budgetCost",   "BudgetCost")   || 0);
   const actH    = Number(adminPick(project, "actualHours",  "ActualHours")  || 0);
+  const leftH   = Number(adminPick(project, "taskHoursLeft", "TaskHoursLeft") || 0);
+  const foreH   = Number(adminPick(project, "forecastHours", "ForecastHours") || actH);
   const actC    = Number(adminPick(project, "actualCost",   "ActualCost")   || 0);
   const start   = (adminPick(project, "startDate",     "StartDate")     || "").split("T")[0];
   const end     = (adminPick(project, "targetEndDate", "TargetEndDate") || "").split("T")[0];
@@ -2419,6 +2423,7 @@ async function projShowDetailPanel(project) {
             <div style="font-size:20px;font-weight:900;">${actH.toFixed(1)}h <span style="font-size:13px;color:#64748b;">/ ${budgH.toFixed(1)}h</span></div>
             ${bar(pct(actH,budgH), pct(actH,budgH)>=100?"#dc2626":pct(actH,budgH)>=75?"#f59e0b":"#2563eb")}
             <div style="font-size:11px;color:#64748b;margin-top:4px;">${pct(actH,budgH)}% of budget used</div>
+            ${leftH > 0 ? `<div style="font-size:11px;margin-top:2px;color:${budgH > 0 && foreH > budgH ? "#dc2626;font-weight:800" : "#64748b"};" title="Hours logged plus the hours left on the project's open tasks">Forecast ${foreH.toFixed(1)}h (${leftH.toFixed(1)}h left on tasks)${budgH > 0 && foreH > budgH ? ` · ${(foreH - budgH).toFixed(1)}h over budget` : ""}</div>` : ""}
           </div>
           <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;padding:12px 16px;">
             <div style="font-size:11px;font-weight:900;color:#64748b;text-transform:uppercase;margin-bottom:6px;">Cost</div>
@@ -2445,6 +2450,7 @@ async function projShowDetailPanel(project) {
           <button class="proj-detail-tab" data-tab="phases" style="padding:8px 16px;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:#64748b;">Phases</button>
           ${window.hasFeature?.("Meetings") ? `<button class="proj-detail-tab" data-tab="meetings" style="padding:8px 16px;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:#64748b;">Meetings</button>` : ""}
           ${window.hasFeature?.("Meetings") ? `<button class="proj-detail-tab" data-tab="actions" style="padding:8px 16px;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:#64748b;">Actions</button>` : ""}
+          <button class="proj-detail-tab" data-tab="notes" style="padding:8px 16px;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:#64748b;">Notes</button>
         </div>
 
         <!-- Tab content -->
@@ -2646,6 +2652,8 @@ async function projLoadDetailTab(tab, projectId, orderNumber, fmtMoney, fmtDate,
         if (s) s.textContent = fmtDate(view?.project?.start || "");
         if (e) e.textContent = fmtDate(view?.project?.end || "");
       });
+    } else if (tab === "notes") {
+      await meetingsProjectNotesTab(content, projectId);
     } else if (tab === "actions") {
       await meetingsProjectActionsTab(content, projectId);
     } else if (tab === "meetings") {

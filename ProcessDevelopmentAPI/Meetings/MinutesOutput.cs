@@ -59,7 +59,8 @@ public static class MinutesOutput
             AppLink(config, m.Id),
             (await CarryForwardData.For(db, features, m)).Select(c => new MinutesCarried(
                 c.Text, c.OwnerName, c.DueDate?.ToString("dd/MM/yyyy", Uk), TaskCodes.StatusText(c.Status),
-                $"{c.SourceMeetingTitle} ({c.SourceMeetingDate.ToString("dd/MM/yyyy", Uk)})", c.LatestComment)).ToList());
+                $"{c.SourceMeetingTitle} ({c.SourceMeetingDate.ToString("dd/MM/yyyy", Uk)})", c.LatestComment)).ToList(),
+            m.Background);
     }
 
     // Attendees (and apologies) with an email address: PD users' own, or the one typed for someone outside PD
@@ -114,38 +115,43 @@ public static class MinutesOutput
                 col.Item().Text(t => { t.Span("Attended: ").Bold(); t.Span(People(d.Attended)); });
                 col.Item().Text(t => { t.Span("Apologies: ").Bold(); t.Span(People(d.Apologies)); });
 
-                Heading("Minutes");
-                var blocks = MiniMarkdown.Parse(d.Minutes);
-                if (blocks.Count == 0) col.Item().Text("No minutes recorded.").Italic().FontColor(Grey);
-                foreach (var b in blocks)
+                void Markdown(string? md, string empty)
                 {
-                    void Spans(TextDescriptor t)
+                    var blocks = MiniMarkdown.Parse(md);
+                    if (blocks.Count == 0) col.Item().Text(empty).Italic().FontColor(Grey);
+                    foreach (var b in blocks)
                     {
-                        foreach (var s in b.Spans)
+                        void Spans(TextDescriptor t)
                         {
-                            var span = t.Span(s.Text);
-                            if (s.Bold || b.Kind == MdKind.Heading) span.Bold();
-                            if (s.Italic) span.Italic();
+                            foreach (var s in b.Spans)
+                            {
+                                var span = t.Span(s.Text);
+                                if (s.Bold || b.Kind == MdKind.Heading) span.Bold();
+                                if (s.Italic) span.Italic();
+                            }
+                        }
+                        switch (b.Kind)
+                        {
+                            case MdKind.Heading:
+                                col.Item().PaddingTop(4).DefaultTextStyle(x => x.FontSize(b.Level == 1 ? 11 : 10.5f).FontColor(Navy)).Text(Spans);
+                                break;
+                            case MdKind.Bullet:
+                            case MdKind.Numbered:
+                                col.Item().PaddingLeft(8).Row(row =>
+                                {
+                                    row.ConstantItem(16).Text(b.Kind == MdKind.Bullet ? "•" : $"{b.Level}.");
+                                    row.RelativeItem().Text(Spans);
+                                });
+                                break;
+                            default:
+                                col.Item().Text(Spans);
+                                break;
                         }
                     }
-                    switch (b.Kind)
-                    {
-                        case MdKind.Heading:
-                            col.Item().PaddingTop(4).DefaultTextStyle(x => x.FontSize(b.Level == 1 ? 11 : 10.5f).FontColor(Navy)).Text(Spans);
-                            break;
-                        case MdKind.Bullet:
-                        case MdKind.Numbered:
-                            col.Item().PaddingLeft(8).Row(row =>
-                            {
-                                row.ConstantItem(16).Text(b.Kind == MdKind.Bullet ? "•" : $"{b.Level}.");
-                                row.RelativeItem().Text(Spans);
-                            });
-                            break;
-                        default:
-                            col.Item().Text(Spans);
-                            break;
-                    }
                 }
+
+                Heading("Minutes");
+                Markdown(d.Minutes, "No minutes recorded.");
 
                 Heading("Decisions");
                 if (d.Decisions.Count == 0) col.Item().Text("None recorded.").FontColor(Grey);
@@ -210,6 +216,14 @@ public static class MinutesOutput
                             Cell().Text(a.Status).FontSize(9);
                         }
                     });
+                }
+
+                // Research and context: its own section after the minutes, never part of them
+                if (!string.IsNullOrWhiteSpace(d.Background))
+                {
+                    Heading(MinutesText.BackgroundHeading);
+                    col.Item().Text(MinutesText.BackgroundNote).FontSize(8.5f).Italic().FontColor(Grey);
+                    Markdown(d.Background, "");
                 }
             });
 
