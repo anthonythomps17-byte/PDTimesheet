@@ -46,11 +46,34 @@ public class CalendarBusy
     public DateTime CreatedAt     { get; set; } = DateTime.UtcNow;
 }
 
+// Answering a missed block: did (log its hours), partly (log some, say what's left), didnt (its time
+// goes back to the tray), taskdone (mark the task done, logging any hours given)
+public class PlannerResolveRequest
+{
+    public string?  Outcome        { get; set; }
+    public decimal? Hours          { get; set; }
+    public decimal? RemainingHours { get; set; }
+    public string?  WorkType       { get; set; }   // tasks without a project, department or work type
+}
+
+public class PlannerPlanRequest
+{
+    public DateTime? Start { get; set; }   // the week's Monday; default this week
+    public string?   Mode  { get; set; }   // fill (default) or replan
+}
+
+public class PlannerAcceptRequest
+{
+    public List<PlannerBlockRequest> Blocks    { get; set; } = new();
+    public List<int>                 RemoveIds { get; set; } = new();
+}
+
 public class PlannerBlockRequest
 {
     public int?      TaskId { get; set; }
     public DateTime? Start  { get; set; }
     public DateTime? End    { get; set; }   // leave out on a new block for its default length
+    public bool?     Pinned { get; set; }   // false only when Undo puts back a block Plan my week made
 }
 
 public static class PlannerModel
@@ -160,6 +183,71 @@ public static class PlannerOps
         return freed;
     }
 
+    public const int CatchUpDays = 28;
+
+    // Missed blocks: ended, never logged or returned, and the task isn't finished. Derived when read;
+    // stored only once the person answers (Logged or Returned). Last four weeks only.
+    public static async Task<List<(TaskSchedule Block, TaskItem Task, TaskView View)>> Missed(AppDbContext db, int me, bool manager, DateTime now)
+    {
+        var blocks = await db.TaskSchedules.AsNoTracking()
+            .Where(b => b.UserId == me && b.Status == PlannerCodes.Planned && b.End <= now && b.Start >= now.Date.AddDays(-CatchUpDays))
+            .OrderBy(b => b.Start).ToListAsync();
+        var ids = blocks.Select(b => b.TaskId).Distinct().ToList();
+        var tasks = await db.Tasks.AsNoTracking()
+            .Where(t => ids.Contains(t.Id) && !t.IsDraft && t.Status != TaskCodes.Done && t.Status != TaskCodes.Cancelled).ToListAsync();
+        var views = (await TaskEndpoints.Views(db, tasks, me, manager)).ToDictionary(v => v.Id);
+        return blocks.Where(b => views.ContainsKey(b.TaskId)).Select(b => (b, tasks.First(t => t.Id == b.TaskId), views[b.TaskId])).ToList();
+    }
+
+    static async Task<object> CatchUp(AppDbContext db, int me, bool manager, DateTime now) =>
+        (await Missed(db, me, manager, now)).Select(m => new
+        {
+            m.Block.Id, m.Block.TaskId, title = m.Task.Title, forName = m.View.ProjectName ?? m.View.DepartmentName ?? m.View.WorkType,
+            start = Local(m.Block.Start), end = Local(m.Block.End), hours = PlannerRules.Hours(m.Block.Start, m.Block.End),
+            estHours = m.Task.EstHours, remainingHours = m.View.RemainingHours, taskLoggedHours = m.View.LoggedHours,
+            needsWorkType = m.Task.ProjectId == null && m.Task.DepartmentId == null && m.Task.WorkType == null
+        }).ToList();
+
+    // Plan my week: a proposal from the next half hour (or the week's Monday, for a later week),
+    // around blocks already there. mode "replan" also moves the blocks Plan my week made before
+    // (unpinned, not started); blocks placed by hand are never moved. Nothing is saved.
+    public static async Task<object> Propose(AppDbContext db, IConfiguration config, int me, bool manager, DateTime monday, bool replan)
+    {
+        monday = PlannerRules.Monday(monday);
+        var now = DateTime.Now;
+        var from = monday > now ? monday : now;
+        var days = await Week(db, config, me, monday);
+        var existing = await db.TaskSchedules.AsNoTracking()
+            .Where(b => b.UserId == me && b.Start >= monday && b.Start < monday.AddDays(7) && b.Status != PlannerCodes.Returned).ToListAsync();
+        var remove = replan ? existing.Where(b => !b.Pinned && b.Status == PlannerCodes.Planned && b.Start >= PlannerRules.CeilSlot(now)).ToList() : new();
+        var taken = existing.Except(remove).Select(b => (b.Start, b.End)).ToList();
+
+        var tasks = await db.Tasks.AsNoTracking()
+            .Where(t => t.AssigneeId == me && !t.IsDraft && t.Status != TaskCodes.Done && t.Status != TaskCodes.Cancelled).ToListAsync();
+        var views = (await TaskEndpoints.Views(db, tasks, me, manager)).ToDictionary(v => v.Id);
+        var planned = await FuturePlanned(db, tasks.Select(t => t.Id).ToList(), now);
+        foreach (var b in remove) planned[b.TaskId] = planned.GetValueOrDefault(b.TaskId) - PlannerRules.Hours(b.Start, b.End);
+        var wanted = tasks.Where(t => views[t.Id].RemainingHours != null)
+            .Select(t => new PlanTask(t.Id, t.Title, t.DueDate, PlannerRules.ToPlan(views[t.Id].RemainingHours, planned.GetValueOrDefault(t.Id))))
+            .Where(p => p.Hours > 0).ToList();
+        var noEstimate = tasks.Count(t => views[t.Id].RemainingHours == null && planned.GetValueOrDefault(t.Id) <= 0);
+
+        var plan = PlannerRules.PlanWeek(wanted, days, taken, from);
+        var titles = tasks.ToDictionary(t => t.Id, t => t.Title);
+        string? For(int id) => views[id].ProjectName ?? views[id].DepartmentName ?? views[id].WorkType;
+        return new
+        {
+            start = Ymd(monday), from = Local(PlannerRules.CeilSlot(from)), replan,
+            blocks = plan.Blocks.Select(b => new { b.TaskId, title = titles[b.TaskId], forName = For(b.TaskId), start = Local(b.Start), end = Local(b.End),
+                hours = PlannerRules.Hours(b.Start, b.End), afterDue = tasks.First(t => t.Id == b.TaskId).DueDate is { } due && b.Start.Date > due.Date }),
+            removeIds = remove.Select(b => b.Id),
+            hours = plan.Blocks.Sum(b => PlannerRules.Hours(b.Start, b.End)),
+            shortfalls = plan.Shortfalls.Select(PlannerRules.ShortfallText),
+            unplaced = plan.Unplaced.Select(u => new { u.TaskId, u.Title, u.Hours }),
+            noEstimate
+        };
+    }
+
     public static async Task<object> WeekView(AppDbContext db, IConfiguration config, int me, bool manager, DateTime monday)
     {
         monday = PlannerRules.Monday(monday);
@@ -200,6 +288,7 @@ public static class PlannerOps
         return new
         {
             start = Ymd(monday), now = Local(now),
+            catchUp = await CatchUp(db, me, manager, now),
             dayStart = days.FirstOrDefault()?.DayStart.ToString(@"hh\:mm") ?? "08:00",
             dayEnd = days.FirstOrDefault()?.DayEnd.ToString(@"hh\:mm") ?? "16:30",
             days = days.Select(d =>
@@ -268,7 +357,7 @@ public static class PlannerOps
             var error = PlannerRules.CheckBlock(start, end.Value, day, others, DateTime.Now);
             if (error != null) return Bad(error);
 
-            var block = new TaskSchedule { TaskId = task.Id, UserId = me, Start = start, End = end.Value };
+            var block = new TaskSchedule { TaskId = task.Id, UserId = me, Start = start, End = end.Value, Pinned = r.Pinned ?? true };
             db.TaskSchedules.Add(block);
             await db.SaveChangesAsync();
             return Results.Ok(new { success = true, message = $"Planned {When(block)}.", id = block.Id });
@@ -306,6 +395,94 @@ public static class PlannerOps
             db.TaskSchedules.Remove(block);
             await db.SaveChangesAsync();
             return Results.Ok(new { success = true, message = "Unplanned.", removed = new { block.TaskId, start = Local(block.Start), end = Local(block.End) } });
+        });
+
+        // ── Missed blocks ────────────────────────────────────────────────────
+        planner.MapPost("/blocks/{id:int}/resolve", async (int id, PlannerResolveRequest r, ClaimsPrincipal user, AppDbContext db,
+            [Microsoft.AspNetCore.Mvc.FromServices] AllocatedHoursForWeek allocated) =>
+        {
+            var me = FeatureAuth.UserId(user)!.Value;
+            var block = await db.TaskSchedules.FirstOrDefaultAsync(b => b.Id == id && b.UserId == me);
+            if (block == null) return NotFound();
+            if (block.Status != PlannerCodes.Planned) return Bad("That block is already answered.");
+            if (block.End > DateTime.Now) return Bad("That block hasn't finished yet.");
+            var task = await db.Tasks.FirstOrDefaultAsync(t => t.Id == block.TaskId);
+            if (task == null || task.IsDraft) return Bad("Task not found.");
+            var outcome = (r.Outcome ?? "").Trim().ToLowerInvariant();
+            if (outcome is not ("did" or "partly" or "didnt" or "taskdone")) return Bad("Answer did, partly, didn't or task done.");
+
+            var hours = r.Hours ?? (outcome == "did" ? PlannerRules.Hours(block.Start, block.End) : 0);
+            string message;
+            if (outcome == "didnt" || (outcome == "taskdone" && hours <= 0))
+            {
+                if (outcome == "taskdone")
+                {
+                    var (error, done) = await TaskOps.SetStatus(db, task, me, TaskCodes.Done, null, null);
+                    if (error != null) return Bad(error);
+                    message = done;
+                }
+                else message = "Its time is back on your list to plan.";
+                block.Status = PlannerCodes.Returned;
+            }
+            else
+            {
+                if (outcome == "partly" && hours <= 0) return Bad("Say how many hours you did.");
+                var result = await TaskOps.LogTime(db, allocated, task, me, hours, block.Start.Date, r.WorkType, null,
+                    outcome == "partly" ? r.RemainingHours : null, outcome == "taskdone");
+                if (result.Error != null) return Bad(result.Error);
+                block = await db.TaskSchedules.FirstAsync(b => b.Id == id);
+                block.Status = PlannerCodes.Logged;
+                block.LoggedHours = hours;
+                message = result.Message;
+            }
+            block.UpdatedAt = DateTime.UtcNow;
+            await db.SaveChangesAsync();
+            return Results.Ok(new { success = true, message });
+        });
+
+        // ── Plan my week ─────────────────────────────────────────────────────
+        // A proposal only; Accept saves it
+        planner.MapPost("/plan", async (PlannerPlanRequest r, ClaimsPrincipal user, AppDbContext db, IConfiguration config) =>
+            Results.Ok(await Propose(db, config, FeatureAuth.UserId(user)!.Value, FeatureAuth.IsManagerOrAdmin(user),
+                r.Start ?? DateTime.Today, string.Equals(r.Mode, "replan", StringComparison.OrdinalIgnoreCase))));
+
+        planner.MapPost("/plan/accept", async (PlannerAcceptRequest r, ClaimsPrincipal user, AppDbContext db, IConfiguration config) =>
+        {
+            var me = FeatureAuth.UserId(user)!.Value;
+            var now = DateTime.Now;
+            if (r.Blocks.Count == 0 && r.RemoveIds.Count == 0) return Bad("There's nothing in the plan.");
+            const string Changed = "Your week changed since this plan was made. Run Plan my week again.";
+
+            // Only Plan my week's own blocks that haven't started can be moved
+            var remove = await db.TaskSchedules.Where(b => r.RemoveIds.Contains(b.Id) && b.UserId == me).ToListAsync();
+            if (remove.Count != r.RemoveIds.Count || remove.Any(b => b.Pinned || b.Status != PlannerCodes.Planned || b.Start < now)) return Bad(Changed);
+            var openTasks = (await db.Tasks.AsNoTracking()
+                .Where(t => t.AssigneeId == me && !t.IsDraft && t.Status != TaskCodes.Done && t.Status != TaskCodes.Cancelled)
+                .Select(t => t.Id).ToListAsync()).ToHashSet();
+
+            var added = new List<TaskSchedule>();
+            var dayCache = new Dictionary<DateTime, PlannerDay>();
+            foreach (var b in r.Blocks.OrderBy(b => b.Start))
+            {
+                if (b.TaskId == null || b.Start == null || b.End == null || !openTasks.Contains(b.TaskId.Value)) return Bad(Changed);
+                var date = b.Start.Value.Date;
+                if (!dayCache.TryGetValue(date, out var day)) dayCache[date] = day = await DayOf(db, config, me, date);
+                var others = (await Others(db, me, date, null))
+                    .Where(o => !remove.Any(x => x.Start == o.Start && x.End == o.End))
+                    .Concat(added.Where(a => a.Start.Date == date).Select(a => (a.Start, a.End)));
+                if (PlannerRules.CheckBlock(b.Start.Value, b.End.Value, day, others, now) != null) return Bad(Changed);
+                added.Add(new TaskSchedule { TaskId = b.TaskId.Value, UserId = me, Start = b.Start.Value, End = b.End.Value, Pinned = false });
+            }
+            db.TaskSchedules.RemoveRange(remove);
+            db.TaskSchedules.AddRange(added);
+            await db.SaveChangesAsync();
+            return Results.Ok(new
+            {
+                success = true,
+                message = $"Planned {added.Count} block{(added.Count == 1 ? "" : "s")} ({added.Sum(a => PlannerRules.Hours(a.Start, a.End)):0.##}h)" +
+                          (remove.Count > 0 ? $", replacing {remove.Count} from the last plan." : "."),
+                ids = added.Select(a => a.Id), removed = remove.Select(x => new { x.TaskId, start = Local(x.Start), end = Local(x.End), pinned = false })
+            });
         });
 
         // "Log this time": the block's hours (editable) onto the timesheet for its day, then how much is left

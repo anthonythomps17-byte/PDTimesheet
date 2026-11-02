@@ -1,0 +1,94 @@
+// Phase 6 step 2: Plan my week from now — free time, filling by due date, pinned blocks, shortfalls.
+
+public class PlanWeekTests
+{
+    static readonly TimeSpan Open = new(8, 0, 0), Close = new(16, 30, 0), LunchStart = new(12, 30, 0), LunchEnd = new(13, 0, 0);
+    static DateTime At(int day, int h, int m = 0) => new(2026, 11, day, h, m, 0);
+    static PlannerDay Day(int day, decimal hours = 7.5m, bool holiday = false) =>
+        PlannerRules.Day(At(day, 0), Open, Close, LunchStart, LunchEnd, true, hours, null, holiday, false);
+    static List<PlannerDay> Week() => Enumerable.Range(2, 5).Select(d => Day(d)).ToList();   // Mon 2 – Fri 6 Nov
+    static readonly List<(DateTime, DateTime)> None = new();
+
+    [Fact]
+    public void Free_time_starts_at_the_next_half_hour()
+    {
+        var free = PlannerRules.FreeTime(Day(3), None, At(3, 10, 12));
+        Assert.Equal(new[] { (At(3, 10, 30), At(3, 12, 30)), (At(3, 13), At(3, 16, 30)) }, free);
+    }
+
+    [Fact]
+    public void Free_time_goes_round_blocks_and_skips_past_days()
+    {
+        var taken = new List<(DateTime, DateTime)> { (At(4, 9), At(4, 10)), (At(4, 14), At(4, 16, 30)) };
+        Assert.Equal(new[] { (At(4, 8), At(4, 9)), (At(4, 10), At(4, 12, 30)), (At(4, 13), At(4, 14)) },
+            PlannerRules.FreeTime(Day(4), taken, At(3, 10)));
+        Assert.Empty(PlannerRules.FreeTime(Day(2), None, At(3, 10)));
+        Assert.Empty(PlannerRules.FreeTime(Day(4, 0, holiday: true), None, At(3, 10)));
+    }
+
+    [Fact]
+    public void Plans_from_mid_day_earliest_due_first_in_blocks_of_up_to_4h()
+    {
+        var tasks = new[]
+        {
+            new PlanTask(1, "Report", At(6, 0), 2m),
+            new PlanTask(2, "Trial prep", At(3, 0), 6m)
+        };
+        var r = PlannerRules.PlanWeek(tasks, Week(), None, At(3, 10, 12));
+        // Trial prep is due today: 10:30–12:30 and 13:00–16:30 (4h max per block → 13:00–16:30 is 3.5h)
+        Assert.Equal(new PlanBlock(2, At(3, 10, 30), At(3, 12, 30)), r.Blocks[0]);
+        Assert.Equal(new PlanBlock(2, At(3, 13), At(3, 16, 30)), r.Blocks[1]);
+        Assert.Equal(0.5m, r.Shortfalls.Single(s => s.TaskId == 2).Hours);   // 6h needed, 5.5h left today
+        Assert.Equal("Trial prep: 0.5h short before Tue 3 Nov", PlannerRules.ShortfallText(r.Shortfalls[0]));
+        // Its last half hour goes after the due date, on Wednesday, then the report
+        Assert.Equal(new PlanBlock(2, At(4, 8), At(4, 8, 30)), r.Blocks[2]);
+        Assert.Equal(new PlanBlock(1, At(4, 8, 30), At(4, 10, 30)), r.Blocks[3]);
+        Assert.Empty(r.Unplaced);
+    }
+
+    [Fact]
+    public void Pinned_blocks_are_left_alone_and_planned_around()
+    {
+        var pinned = new List<(DateTime, DateTime)> { (At(4, 8), At(4, 12, 30)) };
+        var r = PlannerRules.PlanWeek(new[] { new PlanTask(1, "Report", At(6, 0), 2m) }, Week(), pinned, At(4, 7));
+        Assert.Equal(new PlanBlock(1, At(4, 13), At(4, 15)), r.Blocks.Single());
+    }
+
+    [Fact]
+    public void A_day_never_takes_more_than_its_available_hours()
+    {
+        var days = new List<PlannerDay> { Day(5, 3m) };
+        var r = PlannerRules.PlanWeek(new[] { new PlanTask(1, "Big job", null, 6m) }, days, None, At(5, 7));
+        Assert.Equal(3m, r.Blocks.Sum(b => PlannerRules.Hours(b.Start, b.End)));
+        Assert.Equal(3m, r.Unplaced.Single().Hours);
+        Assert.Empty(r.Shortfalls);   // no due date, so nothing is "short", it just doesn't fit
+    }
+
+    [Fact]
+    public void Work_that_will_not_fit_comes_back_unplaced_and_overdue_tasks_are_not_short()
+    {
+        var days = new List<PlannerDay> { Day(6) };   // Friday only
+        var tasks = new[] { new PlanTask(1, "Late one", At(2, 0), 5m), new PlanTask(2, "Next week", At(10, 0), 4m) };
+        var r = PlannerRules.PlanWeek(tasks, days, None, At(6, 7));
+        Assert.Equal(5m, r.Blocks.Where(b => b.TaskId == 1).Sum(b => PlannerRules.Hours(b.Start, b.End)));
+        Assert.Equal(2.5m, r.Blocks.Where(b => b.TaskId == 2).Sum(b => PlannerRules.Hours(b.Start, b.End)));
+        Assert.Equal(1.5m, r.Unplaced.Single(u => u.TaskId == 2).Hours);
+        Assert.DoesNotContain(r.Shortfalls, s => s.TaskId == 1);
+        Assert.Contains(r.Shortfalls, s => s.TaskId == 2 && s.Hours == 1.5m);
+    }
+
+    [Fact]
+    public void Hours_round_up_to_the_half_hour_and_zero_hours_are_skipped()
+    {
+        var r = PlannerRules.PlanWeek(new[] { new PlanTask(1, "Quick", null, 0.25m), new PlanTask(2, "None", null, 0m) }, Week(), None, At(2, 7));
+        Assert.Equal(new PlanBlock(1, At(2, 8), At(2, 8, 30)), r.Blocks.Single());
+    }
+
+    [Fact]
+    public void Carry_over_plans_next_week_from_its_monday()
+    {
+        var nextWeek = Enumerable.Range(9, 5).Select(d => Day(d)).ToList();
+        var r = PlannerRules.PlanWeek(new[] { new PlanTask(1, "Leftover", null, 2m) }, nextWeek, None, At(9, 8));
+        Assert.Equal(new PlanBlock(1, At(9, 8), At(9, 10)), r.Blocks.Single());
+    }
+}

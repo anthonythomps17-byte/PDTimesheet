@@ -102,4 +102,84 @@ public static class PlannerRules
         end = FloorSlot(end);
         return end > start ? end : null;
     }
+
+    // ── Plan my week from now ────────────────────────────────────────────────
+
+    // A day's free time from `from` on (the next half hour after now): working hours less time off
+    // and blocks already there
+    public static List<(DateTime Start, DateTime End)> FreeTime(PlannerDay day, IEnumerable<(DateTime Start, DateTime End)> taken, DateTime from)
+    {
+        var free = new List<(DateTime Start, DateTime End)>();
+        if (!day.Working || day.Date < from.Date) return free;
+        var cursor = day.Date == from.Date && CeilSlot(from) > day.Opens ? CeilSlot(from) : day.Opens;
+        var busy = day.Off.Select(o => (o.Start, o.End)).Concat(taken.Where(t => t.Start.Date == day.Date)).OrderBy(b => b.Start);
+        foreach (var (start, end) in busy)
+        {
+            if (cursor >= day.Closes) break;
+            if (end <= cursor) continue;
+            if (start > cursor) free.Add((cursor, start < day.Closes ? start : day.Closes));
+            if (end > cursor) cursor = end;
+        }
+        if (cursor < day.Closes) free.Add((cursor, day.Closes));
+        return free;
+    }
+
+    // Fills free time with each task's hours to plan: earliest due first (then smallest), on or before
+    // its due date first, in blocks of up to 4h, never past a day's available hours. Work that only fits
+    // after its due date is still placed but reported as short; work that doesn't fit at all comes back
+    // as unplaced. Tasks overdue before the plan starts aren't reported short: they're already late.
+    public static PlanResult PlanWeek(IEnumerable<PlanTask> tasks, IReadOnlyList<PlannerDay> days,
+        IEnumerable<(DateTime Start, DateTime End)> taken, DateTime from)
+    {
+        var takenList = taken.ToList();
+        var ordered = days.OrderBy(d => d.Date).ToList();
+        var free = ordered.ToDictionary(d => d.Date, d => FreeTime(d, takenList, from));
+        var room = ordered.ToDictionary(d => d.Date,
+            d => Math.Max(0, d.AvailableHours - takenList.Where(t => t.Start.Date == d.Date).Sum(t => Hours(t.Start, t.End))));
+        var result = new PlanResult(new(), new(), new());
+
+        foreach (var t in tasks.Where(t => t.Hours > 0).OrderBy(t => t.Due ?? DateTime.MaxValue).ThenBy(t => t.Hours).ThenBy(t => t.TaskId))
+        {
+            var left = Math.Ceiling(t.Hours * 2) / 2;
+            foreach (var beforeDue in new[] { true, false })
+            {
+                foreach (var d in ordered)
+                {
+                    if (left <= 0) break;
+                    if ((t.Due == null || d.Date <= t.Due.Value.Date) != beforeDue) continue;
+                    var list = free[d.Date];
+                    var i = 0;
+                    while (i < list.Count && left > 0)
+                    {
+                        var (s, e) = list[i];
+                        var len = Math.Floor(Math.Min(Math.Min(left, MaxDefaultHours), Math.Min(Hours(s, e), room[d.Date])) * 2) / 2;
+                        if (len < 0.5m)
+                        {
+                            if (room[d.Date] < 0.5m) break;
+                            i++;
+                            continue;
+                        }
+                        var end = s.AddMinutes((double)(len * 60));
+                        result.Blocks.Add(new PlanBlock(t.TaskId, s, end));
+                        left -= len;
+                        room[d.Date] -= len;
+                        if (end >= e) list.RemoveAt(i); else list[i] = (end, e);
+                    }
+                }
+                if (beforeDue && left > 0 && t.Due != null && t.Due.Value.Date >= from.Date)
+                    result.Shortfalls.Add(new PlanShortfall(t.TaskId, t.Title, left, t.Due.Value.Date));
+            }
+            if (left > 0) result.Unplaced.Add(new PlanUnplaced(t.TaskId, t.Title, left));
+        }
+        return result;
+    }
+
+    // "Weekly report: 2h short before Fri 6 Nov"
+    public static string ShortfallText(PlanShortfall s) => $"{s.Title}: {s.Hours:0.##}h short before {s.Due.ToString("ddd d MMM", Uk)}";
 }
+
+public record PlanTask(int TaskId, string Title, DateTime? Due, decimal Hours);
+public record PlanBlock(int TaskId, DateTime Start, DateTime End);
+public record PlanShortfall(int TaskId, string Title, decimal Hours, DateTime Due);
+public record PlanUnplaced(int TaskId, string Title, decimal Hours);
+public record PlanResult(List<PlanBlock> Blocks, List<PlanShortfall> Shortfalls, List<PlanUnplaced> Unplaced);

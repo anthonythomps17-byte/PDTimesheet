@@ -80,6 +80,7 @@ function plRender() {
         <button type="button" class="secondary-btn" data-pl-week="0" ${thisWeek ? "disabled" : ""}>This week</button>
         <button type="button" class="secondary-btn" data-pl-week="1" aria-label="Next week">→</button>
         <strong>${weekLabel}</strong>
+        ${plState.proposal ? "" : `<button type="button" class="primary-btn pl-planbtn" data-pl-plan="fill" title="Fill your free time from now with tasks that have hours left, earliest due first">Plan my week</button>`}
       </div>
       <span class="md-muted pl-help">${plState.selected ? `Tap a free slot to plan <strong>${mdEsc(d.tray.find(t => t.taskId === plState.selected)?.title || "the task")}</strong> · <a href="#" data-pl-unselect>cancel</a>`
         : "Drag a task onto the week, or tap it then tap a slot. Drag a block to move it; drag its bottom edge to change its length."}</span>
@@ -99,7 +100,9 @@ function plRender() {
       const top = (plTime(o.start) - open) / PL_SLOT * slotH, h = (plTime(o.end) - plTime(o.start)) / PL_SLOT * slotH;
       return `<div class="pl-off pl-off-${o.kind}" style="top:${top}px;height:${h}px" title="${mdEsc(o.label)}"><span>${mdEsc(o.label)}</span></div>`;
     }).join("");
-    const blocks = d.blocks.filter(b => plDate(b.start) === day.date).map(b => plBlockHtml(b, open, slotH)).join("");
+    const moving = new Set(plState.proposal?.removeIds || []);
+    const blocks = d.blocks.filter(b => plDate(b.start) === day.date).map(b => plBlockHtml(b, open, slotH, moving.has(b.id))).join("")
+      + (plState.proposal?.blocks || []).filter(b => plDate(b.start) === day.date).map(b => plProposedHtml(b, open, slotH)).join("");
     const dueMark = day.dueCount ? `<span class="pl-due" title="${day.dueCount} task${day.dueCount === 1 ? "" : "s"} due">● ${day.dueCount} due</span>` : "";
     return `
       <div class="pl-day ${day.date === today ? "pl-today" : ""}">
@@ -136,6 +139,8 @@ function plRender() {
 
   plState.host.innerHTML = `
     ${head}
+    ${plCatchUpBanner(d)}
+    ${plProposalBanner()}
     <div class="pl-wrap">
       ${tray}
       <div class="pl-main">
@@ -158,13 +163,13 @@ function plCapDot(day) {
   return ` <span class="pl-dot pl-dot-${pct > 100 ? "red" : pct > 90 ? "amber" : "ok"}"></span>`;
 }
 
-function plBlockHtml(b, open, slotH) {
+function plBlockHtml(b, open, slotH, moving = false) {
   const top = (plTime(b.start) - open) / PL_SLOT * slotH;
   const h = (plTime(b.end) - plTime(b.start)) / PL_SLOT * slotH;
   const logged = b.status === "Logged";
   const missed = !logged && b.past && b.taskStatus !== "Done";
   const done = b.taskStatus === "Done";
-  const cls = ["pl-block", logged ? "pl-logged" : "", missed ? "pl-missed" : "", done ? "pl-done" : "", b.afterDue ? "pl-afterdue" : ""].join(" ");
+  const cls = ["pl-block", moving ? "pl-moving" : "", logged ? "pl-logged" : "", missed ? "pl-missed" : "", done ? "pl-done" : "", b.afterDue ? "pl-afterdue" : ""].join(" ");
   const tip = `${b.title}\n${b.forName ? b.forName + "\n" : ""}${b.start.slice(11)}–${b.end.slice(11)} (${mdHours(b.hours)})${b.afterDue ? `\nAfter its due date (${mdUk(b.dueDate)})` : ""}`;
   return `
     <div class="${cls}" data-pl-block="${b.id}" style="top:${top}px;height:${h}px;--c:${plColour(b)}" title="${mdEsc(tip)}" tabindex="0" role="button">
@@ -332,10 +337,19 @@ function plBind(host) {
   let drag = null;   // a block being moved or resized
 
   host.addEventListener("click", async e => {
+    const el = e.target.closest("[data-pl-plan], [data-pl-proposal], [data-pl-catchup]");
+    if (!el) return;
+    if (el.dataset.plPlan) await plPropose(el.dataset.plPlan);
+    else if (el.dataset.plProposal) await plProposalClick(el.dataset.plProposal);
+    else if (el.dataset.plCatchup) await plCatchUpClick(el.dataset.plCatchup, plState.data);
+  });
+
+  host.addEventListener("click", async e => {
     const el = e.target.closest("[data-pl-week], [data-pl-day], [data-pl-item], [data-pl-unselect]");
     if (el?.dataset.plWeek !== undefined) {
       const step = Number(el.dataset.plWeek);
       plState.start = step === 0 ? null : plAddDays(plState.start, step * 7);
+      plState.proposal = null;
       plState.dayPicked = false;
       await plLoad();
       return;
@@ -465,11 +479,13 @@ async function plannerToday(host) {
         ${day ? `<span class="md-muted">${mdHours(day.plannedHours)} planned of ${mdHours(day.availableHours)}</span>` : `<span class="md-muted">Not a working day</span>`}
         <button type="button" class="secondary-btn" data-pl-goto-week>Plan the week →</button>
       </div>
+      ${plCatchUpBanner(d)}
       ${blocks.length ? `<ul class="pl-todaylist">${rows.join("")}</ul>` : `<p class="md-muted">Nothing planned for today. Drag tasks onto the week to plan them.</p>`}
     </section>`;
   host.onclick = e => {
     const el = e.target.closest("button");
     if (!el) return;
+    if (el.dataset.plCatchup) { plCatchUpClick(el.dataset.plCatchup, d); return; }
     if (el.dataset.plTodayOpen) mdOpenTask(Number(el.dataset.plTodayOpen));
     else if (el.dataset.plTodayLog) plAskLog(d.blocks.find(b => b.id === Number(el.dataset.plTodayLog)), d.now);
     else if (el.dataset.plGotoWeek !== undefined) myWorkTab("week");
@@ -485,4 +501,182 @@ async function plAfterChange() {
   if (mdState.data) await mdRefresh(); else await plLoad();
   const today = document.getElementById("plTodayHost");
   if (today && !document.getElementById("mdTodayArea")?.hidden) await plannerToday(today);
+}
+
+// ── Missed blocks: the catch-up prompt ──────────────────────────────────────
+// Blocks that ended without being logged. "Remind me later" hides the prompt until the next
+// sign-in (or until another block is missed); the blocks stay marked Not logged on the grid.
+
+function plCatchUpBanner(d) {
+  const missed = d?.catchUp || [];
+  let later = false;
+  try { later = sessionStorage.getItem("pl_catchup_later") === String(missed.length); } catch { /* private mode */ }
+  if (!missed.length || later) return "";
+  const days = [...new Set(missed.map(b => plDate(b.start)))].map(x => new Date(`${x}T00:00:00`).toLocaleDateString("en-GB", { weekday: "short" }));
+  return `
+    <div class="pl-catchup" role="status">
+      <span><strong>${missed.length} block${missed.length === 1 ? "" : "s"}</strong> from ${days.join(", ")} ${missed.length === 1 ? "wasn't" : "weren't"} logged.</span>
+      <button type="button" class="primary-btn" data-pl-catchup="review">Catch up</button>
+      <button type="button" class="secondary-btn" data-pl-catchup="later">Remind me later</button>
+    </div>`;
+}
+
+async function plCatchUpClick(action, d) {
+  if (action === "later") {
+    try { sessionStorage.setItem("pl_catchup_later", String(d.catchUp.length)); } catch { /* private mode */ }
+    document.querySelectorAll(".pl-catchup").forEach(el => el.remove());
+    return;
+  }
+  plCatchUpModal(d.catchUp.slice());
+}
+
+function plCatchUpModal(missed) {
+  const workTypes = mdState.lookups?.nonProjectWorkTypes || ["Admin", "Training", "Reporting", "Other"];
+  const row = b => {
+    const left = b.remainingHours ?? (b.estHours != null ? Math.max(0, b.estHours - (b.taskLoggedHours || 0)) : null);
+    const half = Math.max(0.25, Math.round(b.hours * 2) / 4);
+    return `
+    <div class="pl-cu-row" data-cu="${b.id}">
+      <div class="pl-cu-what"><strong>${mdEsc(b.title)}</strong>
+        <span class="md-muted">${plDayText(plDate(b.start))} ${b.start.slice(11)}–${b.end.slice(11)} · ${mdHours(b.hours)}${b.forName ? ` · ${mdEsc(b.forName)}` : ""}</span></div>
+      <div class="pl-cu-btns">
+        <button type="button" class="primary-btn" data-cu-act="did">Did it</button>
+        <button type="button" class="secondary-btn" data-cu-act="partly">Partly</button>
+        <button type="button" class="secondary-btn" data-cu-act="didnt">Didn't</button>
+        <button type="button" class="secondary-btn" data-cu-act="taskdone" title="Log this block's hours and mark the task done">Task done</button>
+      </div>
+      <form class="pl-cu-partly hidden" data-cu-partly>
+        <label>Hours done<input type="number" name="hours" min="0.25" max="15" step="0.25" value="${half}" required /></label>
+        <label>How much is left?<input type="number" name="remainingHours" min="0" max="999" step="0.25" value="${left != null ? Math.max(0, left - half) : ""}" placeholder="hours" /></label>
+        <button type="submit" class="primary-btn">Log it</button>
+      </form>
+      ${b.needsWorkType ? `<label class="pl-cu-wt">Log as <select name="workType">${workTypes.map(w => `<option ${w === "Other" ? "selected" : ""}>${w}</option>`).join("")}</select></label>` : ""}
+      <div class="pl-cu-msg form-message"></div>
+    </div>`;
+  };
+  const m = mdModal(`
+    <h3>Catch up on missed blocks</h3>
+    <p class="md-muted">These ended without any time logged. "Didn't" puts the time back on your list to plan; "Partly" logs what you did and asks what's left.</p>
+    <div class="pl-cu-list">${missed.map(row).join("")}</div>
+    <div class="md-actions"><button type="button" class="secondary-btn" data-md-modal-close>Done for now</button></div>`);
+  m.querySelector(".md-modal").classList.add("md-modal-wide");
+  let changed = false;
+  const close = async () => { mdCloseModal(); if (changed) await plAfterChange(); };
+  m.querySelector("[data-md-modal-close]").addEventListener("click", close);
+  m.addEventListener("click", e => { if (e.target === m && changed) plAfterChange(); });
+  const answer = async (rowEl, body) => {
+    const b = missed.find(x => x.id === Number(rowEl.dataset.cu));
+    const wt = rowEl.querySelector("select[name=workType]")?.value || null;
+    rowEl.querySelectorAll("button").forEach(x => { x.disabled = true; });
+    try {
+      const res = await apiRequest(`/api/planner/blocks/${b.id}/resolve`, { method: "POST", body: JSON.stringify({ ...body, workType: wt }) });
+      changed = true;
+      rowEl.innerHTML = `<div class="pl-cu-done">✓ ${mdEsc(b.title)}: ${mdEsc(res.message)}</div>`;
+      if (!m.querySelector("[data-cu-act]")) setTimeout(close, 900);
+    } catch (err) {
+      rowEl.querySelector(".pl-cu-msg").textContent = err.message;
+      rowEl.querySelectorAll("button").forEach(x => { x.disabled = false; });
+    }
+  };
+  m.addEventListener("click", async e => {
+    const btn = e.target.closest("[data-cu-act]");
+    if (!btn) return;
+    const rowEl = btn.closest("[data-cu]");
+    if (btn.dataset.cuAct === "partly") { rowEl.querySelector("[data-cu-partly]").classList.toggle("hidden"); rowEl.querySelector("[name=hours]").focus(); return; }
+    const b = missed.find(x => x.id === Number(rowEl.dataset.cu));
+    await answer(rowEl, { outcome: btn.dataset.cuAct, hours: btn.dataset.cuAct === "didnt" ? null : b.hours });
+  });
+  m.addEventListener("submit", async e => {
+    const f = e.target.closest("[data-cu-partly]");
+    if (!f) return;
+    e.preventDefault();
+    await answer(f.closest("[data-cu]"), { outcome: "partly", hours: Number(f.hours.value), remainingHours: f.remainingHours.value === "" ? null : Number(f.remainingHours.value) });
+  });
+}
+
+// ── Plan my week from now ────────────────────────────────────────────────────
+// A proposal drawn as dashed blocks; nothing is saved until Accept. Blocks placed by hand never
+// move; "Replan everything" also moves the blocks the last plan made. Work that won't fit is
+// listed, with a way to carry it into next week.
+
+async function plPropose(mode) {
+  try {
+    plState.proposal = await apiRequest("/api/planner/plan", { method: "POST", body: JSON.stringify({ start: plState.start, mode }) });
+    if (!plState.proposal.blocks.length && !plState.proposal.removeIds.length) {
+      const why = plState.proposal.unplaced.length ? "Nothing fits in the time left this week." : "Everything with hours left is already planned.";
+      plState.proposal = null;
+      showToast(why, "info");
+    }
+    plRender();
+  } catch (e) { showToast(e.message, "error"); }
+}
+
+function plProposedHtml(b, open, slotH) {
+  const top = (plTime(b.start) - open) / PL_SLOT * slotH;
+  const h = (plTime(b.end) - plTime(b.start)) / PL_SLOT * slotH;
+  return `
+    <div class="pl-block pl-proposed ${b.afterDue ? "pl-afterdue" : ""}" style="top:${top}px;height:${h}px;--c:${plColour(b)}" title="Proposed: ${mdEsc(b.title)}">
+      <div class="pl-block-title">${mdEsc(b.title)}</div>
+      <div class="pl-block-meta">${b.start.slice(11)}–${b.end.slice(11)} · proposed</div>
+    </div>`;
+}
+
+function plProposalBanner() {
+  const p = plState.proposal;
+  if (!p) return "";
+  const unplacedHours = p.unplaced.reduce((s, u) => s + u.hours, 0);
+  return `
+    <div class="pl-proposal">
+      <div><strong>Proposed: ${p.blocks.length} block${p.blocks.length === 1 ? "" : "s"}, ${mdHours(p.hours)}</strong>
+        from ${plDayText(plDate(p.from))} ${p.from.slice(11)}${p.removeIds.length ? `, moving ${p.removeIds.length} from the last plan` : ""}.
+        Your own blocks stay where they are.</div>
+      ${p.shortfalls.length ? `<ul class="pl-short">${p.shortfalls.map(s => `<li>⚠ ${mdEsc(s)}</li>`).join("")}</ul>` : ""}
+      ${p.unplaced.length ? `<div class="md-muted">Won't fit this week: ${p.unplaced.map(u => `${mdEsc(u.title)} (${mdHours(u.hours)})`).join(", ")}.</div>` : ""}
+      ${p.noEstimate ? `<div class="md-muted">${p.noEstimate} task${p.noEstimate === 1 ? " has" : "s have"} no estimate, so ${p.noEstimate === 1 ? "it isn't" : "they aren't"} planned: drag ${p.noEstimate === 1 ? "it" : "them"} in yourself.</div>` : ""}
+      <div class="pl-proposal-btns">
+        <button type="button" class="primary-btn" data-pl-proposal="accept">Accept</button>
+        <button type="button" class="secondary-btn" data-pl-proposal="discard">Discard</button>
+        ${p.replan ? "" : `<button type="button" class="secondary-btn" data-pl-proposal="replan" title="Also move the blocks Plan my week made before (never the ones you placed)">Replan everything</button>`}
+        ${p.unplaced.length ? `<button type="button" class="secondary-btn" data-pl-proposal="carry">Carry ${mdHours(unplacedHours)} over to next week</button>` : ""}
+      </div>
+    </div>`;
+}
+
+async function plProposalClick(action) {
+  const p = plState.proposal;
+  if (action === "discard") { plState.proposal = null; plRender(); return; }
+  if (action === "replan") { await plPropose("replan"); return; }
+  if (action === "carry") {
+    // Keep this week's plan: accept it first, then plan the rest from next Monday
+    if (p.blocks.length && !await plAccept(false)) return;
+    plState.start = plAddDays(plState.start, 7);
+    plState.proposal = null;
+    await plLoad();
+    await plPropose("fill");
+    return;
+  }
+  if (action === "accept") await plAccept(true);
+}
+
+async function plAccept(undoToast) {
+  const p = plState.proposal;
+  try {
+    const res = await apiRequest("/api/planner/plan/accept", {
+      method: "POST",
+      body: JSON.stringify({ blocks: p.blocks.map(b => ({ taskId: b.taskId, start: b.start, end: b.end })), removeIds: p.removeIds })
+    });
+    plState.proposal = null;
+    await plAfterChange();
+    if (undoToast) plUndoToast(res.message, async () => {
+      for (const id of res.ids) await apiRequest(`/api/planner/blocks/${id}`, { method: "DELETE" });
+      for (const r of res.removed) await apiRequest("/api/planner/blocks", { method: "POST", body: JSON.stringify(r) });
+    });
+    else showToast(res.message, "success");
+    return true;
+  } catch (e) {
+    showToast(e.message, "error");
+    plState.proposal = null;
+    await plLoad();
+    return false;
+  }
 }
