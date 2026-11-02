@@ -722,6 +722,7 @@ function mdTaskHtml() {
       ${t.canEdit ? `<div class="md-wide md-actions">
         <button type="submit" class="primary-btn">Save changes</button>
         ${isOpen ? `<button type="button" class="secondary-btn" data-md-cancel="${t.id}">Cancel task</button>` : ""}
+        ${isOpen && mine && hasFeature("Planner") ? `<button type="button" class="secondary-btn" data-md-planit="${t.id}" title="Open the week with this task picked">Plan it</button>` : ""}
       </div>` : ""}
     </form>
     <div class="md-muted md-created">Added ${mdWhen(t.createdAt)}${t.createdByName ? ` by ${mdEsc(t.createdByName)}` : ""}.</div>`;
@@ -1064,6 +1065,7 @@ async function mdRefresh() {
   try {
     mdState.data = await apiRequest("/api/tasks/my");
     if (mdState.openId) await mdLoadDetail(mdState.openId);
+    if (document.getElementById("plannerHost")?.hidden === false) plLoad();   // the Week tray follows the task list
     if (mdState.view === "assigned") { await mdLoadAssigned(); return; }
     mdRender();
   } catch (e) {
@@ -1209,6 +1211,7 @@ function mdBind() {
     const el = e.target.closest("button, a[data-md-close]");
     if (!el) return;
 
+    if (el.dataset.mdPlanit) { const id = Number(el.dataset.mdPlanit); mdCloseTask(); await myWorkTab("week", id); return; }
     if (el.dataset.mdTab) {
       mdState.tab = el.dataset.mdTab;
       document.querySelectorAll("#mdTaskModal [data-md-tab]").forEach(b => {
@@ -1408,6 +1411,10 @@ const myDayModule = {
 
     if (!host.querySelector("#mdQuickForm")) {
       host.innerHTML = `
+        <nav id="mwTabs" class="mw-tabs hidden" role="tablist" aria-label="My Work">
+          <button type="button" role="tab" data-mw-tab="today">Today</button>
+          <button type="button" role="tab" data-mw-tab="week">Week</button>
+        </nav>
         <section class="card md-quick">
           <form id="mdQuickForm" class="md-quick-row" autocomplete="off">
             <input id="mdQuickInput" maxlength="300" placeholder="Add a task… e.g. Check coater tension #coating @fri ~2h" aria-label="Quick add a task" />
@@ -1430,10 +1437,18 @@ const myDayModule = {
             <div class="md-wide md-actions"><button type="submit" class="primary-btn">Add task</button><button type="button" class="secondary-btn" data-md-full-cancel>Cancel</button></div>
           </form>
         </section>
-        <div id="myDayTabs" class="md-tabs"></div>
-        <div id="myDaySummary" class="md-summary"></div>
-        <div id="myDayToolbar" class="md-toolbar"></div>
-        <div id="myDayLists"><div class="card md-muted">Loading your tasks…</div></div>`;
+        <div id="mdTodayArea">
+          <div id="plTodayHost"></div>
+          <div id="myDayTabs" class="md-tabs"></div>
+          <div id="myDaySummary" class="md-summary"></div>
+          <div id="myDayToolbar" class="md-toolbar"></div>
+          <div id="myDayLists"><div class="card md-muted">Loading your tasks…</div></div>
+        </div>
+        <div id="plannerHost" hidden></div>`;
+      host.querySelector("#mwTabs").addEventListener("click", e => {
+        const tab = e.target.closest("[data-mw-tab]")?.dataset.mwTab;
+        if (tab) myWorkTab(tab);
+      });
       mdBind();
       mdBindDrop();
       mdLoadLayout();
@@ -1446,7 +1461,7 @@ const myDayModule = {
         apiRequest("/api/tasks/my")
       ]);
     } catch (e) {
-      document.getElementById("myDayLists").innerHTML = `<div class="card"><h3>My Day failed to load</h3><p>${mdEsc(e.message)}</p></div>`;
+      document.getElementById("myDayLists").innerHTML = `<div class="card"><h3>My Work failed to load</h3><p>${mdEsc(e.message)}</p></div>`;
       return;
     }
 
@@ -1468,7 +1483,28 @@ const myDayModule = {
     else if (mdState.view === "repeats") await mdLoadRepeats();
     else mdRender();
     if (mdState.openId) await mdLoadDetail(mdState.openId);
+    await myWorkTab(location.hash.startsWith("#myDay/week") ? "week" : "today", null, true);
   }
 };
+
+// My Work: Today (the task list, with today's planned blocks on top) and, with the Planner flag,
+// Week. The tab is in the address (#myDay, #myDay/week) so it can be bookmarked. highlight:
+// a task to point out in the Week tray ("Plan it").
+async function myWorkTab(tab, highlight = null, fromLoad = false) {
+  const planner = hasFeature("Planner");
+  if (!planner) tab = "today";
+  document.getElementById("mwTabs")?.classList.toggle("hidden", !planner);
+  document.querySelectorAll("[data-mw-tab]").forEach(b => {
+    b.classList.toggle("active", b.dataset.mwTab === tab);
+    b.setAttribute("aria-selected", String(b.dataset.mwTab === tab));
+  });
+  document.getElementById("mdTodayArea").hidden = tab !== "today";
+  document.getElementById("plannerHost").hidden = tab !== "week";
+  const hash = tab === "week" ? "#myDay/week" : "#myDay";
+  if (location.hash !== hash && (!fromLoad || location.hash.startsWith("#myDay"))) history.replaceState(null, "", hash);
+  if (tab === "week") await plannerWeek(document.getElementById("plannerHost"), { highlight });
+  else if (planner) await plannerToday(document.getElementById("plTodayHost"));
+  else document.getElementById("plTodayHost").innerHTML = "";
+}
 
 window.myDayModule = myDayModule;

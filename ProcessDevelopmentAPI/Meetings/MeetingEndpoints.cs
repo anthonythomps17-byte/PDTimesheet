@@ -202,7 +202,7 @@ public static class MeetingEndpoints
                 if (status == task.Status && status != TaskCodes.Blocked) return (null, "No change.");
                 Note($"Status: {TaskCodes.StatusText(task.Status)} → {TaskCodes.StatusText(status)}{(status == TaskCodes.Blocked ? $" ({reason})" : "")}{at}", true);
                 task.CompletedAt = status == TaskCodes.Done ? (task.Status == TaskCodes.Done ? task.CompletedAt : DateTime.UtcNow) : null;
-                if (status == TaskCodes.Done) TaskOps.NothingLeft(task);
+                if (status == TaskCodes.Done) { TaskOps.NothingLeft(task); PlannerOps.FreeFuture(db, task.Id); }
                 task.Status = status;
                 task.BlockedReason = status == TaskCodes.Blocked ? reason : null;
                 message = status == TaskCodes.Done ? "Action closed." : $"Action is now {TaskCodes.StatusText(status).ToLowerInvariant()}.";
@@ -436,7 +436,7 @@ public static class MeetingEndpoints
                 db.TaskComments.Add(new TaskComment { TaskId = task.Id, UserId = me, IsSystem = true, CreatedAt = DateTime.UtcNow,
                     Text = $"Status: {TaskCodes.StatusText(task.Status)} → {TaskCodes.StatusText(status)}" });
                 task.CompletedAt = status == TaskCodes.Done ? (task.Status == TaskCodes.Done ? task.CompletedAt : DateTime.UtcNow) : null;
-                if (status == TaskCodes.Done) TaskOps.NothingLeft(task);
+                if (status == TaskCodes.Done) { TaskOps.NothingLeft(task); PlannerOps.FreeFuture(db, task.Id); }
                 task.BlockedReason = null;
                 task.Status = status;
             }

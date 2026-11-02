@@ -1,0 +1,336 @@
+using System.Globalization;
+using System.Security.Claims;
+using Microsoft.EntityFrameworkCore;
+
+// ============================================================
+// WEEK PLANNER (/api/planner/...) — My Work › Week. Tasks are planned into the working week as
+// blocks (projects.TaskSchedules, see add_phase6_planner.sql); one task can have several. The
+// week's shape comes from the person's working pattern, bank holidays and booked holidays.
+// Gated by the Planner flag (on top of MyTasks). Times are UK local, like meeting times.
+// ============================================================
+
+public class TaskSchedule
+{
+    public int      Id          { get; set; }
+    public int      TaskId      { get; set; }
+    public int      UserId      { get; set; }
+    public DateTime Start       { get; set; }
+    public DateTime End         { get; set; }
+    public string   Uid         { get; set; } = Guid.NewGuid().ToString("N");   // never changes: Outlook updates, not duplicates
+    public int      Sequence    { get; set; }                                     // goes up on every change
+    public string   Status      { get; set; } = PlannerCodes.Planned;
+    public decimal? LoggedHours { get; set; }
+    public bool     Pinned      { get; set; } = true;                             // placed by hand
+    public DateTime CreatedAt   { get; set; } = DateTime.UtcNow;
+    public DateTime UpdatedAt   { get; set; } = DateTime.UtcNow;
+}
+
+public class CalendarFeedKey
+{
+    public int       UserId        { get; set; }
+    public string    KeyHash       { get; set; } = "";
+    public DateTime  CreatedAt     { get; set; } = DateTime.UtcNow;
+    public DateTime? LastFetchedAt { get; set; }
+    public bool      Revoked       { get; set; }
+}
+
+public class CalendarBusy
+{
+    public int      Id            { get; set; }
+    public int      UserId        { get; set; }
+    public DateTime Start         { get; set; }
+    public DateTime End           { get; set; }
+    public string   Label         { get; set; } = "Meeting";
+    public string   Source        { get; set; } = "";
+    public string?  ImportBatchId { get; set; }
+    public DateTime CreatedAt     { get; set; } = DateTime.UtcNow;
+}
+
+public class PlannerBlockRequest
+{
+    public int?      TaskId { get; set; }
+    public DateTime? Start  { get; set; }
+    public DateTime? End    { get; set; }   // leave out on a new block for its default length
+}
+
+public static class PlannerModel
+{
+    public static void Configure(ModelBuilder mb)
+    {
+        mb.Entity<TaskSchedule>(e =>
+        {
+            e.ToTable("TaskSchedules", "projects");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Start).HasColumnType("datetime2(0)");
+            e.Property(x => x.End).HasColumnType("datetime2(0)");
+            e.Property(x => x.Uid).HasMaxLength(100).IsRequired();
+            e.Property(x => x.Status).HasMaxLength(20).IsRequired();
+            e.Property(x => x.LoggedHours).HasColumnType("decimal(5,2)");
+            e.HasIndex(x => new { x.UserId, x.Start });
+            e.HasIndex(x => x.TaskId);
+        });
+        mb.Entity<CalendarFeedKey>(e =>
+        {
+            e.ToTable("CalendarFeedKeys", "projects");
+            e.HasKey(x => x.UserId);
+            e.Property(x => x.KeyHash).HasMaxLength(100).IsRequired();
+        });
+        mb.Entity<CalendarBusy>(e =>
+        {
+            e.ToTable("CalendarBusy", "projects");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Start).HasColumnType("datetime2(0)");
+            e.Property(x => x.End).HasColumnType("datetime2(0)");
+            e.Property(x => x.Label).HasMaxLength(200).IsRequired();
+            e.Property(x => x.Source).HasMaxLength(20).IsRequired();
+            e.Property(x => x.ImportBatchId).HasMaxLength(50);
+        });
+    }
+}
+
+public static class PlannerOps
+{
+    static readonly CultureInfo Uk = CultureInfo.GetCultureInfo("en-GB");
+    public static string Local(DateTime d) => d.ToString("yyyy-MM-ddTHH:mm", CultureInfo.InvariantCulture);
+    static string Ymd(DateTime d) => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    static TimeSpan Time(IConfiguration config, string key, string fallback) =>
+        TimeSpan.TryParse(config[$"Planner:{key}"], CultureInfo.InvariantCulture, out var t) ? t : TimeSpan.Parse(fallback, CultureInfo.InvariantCulture);
+
+    static bool WorksOn(WorkingPattern? p, DayOfWeek d) => p == null ? d is not (DayOfWeek.Saturday or DayOfWeek.Sunday) : d switch
+    {
+        DayOfWeek.Monday => p.Monday, DayOfWeek.Tuesday => p.Tuesday, DayOfWeek.Wednesday => p.Wednesday,
+        DayOfWeek.Thursday => p.Thursday, DayOfWeek.Friday => p.Friday, DayOfWeek.Saturday => p.Saturday, _ => p.Sunday
+    };
+
+    // The person's working days in the week starting monday (Mon–Fri, or Mon–Thu on the 4-day
+    // pattern), each with its time off and the hours it leaves to plan
+    public static async Task<List<PlannerDay>> Week(AppDbContext db, IConfiguration config, int userId, DateTime monday)
+    {
+        monday = PlannerRules.Monday(monday);
+        var sunday = monday.AddDays(6);
+        var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.UserId == userId);
+        WorkingPattern? pattern = null;
+        if (user?.WorkingPatternId != null)
+            pattern = await db.WorkingPatterns.AsNoTracking().FirstOrDefaultAsync(w => w.WorkingPatternId == user.WorkingPatternId && w.IsActive);
+        pattern ??= await db.WorkingPatterns.AsNoTracking().FirstOrDefaultAsync(w => w.IsDefault && w.IsActive);
+
+        var dates = Enumerable.Range(0, 7).Select(i => monday.AddDays(i)).Where(d => WorksOn(pattern, d.DayOfWeek)).ToList();
+        var dailyHours = dates.Count == 0 ? 0 : (pattern?.WeeklyHours ?? 37.5m) / dates.Count;
+        var bank = await db.BankHolidays.AsNoTracking().Where(b => b.HolidayDate >= monday && b.HolidayDate <= sunday).ToListAsync();
+        var holidays = await db.HolidayRequests.AsNoTracking()
+            .Where(h => h.UserId == userId && h.Status == "Booked" && h.StartDate <= sunday && h.EndDate >= monday).ToListAsync();
+
+        var (start, end, lunchStart, lunchEnd) = (Time(config, "DayStart", "08:00"), Time(config, "DayEnd", "16:30"),
+            Time(config, "LunchStart", "12:30"), Time(config, "LunchEnd", "13:00"));
+        return dates.Select(d =>
+        {
+            var hol = holidays.FirstOrDefault(h => h.StartDate.Date <= d && h.EndDate.Date >= d);
+            return PlannerRules.Day(d, start, end, lunchStart, lunchEnd, true, dailyHours,
+                bank.FirstOrDefault(b => b.HolidayDate.Date == d)?.HolidayName, hol != null, hol?.IsHalfDay ?? false);
+        }).ToList();
+    }
+
+    // The day a block is on, or a non-working day
+    static async Task<PlannerDay> DayOf(AppDbContext db, IConfiguration config, int userId, DateTime date) =>
+        (await Week(db, config, userId, date)).FirstOrDefault(d => d.Date == date.Date)
+        ?? new PlannerDay(date.Date, TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero, false, 0, new List<PlannerOff>());
+
+    // The person's other blocks on a day (planned or logged)
+    static async Task<List<(DateTime Start, DateTime End)>> Others(AppDbContext db, int userId, DateTime date, int? except) =>
+        (await db.TaskSchedules.AsNoTracking()
+            .Where(b => b.UserId == userId && b.Start >= date.Date && b.Start < date.Date.AddDays(1) && b.Id != (except ?? 0) && b.Status != PlannerCodes.Returned)
+            .Select(b => new { b.Start, b.End }).ToListAsync())
+        .Select(b => (b.Start, b.End)).ToList();
+
+    // Hours in each task's planned blocks from now on (a block under way counts what's left of it)
+    public static async Task<Dictionary<int, decimal>> FuturePlanned(AppDbContext db, List<int> taskIds, DateTime now) =>
+        (await db.TaskSchedules.AsNoTracking()
+            .Where(b => taskIds.Contains(b.TaskId) && b.Status == PlannerCodes.Planned && b.End > now)
+            .Select(b => new { b.TaskId, b.Start, b.End }).ToListAsync())
+        .GroupBy(b => b.TaskId)
+        .ToDictionary(g => g.Key, g => g.Sum(b => PlannerRules.Hours(b.Start > now ? b.Start : now, b.End)));
+
+    // Marking a task done frees its blocks that haven't started. The caller saves.
+    public static List<TaskSchedule> FreeFuture(AppDbContext db, int taskId)
+    {
+        var now = DateTime.Now;
+        var freed = db.TaskSchedules.Where(b => b.TaskId == taskId && b.Status == PlannerCodes.Planned && b.Start >= now).ToList();
+        db.TaskSchedules.RemoveRange(freed);
+        return freed;
+    }
+
+    public static async Task<object> WeekView(AppDbContext db, IConfiguration config, int me, bool manager, DateTime monday)
+    {
+        monday = PlannerRules.Monday(monday);
+        var now = DateTime.Now;
+        var days = await Week(db, config, me, monday);
+        var blocks = await db.TaskSchedules.AsNoTracking()
+            .Where(b => b.UserId == me && b.Start >= monday && b.Start < monday.AddDays(7) && b.Status != PlannerCodes.Returned)
+            .OrderBy(b => b.Start).ToListAsync();
+
+        // Open tasks for the tray, and the tasks behind the week's blocks
+        var blockTaskIds = blocks.Select(b => b.TaskId).Distinct().ToList();
+        var tasks = await db.Tasks.AsNoTracking()
+            .Where(t => !t.IsDraft && (blockTaskIds.Contains(t.Id) ||
+                        (t.AssigneeId == me && t.Status != TaskCodes.Done && t.Status != TaskCodes.Cancelled)))
+            .ToListAsync();
+        var views = (await TaskEndpoints.Views(db, tasks, me, manager)).ToDictionary(v => v.Id);
+        var planned = await FuturePlanned(db, tasks.Select(t => t.Id).ToList(), now);
+
+        string? For(TaskView v) => v.ProjectName ?? (v.DepartmentName != null ? $"Dept: {v.DepartmentName}" : v.WorkType);
+        var tray = tasks.Where(t => t.AssigneeId == me && TaskCodes.IsOpen(t.Status))
+            .Select(t =>
+            {
+                var v = views[t.Id];
+                var p = planned.GetValueOrDefault(t.Id);
+                decimal? toPlan = v.RemainingHours != null ? PlannerRules.ToPlan(v.RemainingHours, p) : p > 0 ? 0 : null;
+                return new { t, v, p, toPlan };
+            })
+            .Where(x => x.toPlan == null || x.toPlan > 0)
+            .OrderBy(x => x.t.DueDate ?? DateTime.MaxValue).ThenBy(x => x.t.Id)
+            .Select(x => new
+            {
+                taskId = x.t.Id, title = x.t.Title, x.t.ProjectId, forName = For(x.v), status = x.t.Status,
+                dueDate = x.t.DueDate != null ? Ymd(x.t.DueDate.Value) : null, overdue = x.v.Overdue,
+                estHours = x.t.EstHours, remainingHours = x.v.RemainingHours, plannedHours = x.p, toPlan = x.toPlan,
+                defaultHours = PlannerRules.DefaultLength(x.toPlan)
+            }).ToList();
+
+        return new
+        {
+            start = Ymd(monday), now = Local(now),
+            dayStart = days.FirstOrDefault()?.DayStart.ToString(@"hh\:mm") ?? "08:00",
+            dayEnd = days.FirstOrDefault()?.DayEnd.ToString(@"hh\:mm") ?? "16:30",
+            days = days.Select(d =>
+            {
+                var plannedHours = blocks.Where(b => b.Start.Date == d.Date).Sum(b => PlannerRules.Hours(b.Start, b.End));
+                return new
+                {
+                    date = Ymd(d.Date), working = d.Working, availableHours = d.AvailableHours, plannedHours,
+                    off = d.Off.Select(o => new { start = Local(o.Start), end = Local(o.End), o.Label, o.Kind }),
+                    dueCount = tasks.Count(t => t.AssigneeId == me && TaskCodes.IsOpen(t.Status) && t.DueDate?.Date == d.Date)
+                };
+            }),
+            blocks = blocks.Where(b => views.ContainsKey(b.TaskId)).Select(b =>
+            {
+                var v = views[b.TaskId];
+                var t = tasks.First(x => x.Id == b.TaskId);
+                return new
+                {
+                    b.Id, b.TaskId, title = t.Title, t.ProjectId, forName = For(v), start = Local(b.Start), end = Local(b.End),
+                    hours = PlannerRules.Hours(b.Start, b.End), b.Status, b.Pinned, b.LoggedHours, taskStatus = t.Status,
+                    dueDate = t.DueDate != null ? Ymd(t.DueDate.Value) : null,
+                    afterDue = t.DueDate != null && b.Start.Date > t.DueDate.Value.Date,
+                    past = b.End <= now, estHours = t.EstHours, remainingHours = v.RemainingHours, taskLoggedHours = v.LoggedHours
+                };
+            }),
+            tray
+        };
+    }
+
+    public static void MapPlanner(this WebApplication app)
+    {
+        var planner = app.MapGroup("/api/planner").RequireAuthorization().RequireFeature(FeatureKeys.MyTasks).RequireFeature(FeatureKeys.Planner);
+        static IResult Bad(string message) => Results.BadRequest(new { success = false, message });
+        static IResult NotFound() => Results.NotFound(new { success = false, message = "That block wasn't found." });
+        static string When(TaskSchedule b) => $"{b.Start.ToString("ddd d MMM HH:mm", Uk)}–{b.End:HH:mm}";
+
+        planner.MapGet("/week", async (string? start, ClaimsPrincipal user, AppDbContext db, IConfiguration config) =>
+        {
+            var monday = DateTime.TryParseExact(start, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var s) ? s : DateTime.Today;
+            return Results.Ok(await WeekView(db, config, FeatureAuth.UserId(user)!.Value, FeatureAuth.IsManagerOrAdmin(user), monday));
+        });
+
+        // Plan a task: drop it on a slot. With no end it gets its default length, cut short at
+        // whatever's next (lunch, time off, another block, the end of the day).
+        planner.MapPost("/blocks", async (PlannerBlockRequest r, ClaimsPrincipal user, AppDbContext db, IConfiguration config) =>
+        {
+            var me = FeatureAuth.UserId(user)!.Value;
+            if (r.TaskId == null || r.Start == null) return Bad("Pick a task and a time.");
+            var task = await db.Tasks.FirstOrDefaultAsync(t => t.Id == r.TaskId);
+            if (task == null || task.IsDraft) return Bad("Task not found.");
+            if (task.AssigneeId != me) return Bad("You can only plan your own tasks.");
+            if (!TaskCodes.IsOpen(task.Status)) return Bad("That task is closed.");
+
+            var start = r.Start.Value;
+            var day = await DayOf(db, config, me, start);
+            var others = await Others(db, me, start, null);
+            var end = r.End;
+            if (end == null)
+            {
+                var view = (await TaskEndpoints.Views(db, new List<TaskItem> { task }, me, false))[0];
+                var p = (await FuturePlanned(db, new List<int> { task.Id }, DateTime.Now)).GetValueOrDefault(task.Id);
+                decimal? toPlan = view.RemainingHours != null ? PlannerRules.ToPlan(view.RemainingHours, p) : null;
+                end = PlannerRules.FitEnd(start, PlannerRules.DefaultLength(toPlan), day, others);
+                if (end == null) return Bad(PlannerRules.CheckBlock(start, start.AddMinutes(PlannerRules.SlotMinutes), day, others, DateTime.Now) ?? "There's no room at that time.");
+            }
+            var error = PlannerRules.CheckBlock(start, end.Value, day, others, DateTime.Now);
+            if (error != null) return Bad(error);
+
+            var block = new TaskSchedule { TaskId = task.Id, UserId = me, Start = start, End = end.Value };
+            db.TaskSchedules.Add(block);
+            await db.SaveChangesAsync();
+            return Results.Ok(new { success = true, message = $"Planned {When(block)}.", id = block.Id });
+        });
+
+        // Move (new start and end) or resize (new end)
+        planner.MapPatch("/blocks/{id:int}", async (int id, PlannerBlockRequest r, ClaimsPrincipal user, AppDbContext db, IConfiguration config) =>
+        {
+            var me = FeatureAuth.UserId(user)!.Value;
+            var block = await db.TaskSchedules.FirstOrDefaultAsync(b => b.Id == id && b.UserId == me);
+            if (block == null) return NotFound();
+            if (block.Status != PlannerCodes.Planned) return Bad("Time is logged against that block, so it stays where it is.");
+            var start = r.Start ?? block.Start;
+            var end = r.End ?? start + (block.End - block.Start);
+            var error = PlannerRules.CheckBlock(start, end, await DayOf(db, config, me, start), await Others(db, me, start, block.Id),
+                DateTime.Now, startChanged: start != block.Start);
+            if (error != null) return Bad(error);
+            var resized = start == block.Start;
+            block.Start = start;
+            block.End = end;
+            block.Sequence++;
+            block.Pinned = true;
+            block.UpdatedAt = DateTime.UtcNow;
+            await db.SaveChangesAsync();
+            return Results.Ok(new { success = true, message = resized ? $"Now {When(block)}." : $"Moved to {When(block)}." });
+        });
+
+        // Unplan a block (the task stays as it is)
+        planner.MapDelete("/blocks/{id:int}", async (int id, ClaimsPrincipal user, AppDbContext db) =>
+        {
+            var me = FeatureAuth.UserId(user)!.Value;
+            var block = await db.TaskSchedules.FirstOrDefaultAsync(b => b.Id == id && b.UserId == me);
+            if (block == null) return NotFound();
+            if (block.Status == PlannerCodes.Logged) return Bad("Time is logged against that block, so it stays.");
+            db.TaskSchedules.Remove(block);
+            await db.SaveChangesAsync();
+            return Results.Ok(new { success = true, message = "Unplanned.", removed = new { block.TaskId, start = Local(block.Start), end = Local(block.End) } });
+        });
+
+        // "Log this time": the block's hours (editable) onto the timesheet for its day, then how much is left
+        planner.MapPost("/blocks/{id:int}/log", async (int id, TaskLogTimeRequest r, ClaimsPrincipal user, AppDbContext db,
+            [Microsoft.AspNetCore.Mvc.FromServices] AllocatedHoursForWeek allocated) =>
+        {
+            var me = FeatureAuth.UserId(user)!.Value;
+            var block = await db.TaskSchedules.FirstOrDefaultAsync(b => b.Id == id && b.UserId == me);
+            if (block == null) return NotFound();
+            if (block.Status == PlannerCodes.Logged) return Bad("That block's time is already logged.");
+            var task = await db.Tasks.FirstOrDefaultAsync(t => t.Id == block.TaskId);
+            if (task == null || task.IsDraft) return Bad("Task not found.");
+            var hours = r.Hours > 0 ? r.Hours : PlannerRules.Hours(block.Start, block.End);
+            var result = await TaskOps.LogTime(db, allocated, task, me, hours, block.Start.Date, r.WorkType, r.Notes, r.RemainingHours, r.Finished);
+            if (result.Error != null) return Bad(result.Error);
+            // Finishing the task may have freed later blocks; this one stays, logged
+            var logged = await db.TaskSchedules.FirstOrDefaultAsync(b => b.Id == id);
+            if (logged != null)
+            {
+                logged.Status = PlannerCodes.Logged;
+                logged.LoggedHours = hours;
+                logged.UpdatedAt = DateTime.UtcNow;
+                await db.SaveChangesAsync();
+            }
+            return Results.Ok(new { success = true, message = result.Message, remainingHours = result.RemainingHours });
+        });
+    }
+}

@@ -129,7 +129,8 @@ public static class McpAccess
     {
         [FeatureKeys.MyTasks] = "My Tasks",
         [FeatureKeys.Meetings] = "Meetings",
-        [FeatureKeys.McpCost] = "Claude cost access"
+        [FeatureKeys.McpCost] = "Claude cost access",
+        [FeatureKeys.Planner] = "Week planner"
     };
 
     // Every tool goes through here: the caller, the tool's feature, the audit row, and a plain

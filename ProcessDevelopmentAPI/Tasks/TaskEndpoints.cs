@@ -612,9 +612,15 @@ public static class TaskEndpoints
             var me = FeatureAuth.UserId(user)!.Value;
             var (task, why, notFound) = await TaskOps.Find(db, id, me, FeatureAuth.IsManagerOrAdmin(user));
             if (task == null) return Failed(why!, notFound);
+            // Blocks that marking it done would free, so the planner can offer Undo
+            var now = DateTime.Now;
+            var future = await db.TaskSchedules.AsNoTracking().Where(b => b.TaskId == id && b.Status == PlannerCodes.Planned && b.Start >= now)
+                .Select(b => new { b.Start, b.End }).ToListAsync();
+            var wasDone = task.Status == TaskCodes.Done;
             var (error, message) = await TaskOps.SetStatus(db, task, me, r.Status, r.Reason, r.Comment);
             if (error != null) return Bad(error);
-            return Results.Ok(new { success = true, message, task = await View(db, task, user) });
+            var freed = !wasDone && task.Status == TaskCodes.Done ? future.Select(b => new { start = PlannerOps.Local(b.Start), end = PlannerOps.Local(b.End) }).ToList() : null;
+            return Results.Ok(new { success = true, message, task = await View(db, task, user), freedBlocks = freed });
         });
 
         tasks.MapPost("/{id:int}/comments", async (int id, TaskCommentRequest r, ClaimsPrincipal user, AppDbContext db) =>

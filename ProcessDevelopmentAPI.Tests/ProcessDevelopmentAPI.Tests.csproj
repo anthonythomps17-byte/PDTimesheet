@@ -16,6 +16,7 @@
     <Compile Include="..\ProcessDevelopmentAPI\Tasks\TaskRules.cs" Link="Linked\TaskRules.cs" />
     <Compile Include="..\ProcessDevelopmentAPI\Meetings\MeetingRules.cs" Link="Linked\MeetingRules.cs" />
     <Compile Include="..\ProcessDevelopmentAPI\Mcp\McpRules.cs" Link="Linked\McpRules.cs" />
+    <Compile Include="..\ProcessDevelopmentAPI\Planner\PlannerRules.cs" Link="Linked\PlannerRules.cs" />
   </ItemGroup>
 
   <ItemGroup>

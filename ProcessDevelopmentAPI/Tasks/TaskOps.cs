@@ -232,6 +232,7 @@ public static class TaskOps
         task.BlockedReason = status == TaskCodes.Blocked ? reason : null;
         task.CompletedAt   = status == TaskCodes.Done ? (was == TaskCodes.Done ? task.CompletedAt : DateTime.UtcNow) : null;
         task.UpdatedAt     = DateTime.UtcNow;
+        var freed = status == TaskCodes.Done ? PlannerOps.FreeFuture(db, task.Id).Count : 0;
         if (status == TaskCodes.Done) NothingLeft(task);
 
         db.TaskComments.Add(new TaskComment
@@ -245,7 +246,8 @@ public static class TaskOps
             db.TaskComments.Add(new TaskComment { TaskId = task.Id, UserId = me, Text = comment, CreatedAt = DateTime.UtcNow });
 
         await db.SaveChangesAsync();
-        return (null, $"Marked {TaskCodes.StatusText(status).ToLowerInvariant()}.");
+        return (null, $"Marked {TaskCodes.StatusText(status).ToLowerInvariant()}." +
+            (freed > 0 ? $" {freed} planned block{(freed == 1 ? " was" : "s were")} freed." : ""));
     }
 
     public static async Task<string?> AddComment(AppDbContext db, TaskItem task, int me, string? text)

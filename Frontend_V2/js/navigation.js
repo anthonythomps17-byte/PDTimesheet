@@ -4,8 +4,8 @@ const pageMeta = {
     subtitle: "Project and team meetings: minutes, decisions and actions."
   },
   myDay: {
-    title: "My Day",
-    subtitle: "Your tasks for today and this week. Finish one and log its hours to your timesheet."
+    title: "My Work",
+    subtitle: "Your tasks for today, and your week planned out. Finish one and log its hours to your timesheet."
   },
   dashboard: {
     title: "Dashboard",

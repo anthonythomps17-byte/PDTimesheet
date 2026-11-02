@@ -1,0 +1,106 @@
+// Phase 6 week planner: slots, a day's time off and hours, where a block may go, and new block lengths.
+
+public class PlannerRulesTests
+{
+    // Tuesday 3 November 2026, 10:12
+    static readonly DateTime Now = new(2026, 11, 3, 10, 12, 0);
+    static readonly TimeSpan Open = new(8, 0, 0), Close = new(16, 30, 0), LunchStart = new(12, 30, 0), LunchEnd = new(13, 0, 0);
+
+    static PlannerDay Day(DateTime d, bool working = true, string? bank = null, bool holiday = false, bool half = false) =>
+        PlannerRules.Day(d, Open, Close, LunchStart, LunchEnd, working, 7.5m, bank, holiday, half);
+
+    static DateTime At(int day, int h, int m = 0) => new(2026, 11, day, h, m, 0);
+    static readonly List<(DateTime, DateTime)> None = new();
+
+    [Fact]
+    public void Slots_round_to_half_hours()
+    {
+        Assert.Equal(At(3, 10), PlannerRules.FloorSlot(Now));
+        Assert.Equal(At(3, 10, 30), PlannerRules.CeilSlot(Now));
+        Assert.True(PlannerRules.OnSlot(At(3, 9, 30)));
+        Assert.False(PlannerRules.OnSlot(At(3, 9, 15)));
+        Assert.Equal(new DateTime(2026, 11, 2), PlannerRules.Monday(Now));
+    }
+
+    [Theory]
+    [InlineData(null, 1.0)]       // no estimate: an hour
+    [InlineData(0.0, 1.0)]
+    [InlineData(1.25, 1.5)]       // rounded up to the half hour
+    [InlineData(3.0, 3.0)]
+    [InlineData(9.0, 4.0)]        // never more than 4h at once
+    public void New_blocks_take_what_is_left_to_plan_up_to_4h(double? toPlan, double expected) =>
+        Assert.Equal((decimal)expected, PlannerRules.DefaultLength((decimal?)toPlan));
+
+    [Fact]
+    public void To_plan_is_hours_left_less_future_blocks()
+    {
+        Assert.Equal(2m, PlannerRules.ToPlan(5m, 3m));
+        Assert.Equal(0m, PlannerRules.ToPlan(2m, 3m));
+        Assert.Equal(0m, PlannerRules.ToPlan(null, 0m));
+    }
+
+    [Fact]
+    public void A_working_day_has_lunch_and_its_pattern_hours()
+    {
+        var d = Day(At(4, 0));
+        Assert.Equal(7.5m, d.AvailableHours);
+        Assert.Single(d.Off);
+        Assert.Equal("lunch", d.Off[0].Kind);
+    }
+
+    [Fact]
+    public void Holidays_take_the_day_and_a_half_day_takes_the_afternoon()
+    {
+        Assert.Equal(0m, Day(At(4, 0), bank: "Christmas Day").AvailableHours);
+        Assert.Equal("Christmas Day", Day(At(4, 0), bank: "Christmas Day").Off.Single().Label);
+        Assert.Equal(0m, Day(At(4, 0), holiday: true).AvailableHours);
+        var half = Day(At(4, 0), holiday: true, half: true);
+        Assert.Equal(3.75m, half.AvailableHours);
+        Assert.Contains(half.Off, o => o.Kind == "holiday" && o.Start == At(4, 13) && o.End == At(4, 16, 30));
+    }
+
+    [Fact]
+    public void A_block_fits_inside_working_hours_from_now_on()
+    {
+        var d = Day(At(4, 0));
+        Assert.Null(PlannerRules.CheckBlock(At(4, 9), At(4, 11), d, None, Now));
+        Assert.Contains("working hours", PlannerRules.CheckBlock(At(4, 7, 30), At(4, 9), d, None, Now));
+        Assert.Contains("working hours", PlannerRules.CheckBlock(At(4, 16), At(4, 17), d, None, Now));
+        Assert.Contains("half-hour", PlannerRules.CheckBlock(At(4, 9, 15), At(4, 10), d, None, Now));
+        Assert.Contains("lunch", PlannerRules.CheckBlock(At(4, 12), At(4, 13), d, None, Now));
+        Assert.Contains("end after", PlannerRules.CheckBlock(At(4, 10), At(4, 10), d, None, Now));
+    }
+
+    [Fact]
+    public void Past_time_takes_no_new_blocks_but_the_current_slot_does()
+    {
+        var today = Day(At(3, 0));
+        Assert.Contains("gone", PlannerRules.CheckBlock(At(3, 9), At(3, 10), today, None, Now));
+        Assert.Null(PlannerRules.CheckBlock(At(3, 10), At(3, 11), today, None, Now));   // 10:00 slot is under way
+        // Lengthening a block that has started is fine; shortening it to end in the past isn't
+        Assert.Null(PlannerRules.CheckBlock(At(3, 9), At(3, 11), today, None, Now, startChanged: false));
+        Assert.Contains("over", PlannerRules.CheckBlock(At(3, 9), At(3, 10), today, None, Now, startChanged: false));
+    }
+
+    [Fact]
+    public void Blocks_avoid_time_off_and_each_other()
+    {
+        Assert.Equal("You're off then (Holiday).", PlannerRules.CheckBlock(At(4, 9), At(4, 10), Day(At(4, 0), holiday: true), None, Now));
+        Assert.Contains("isn't one of your working days", PlannerRules.CheckBlock(At(6, 9), At(6, 10), Day(At(6, 0), working: false), None, Now));
+        var others = new List<(DateTime, DateTime)> { (At(4, 10), At(4, 11)) };
+        Assert.Contains("overlaps", PlannerRules.CheckBlock(At(4, 10, 30), At(4, 11, 30), Day(At(4, 0)), others, Now));
+        Assert.Null(PlannerRules.CheckBlock(At(4, 11), At(4, 12), Day(At(4, 0)), others, Now));   // touching is fine
+    }
+
+    [Fact]
+    public void A_dropped_block_is_cut_short_at_the_next_thing_in_the_way()
+    {
+        var d = Day(At(4, 0));
+        Assert.Equal(At(4, 12, 30), PlannerRules.FitEnd(At(4, 11), 4m, d, None));            // lunch
+        Assert.Equal(At(4, 16, 30), PlannerRules.FitEnd(At(4, 15), 4m, d, None));            // end of day
+        var others = new List<(DateTime, DateTime)> { (At(4, 9, 30), At(4, 10)) };
+        Assert.Equal(At(4, 9, 30), PlannerRules.FitEnd(At(4, 8), 2m, d, others));            // next block
+        Assert.Equal(At(4, 10), PlannerRules.FitEnd(At(4, 8), 2m, d, None));
+        Assert.Null(PlannerRules.FitEnd(At(4, 9, 30), 1m, d, others));                        // no room
+    }
+}
