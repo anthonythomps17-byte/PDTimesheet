@@ -24,6 +24,7 @@ public class TaskView
     public string?   ProjectHint   { get; set; }
     public string    Status        { get; set; } = "";
     public string?   BlockedReason { get; set; }
+    public string?   StartDate     { get; set; }   // yyyy-MM-dd
     public string?   DueDate       { get; set; }   // yyyy-MM-dd
     public bool      Overdue       { get; set; }
     public decimal?  EstHours      { get; set; }
@@ -126,6 +127,7 @@ public static class TaskEndpoints
             ProjectHint   = t.ProjectId == null && t.DepartmentId == null && t.WorkType == null ? t.ProjectHint : null,
             Status        = t.Status,
             BlockedReason = t.BlockedReason,
+            StartDate     = t.StartDate != null ? Ymd(t.StartDate.Value) : null,
             DueDate       = t.DueDate != null ? Ymd(t.DueDate.Value) : null,
             Overdue       = TaskBuckets.IsOverdue(t.Status, t.DueDate, today),
             EstHours      = t.EstHours,
@@ -434,7 +436,7 @@ public static class TaskEndpoints
                 assignee = (aid, name);
             }
             var (task, error) = await TaskOps.Create(db, me, r.Title, r.Notes,
-                r.ProjectId, r.PhaseId, r.DueDate, r.EstHours, TaskCodes.Manual, assignee, departmentId: r.DepartmentId, workType: r.WorkType);
+                r.ProjectId, r.PhaseId, r.DueDate, r.EstHours, TaskCodes.Manual, assignee, departmentId: r.DepartmentId, workType: r.WorkType, start: r.StartDate);
             if (error != null) return Bad(error);
             if (!string.IsNullOrWhiteSpace(r.Repeat?.Unit))
             {
@@ -508,6 +510,11 @@ public static class TaskEndpoints
                     if ((error = TaskOps.CheckDue(due)) != null) return Bad(error);
                     task.DueDate = due;
                 }
+                if (Has("startDate"))
+                    task.StartDate = IsNull("startDate") ? null
+                        : DateTime.ParseExact(f["startDate"].GetString()!.Split('T')[0], "yyyy-MM-dd", CultureInfo.InvariantCulture);
+                if ((Has("startDate") || Has("dueDate")) && (error = TaskOps.CheckStart(task.StartDate, task.DueDate)) != null)
+                    return Bad(error);
                 // The estimate is fixed once time is logged (managers can change it with estReason);
                 // what's left can always change
                 if (Has("estHours") && (error = TaskOps.SetEstimate(db, task, me, manager, Dec("estHours"),

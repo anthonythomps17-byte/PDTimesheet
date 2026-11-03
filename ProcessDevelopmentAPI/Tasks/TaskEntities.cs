@@ -40,6 +40,7 @@ public class TaskItem
     public string?   ExternalOwnerName { get; set; }   // meeting action owned by someone outside PD
     public string    Status        { get; set; } = TaskCodes.ToDo;
     public string?   BlockedReason { get; set; }
+    public DateTime? StartDate     { get; set; }   // Plan my week plans nothing before it
     public DateTime? DueDate       { get; set; }
     public decimal?  EstHours      { get; set; }   // original estimate; fixed once time is logged (EstLockedAt)
     public DateTime? EstLockedAt   { get; set; }   // when time was first logged
@@ -123,6 +124,7 @@ public static class TaskModel
             e.Property(x => x.Status).HasMaxLength(20).IsRequired();
             e.Property(x => x.BlockedReason).HasMaxLength(500);
             e.Property(x => x.DueDate).HasColumnType("date");
+            e.Property(x => x.StartDate).HasColumnType("date");
             e.Property(x => x.EstHours).HasColumnType("decimal(5,2)");
             e.Property(x => x.RemainingHours).HasColumnType("decimal(5,2)");
             e.Property(x => x.ProjectHint).HasMaxLength(100);
@@ -173,6 +175,7 @@ public class TaskCreateRequest
     public int?      PhaseId  { get; set; }
     public int?      DepartmentId { get; set; }    // instead of a project
     public string?   WorkType { get; set; }        // Admin / Training / Reporting / Other, instead of a project or department
+    public DateTime? StartDate { get; set; }       // planned no earlier than this
     public DateTime? DueDate  { get; set; }
     public decimal?  EstHours { get; set; }
     public int?      AssigneeId { get; set; }      // Phase 5: managers can give it to someone else

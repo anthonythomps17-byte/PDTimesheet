@@ -77,7 +77,7 @@ public static class TaskTools
     [McpServerTool(Name = "pd_add_task", Title = "Add a task")]
     [Description(McpText.Intro + "Adds a task to the caller's My Day. The project can be part of its name; if that matches more than one open project nothing is added " +
                  "and the reply lists them so you can ask which. A task can be for a department instead of a project: its hours then go to Department support. " +
-                 "Due defaults to today. For a task that comes out of research, set fromResearch and give its source links. " + McpText.Scope)]
+                 "Due defaults to today: for work that isn't urgent, ask when it's needed by, and give a start date if it can't or shouldn't begin yet, because the week planner only plans a task between its start and due dates. For a task that comes out of research, set fromResearch and give its source links. " + McpText.Scope)]
     public static Task<string> AddTask(IHttpContextAccessor http, AppDbContext db, FeatureService features, ILoggerFactory logs,
         [Description("What needs doing")] string title,
         [Description("Project name or part of it, e.g. 'coating'. Leave out for a non-project task.")] string? project = null,
@@ -87,7 +87,8 @@ public static class TaskTools
         [Description("Department name or part of it, for department support work instead of a project, e.g. 'engineering'")] string? department = null,
         [Description("Admin, Training, Reporting or Other, for work that isn't for a project or a department")] string? workType = null,
         [Description("true when the task comes out of research you did: it's marked as from research")] bool fromResearch = false,
-        [Description("Source links for a task from research; added to its notes")] string[]? links = null) =>
+        [Description("Source links for a task from research; added to its notes")] string[]? links = null,
+        [Description("Start date, when it can't or shouldn't begin before then: 2026-11-16, 16/11/2026, mon. Leave out to start now.")] string? start = null) =>
         McpAccess.Run(http, db, features, Log(logs), "pd_add_task", FeatureKeys.MyTasks, async c =>
         {
             if (!string.IsNullOrWhiteSpace(project) && !string.IsNullOrWhiteSpace(department))
@@ -126,31 +127,51 @@ public static class TaskTools
             if (!string.IsNullOrWhiteSpace(due) && !McpText.TryDue(due, DateTime.Today, out dueDate))
                 return McpReply.Fail($"Couldn't read the due date \"{due}\". Use 2026-10-30, 30/10/2026, today, tomorrow or a weekday. Nothing was added.");
 
+            DateTime? startDate = null;
+            if (!string.IsNullOrWhiteSpace(start) && !McpText.TryDue(start, DateTime.Today, out startDate))
+                return McpReply.Fail($"Couldn't read the start date \"{start}\". Use 2026-11-16, 16/11/2026 or a weekday. Nothing was added.");
+
             var sources = NoteCodes.CleanLinks(links);
             if (sources.Count > 0) notes = (string.IsNullOrWhiteSpace(notes) ? "" : notes.TrimEnd() + "\n\n") + "Sources:\n" + string.Join("\n", sources);
             var (task, error) = await TaskOps.Create(db, c.UserId, title, notes, projectId, null, dueDate, estHours,
-                fromResearch ? TaskCodes.Research : TaskCodes.Mcp, departmentId: departmentId, workType: workType);
+                fromResearch ? TaskCodes.Research : TaskCodes.Mcp, departmentId: departmentId, workType: workType, start: startDate);
             if (error != null) return McpReply.Fail(error);
             return new McpReply($"Added {await Line(db, task!, c)}");
         });
 
     [McpServerTool(Name = "pd_update_task", Title = "Update a task")]
-    [Description(McpText.Intro + "Changes one of the caller's tasks: its status, its due date, and/or adds a comment. For status Blocked the comment is the reason. " +
+    [Description(McpText.Intro + "Changes one of the caller's tasks: its status, its start or due date, and/or adds a comment. The week planner only plans a task between its start and due dates. For status Blocked the comment is the reason. " +
                  "Can also set how many hours are left (remainingHours): logged hours are fact, hours left are the person's own judgement. Returns the task's updated line. " + McpText.Scope)]
     public static Task<string> UpdateTask(IHttpContextAccessor http, AppDbContext db, FeatureService features, ILoggerFactory logs,
         [Description("The task number, e.g. 142 for #142")] int taskId,
         [Description("ToDo, InProgress, Blocked, Done or Cancelled")] string? status = null,
         [Description("New due date: 2026-10-30, 30/10/2026, today, tomorrow, fri, or nodate to clear it")] string? dueDate = null,
         [Description("A progress note; for Blocked, what it's blocked by")] string? comment = null,
-        [Description("Hours still to do on the task, e.g. 3 (0 is allowed; it doesn't close the task)")] decimal? remainingHours = null) =>
+        [Description("Hours still to do on the task, e.g. 3 (0 is allowed; it doesn't close the task)")] decimal? remainingHours = null,
+        [Description("New start date: 2026-11-16, 16/11/2026, mon, or nodate to clear it")] string? startDate = null) =>
         McpAccess.Run(http, db, features, Log(logs), "pd_update_task", FeatureKeys.MyTasks, async c =>
         {
-            if (string.IsNullOrWhiteSpace(status) && string.IsNullOrWhiteSpace(dueDate) && string.IsNullOrWhiteSpace(comment) && remainingHours == null)
-                return McpReply.Fail("Give a status, a due date, hours left or a comment.");
+            if (string.IsNullOrWhiteSpace(status) && string.IsNullOrWhiteSpace(dueDate) && string.IsNullOrWhiteSpace(startDate) && string.IsNullOrWhiteSpace(comment) && remainingHours == null)
+                return McpReply.Fail("Give a status, a start or due date, hours left or a comment.");
             var (task, why, _) = await TaskOps.Find(db, taskId, c.UserId, c.Manager);
             if (task == null) return McpReply.Fail(why!);
 
             var done = new List<string>();
+            if (!string.IsNullOrWhiteSpace(startDate))
+            {
+                if (!McpText.TryDue(startDate, DateTime.Today, out var s))
+                    return McpReply.Fail($"Couldn't read the start date \"{startDate}\". Nothing was changed.");
+                // Checked against the new due date when that's being changed too
+                DateTime? due = task.DueDate;
+                if (!string.IsNullOrWhiteSpace(dueDate) && !McpText.TryDue(dueDate, DateTime.Today, out due))
+                    return McpReply.Fail($"Couldn't read the due date \"{dueDate}\". Nothing was changed.");
+                var error = TaskOps.CheckStart(s, due);
+                if (error != null) return McpReply.Fail(error + " Nothing was changed.");
+                task.StartDate = s;
+                task.UpdatedAt = DateTime.UtcNow;
+                await db.SaveChangesAsync();
+                done.Add(s == null ? "start date cleared" : $"starts {McpText.Day(s.Value)}");
+            }
             if (!string.IsNullOrWhiteSpace(dueDate))
             {
                 if (!McpText.TryDue(dueDate, DateTime.Today, out var d))

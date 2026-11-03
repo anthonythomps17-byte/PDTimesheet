@@ -128,6 +128,7 @@ public static class PlannerRules
     // its due date first, in blocks of up to 4h, never past a day's available hours. Work that only fits
     // after its due date is still placed but reported as short; work that doesn't fit at all comes back
     // as unplaced. Tasks overdue before the plan starts aren't reported short: they're already late.
+    // Nothing is placed before a task's start date.
     public static PlanResult PlanWeek(IEnumerable<PlanTask> tasks, IReadOnlyList<PlannerDay> days,
         IEnumerable<(DateTime Start, DateTime End)> taken, DateTime from)
     {
@@ -147,6 +148,7 @@ public static class PlannerRules
                 {
                     if (left <= 0) break;
                     if ((t.Due == null || d.Date <= t.Due.Value.Date) != beforeDue) continue;
+                    if (t.Start != null && d.Date < t.Start.Value.Date) continue;
                     var list = free[d.Date];
                     var i = 0;
                     while (i < list.Count && left > 0)
@@ -178,7 +180,7 @@ public static class PlannerRules
     public static string ShortfallText(PlanShortfall s) => $"{s.Title}: {s.Hours:0.##}h short before {s.Due.ToString("ddd d MMM", Uk)}";
 }
 
-public record PlanTask(int TaskId, string Title, DateTime? Due, decimal Hours);
+public record PlanTask(int TaskId, string Title, DateTime? Due, decimal Hours, DateTime? Start = null);
 public record PlanBlock(int TaskId, DateTime Start, DateTime End);
 public record PlanShortfall(int TaskId, string Title, decimal Hours, DateTime Due);
 public record PlanUnplaced(int TaskId, string Title, decimal Hours);

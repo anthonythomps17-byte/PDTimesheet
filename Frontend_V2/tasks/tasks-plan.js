@@ -128,7 +128,7 @@ function tpTimeline(day) {
     `<div class="tp-busy" data-tp-busy="${b.id}" style="top:${y(tpTime(b.start))}px;height:${y(tpTime(b.end)) - y(tpTime(b.start))}px"><span>${tkEsc(b.label)}</span></div>`).join("");
   const blocks = d.blocks.filter(b => tpDate(b.start) === day.date).map(b => {
     const logged = b.status === "Logged", missed = !logged && b.past && b.taskStatus !== "Done";
-    return `<div class="tp-block ${logged ? "logged" : ""} ${missed ? "missed" : ""} ${b.taskStatus === "Done" ? "done" : ""} ${b.afterDue ? "afterdue" : ""} ${b.outsidePhase ? "outphase" : ""}"
+    return `<div class="tp-block ${logged ? "logged" : ""} ${missed ? "missed" : ""} ${b.taskStatus === "Done" ? "done" : ""} ${b.afterDue || b.beforeStart ? "afterdue" : ""} ${b.outsidePhase ? "outphase" : ""}"
         data-tp-block="${b.id}" style="top:${y(tpTime(b.start))}px;height:${y(tpTime(b.end)) - y(tpTime(b.start))}px;--c:${tpColour(b)}">
       <strong>${logged ? "✓ " : ""}${tkEsc(b.title)}</strong>
       <span>${b.start.slice(11)}–${b.end.slice(11)}${b.forName ? ` · ${tkEsc(b.forName)}` : ""}${missed ? " · Not logged" : ""}</span>
@@ -187,7 +187,7 @@ function tpOpenTray() {
     <div class="tp-tray">${t.length ? t.map(x => `
       <button class="tp-item" data-tp-item="${x.taskId}" style="--c:${tpColour(x)}">
         <strong>${tkEsc(x.title)}</strong>
-        <span>${x.forName ? `${tkEsc(x.forName)} · ` : ""}${x.dueDate ? `${x.overdue ? "Overdue" : "Due"} ${tkDue(x.dueDate)}` : "No due date"} · ${x.toPlan != null ? `${tkHours(x.toPlan)} to plan` : "no estimate"}</span>
+        <span>${x.forName ? `${tkEsc(x.forName)} · ` : ""}${x.startDate && x.startDate > tpDate(tp.data.now) ? `Starts ${tkDue(x.startDate)} · ` : ""}${x.dueDate ? `${x.overdue ? "Overdue" : "Due"} ${tkDue(x.dueDate)}` : "No due date"} · ${x.toPlan != null ? `${tkHours(x.toPlan)} to plan` : "no estimate"}</span>
       </button>`).join("") : `<p class="tk-hint">Everything with hours left is planned.</p>`}</div>
     <button class="tk-text-btn" data-tp-close>Close</button>`);
   s.addEventListener("click", e => {
@@ -223,7 +223,7 @@ function tpBlockSheet(b) {
   const s = tpSheet(`
     <h3>${tkEsc(b.title)}</h3>
     <p class="tk-hint">${tpDayText(tpDate(b.start), { weekday: "long", day: "numeric", month: "short" })} · ${b.start.slice(11)}–${b.end.slice(11)} · ${tkHours(b.hours)}${b.forName ? ` · ${tkEsc(b.forName)}` : ""}
-      ${logged ? `<br>${tkHours(b.loggedHours)} logged from this block.` : ""}${b.afterDue ? `<br><span class="tp-warn">After its due date.</span>` : ""}${b.outsidePhase ? `<br><span class="tp-warn">Outside its phase (${tkEsc(b.phaseName)}).</span>` : ""}</p>
+      ${logged ? `<br>${tkHours(b.loggedHours)} logged from this block.` : ""}${b.afterDue ? `<br><span class="tp-warn">After its due date.</span>` : ""}${b.beforeStart ? `<br><span class="tp-warn">Before its start date.</span>` : ""}${b.outsidePhase ? `<br><span class="tp-warn">Outside its phase (${tkEsc(b.phaseName)}).</span>` : ""}</p>
     <div class="tp-actions">
       ${b.taskStatus !== "Done" ? `<button class="primary-btn" data-tp-act="done">✓ Done</button>` : ""}
       ${!logged && b.taskStatus !== "Done" ? `<button class="tk-btn" data-tp-act="log">Log this time</button><button class="tk-btn" data-tp-act="partly">Partly</button>` : ""}

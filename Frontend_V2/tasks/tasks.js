@@ -393,6 +393,14 @@ function tkRenderSheet() {
       </div>` : ""}
 
       <div class="tk-field">
+        <span>Start</span>
+        <div class="tk-due-row">
+          <input type="date" id="tkStartInput" value="${t.startDate || ""}" aria-label="Start date" />
+          ${t.startDate ? `<button class="tk-chip" data-tk-start="">Clear</button>` : ""}
+        </div>
+      </div>
+
+      <div class="tk-field">
         <span>Due</span>
         <div class="tk-due-row">
           <input type="date" id="tkDueInput" value="${t.dueDate || ""}" aria-label="Due date" />
@@ -458,6 +466,7 @@ function tkRenderSheet() {
   });
   document.getElementById("tkNotes").addEventListener("change", e => tkPatch({ notes: e.target.value }, "Notes saved."));
   document.getElementById("tkDueInput").addEventListener("change", e => tkPatch({ dueDate: e.target.value || null }, "Due date changed.", true));
+  document.getElementById("tkStartInput").addEventListener("change", e => tkPatch({ startDate: e.target.value || null }, "Start date changed.", true));
 
   // "How much is left?" follows the hours typed (what was left less them) until it's edited
   const lf = document.getElementById("tkLogForm");
@@ -504,7 +513,7 @@ async function tkPatch(body, message, redraw = false) {
 }
 
 document.getElementById("tkSheet").addEventListener("click", async e => {
-  const el = e.target.closest("[data-tk-close], [data-tk-sheet-check], [data-tk-status], [data-tk-due], [data-tk-work], [data-tk-accept], [data-tk-pushback-show], [data-tk-cancel]");
+  const el = e.target.closest("[data-tk-close], [data-tk-sheet-check], [data-tk-status], [data-tk-due], [data-tk-start], [data-tk-work], [data-tk-accept], [data-tk-pushback-show], [data-tk-cancel]");
   if (!el || !tk.detail) return;
   const t = tk.detail.task;
 
@@ -527,6 +536,11 @@ document.getElementById("tkSheet").addEventListener("click", async e => {
     }
     if (to !== t.status && await tkSetStatus(t.id, to)) tkToast(TK_STATUSES.find(s => s[0] === to)[1] + ".", "success");
     return;
+  }
+
+  if (el.dataset.tkStart !== undefined) {
+    document.getElementById("tkStartInput").value = "";
+    return tkPatch({ startDate: null }, "Start date cleared.", true);
   }
 
   if (el.dataset.tkDue !== undefined) {

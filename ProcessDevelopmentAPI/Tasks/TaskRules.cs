@@ -57,6 +57,7 @@ public class QuickAddResult
 {
     public string    Title      { get; set; } = "";
     public string?   ProjectTag { get; set; }
+    public DateTime? StartDate  { get; set; }
     public DateTime? DueDate    { get; set; }
     public decimal?  EstHours   { get; set; }
 }
@@ -85,6 +86,7 @@ public static partial class QuickAddParser
         today = today.Date;
         var result = new QuickAddResult { DueDate = today };
         var titleWords = new List<string>();
+        var dueGiven = false;
 
         foreach (var word in (text ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
         {
@@ -97,6 +99,13 @@ public static partial class QuickAddParser
             if (word.Length > 1 && word[0] == '@' && TryDate(word[1..], today, out var due))
             {
                 result.DueDate = due;
+                dueGiven = true;
+                continue;
+            }
+            // ^mon: can't start before then (the planner waits for it); with no @date it has no due date either
+            if (word.Length > 1 && word[0] == '^' && TryDate(word[1..], today, out var start))
+            {
+                result.StartDate = start;
                 continue;
             }
             if (word.Length > 1 && word[0] == '~' && TryEstimate(word, out var est))
@@ -107,6 +116,7 @@ public static partial class QuickAddParser
             titleWords.Add(word);
         }
 
+        if (result.StartDate != null && !dueGiven) result.DueDate = null;
         result.Title = string.Join(' ', titleWords);
         return result;
     }

@@ -47,6 +47,18 @@ public class PlanWeekTests
     }
 
     [Fact]
+    public void Nothing_is_planned_before_a_task_starts()
+    {
+        // Needed by Friday but can't start until Thursday: Thursday morning, not Monday
+        var r = PlannerRules.PlanWeek(new[] { new PlanTask(1, "Order rollers", At(6, 0), 2m, At(5, 0)) }, Week(), None, At(2, 7));
+        Assert.Equal(new PlanBlock(1, At(5, 8), At(5, 10)), r.Blocks.Single());
+        // Starting after the week: nothing this week, and it comes back as not placed
+        r = PlannerRules.PlanWeek(new[] { new PlanTask(1, "Order rollers", At(20, 0), 2m, At(16, 0)) }, Week(), None, At(2, 7));
+        Assert.Empty(r.Blocks);
+        Assert.Equal(2m, r.Unplaced.Single().Hours);
+    }
+
+    [Fact]
     public void Pinned_blocks_are_left_alone_and_planned_around()
     {
         var pinned = new List<(DateTime, DateTime)> { (At(4, 8), At(4, 12, 30)) };

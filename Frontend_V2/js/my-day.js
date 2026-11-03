@@ -708,6 +708,7 @@ function mdTaskHtml() {
       <label class="md-wide">Title<input name="title" maxlength="200" value="${mdEsc(t.title)}" ${ro} required /></label>
       <label>For<select name="for" ${ro}>${mdForOptions(t.projectId, t.departmentId, t.workType)}</select></label>
       <label>Phase<select name="phaseId" ${ro || (t.projectId ? "" : "disabled")}>${mdPhaseOptions(t.projectId, t.phaseId)}</select></label>
+      <label>Start<input type="date" name="startDate" value="${t.startDate || ""}" ${ro} /></label>
       <label>Due<input type="date" name="dueDate" value="${t.dueDate || ""}" ${ro} /></label>
       <label>Estimated hours<input type="number" name="estHours" min="0.25" max="999" step="0.25" value="${t.estHours ?? ""}" ${ro || (t.estLocked && !mdIsManager() ? "disabled" : "")}
         ${t.estLocked ? `title="Fixed once time is logged${mdIsManager() ? ": give a reason to change it" : ". Change the hours left on the Time tab instead."}"` : ""} /></label>
@@ -1140,6 +1141,7 @@ function mdBind() {
             title: form.elements.title.value,
             ...mdForValue(form.elements.for.value),
             phaseId: form.phaseId.value ? Number(form.phaseId.value) : null,
+            startDate: form.startDate.value || null,
             dueDate: form.dueDate.value || null,
             estHours: form.estHours.value ? Number(form.estHours.value) : null,
             assigneeId: form.assigneeId && !form.assigneeId.disabled ? Number(form.assigneeId.value) : null,
@@ -1148,7 +1150,7 @@ function mdBind() {
           })
         });
         form.reset();
-        form.dueDate.value = mdYmd(new Date());
+        form.startDate.value = mdYmd(new Date());
         mdSyncPhase(form);
         mdSyncRepeat(form);
         form.classList.add("hidden");
@@ -1164,6 +1166,7 @@ function mdBind() {
         title: form.elements.title.value,
         ...mdForValue(form.elements.for.value),
         phaseId: form.phaseId.value ? Number(form.phaseId.value) : null,
+        startDate: form.startDate.value || null,
         dueDate: form.dueDate.value || null,
         estHours: form.estHours.value ? Number(form.estHours.value) : null,
         notes: form.notes.value
@@ -1423,13 +1426,14 @@ const myDayModule = {
             <button type="button" class="secondary-btn hidden" id="mdEmailBtn" data-feature="EmailCapture" title="Turn a saved Outlook email (.msg or .eml) into a task">From email…</button>
             <input type="file" id="mdEmailInput" accept=".msg,.eml" hidden />
           </form>
-          <p class="md-hint"><code>#word</code> project · <code>@today</code> <code>@tomorrow</code> <code>@fri</code> <code>@31/10</code> <code>@nodate</code> due · <code>~2h</code> <code>~30m</code> estimate. Due today unless you say.
+          <p class="md-hint"><code>#word</code> project · <code>@today</code> <code>@tomorrow</code> <code>@fri</code> <code>@31/10</code> <code>@nodate</code> due · <code>^mon</code> <code>^16/11</code> start · <code>~2h</code> <code>~30m</code> estimate. Due today unless you say; a start with no due date means it's planned by hand.
             <span class="hidden" data-feature="EmailCapture"><br>Drag an email from Outlook anywhere onto this page to make it a task. Can't drag? Save the email to your desktop and drop the file.</span></p>
           <form id="mdFullForm" class="md-edit hidden" autocomplete="off">
             <label class="md-wide">Title<input name="title" maxlength="200" required /></label>
             <label>For<select name="for"></select></label>
             <label>Phase<select name="phaseId" disabled></select></label>
-            <label>Due<input type="date" name="dueDate" /></label>
+            <label>Start<input type="date" name="startDate" title="Plan my week won't plan it before this" /></label>
+            <label>Due<input type="date" name="dueDate" required title="When it's needed by: Plan my week plans it between the start and due dates" /></label>
             <label>Estimated hours<input type="number" name="estHours" min="0.25" max="999" step="0.25" /></label>
             ${mdRepeatHtml(null, null)}
             <label class="md-wide hidden" id="mdAssignLabel">Assign to<select name="assigneeId" disabled></select></label>
@@ -1472,7 +1476,7 @@ const myDayModule = {
     const keepPhase = full.phaseId.value;
     mdSyncPhase(full);
     full.phaseId.value = keepPhase;
-    if (!full.dueDate.value) full.dueDate.value = mdYmd(new Date());
+    if (!full.startDate.value) full.startDate.value = mdYmd(new Date());
     // Managers can give a new task to someone else; the field is left out for everyone else
     const assign = full.assigneeId;
     document.getElementById("mdAssignLabel").classList.toggle("hidden", !mdIsManager());

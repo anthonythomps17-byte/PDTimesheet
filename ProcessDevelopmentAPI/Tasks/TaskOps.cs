@@ -35,6 +35,11 @@ public static class TaskOps
     public static string? CheckDue(DateTime? due) =>
         due != null && (due.Value.Year < 2000 || due.Value.Year > 2100) ? "Enter a due date as dd/mm/yyyy." : null;
 
+    public static string? CheckStart(DateTime? start, DateTime? due) =>
+        start != null && (start.Value.Year < 2000 || start.Value.Year > 2100) ? "Enter a start date as dd/mm/yyyy."
+        : start != null && due != null && start.Value.Date > due.Value.Date ? "The start date is after the due date."
+        : null;
+
     public static string? CheckEst(decimal? est) =>
         est != null && (est <= 0 || est >= 1000) ? "Estimated hours must be more than 0 and under 1000." : null;
 
@@ -91,11 +96,12 @@ public static class TaskOps
     // workType: Admin / Training / Reporting / Other instead of either
     public static async Task<(TaskItem? Task, string? Error)> Create(AppDbContext db, int me, string? title, string? notes,
         int? projectId, int? phaseId, DateTime? due, decimal? est, string source,
-        (int Id, string Name)? assignee = null, Action<TaskItem>? extra = null, int? departmentId = null, string? workType = null)
+        (int Id, string Name)? assignee = null, Action<TaskItem>? extra = null, int? departmentId = null, string? workType = null,
+        DateTime? start = null)
     {
         var t = Clean(title, 200);
         if (t == null) return (null, "Give the task a title.");
-        var error = CheckDue(due) ?? CheckEst(est) ?? await CheckProjectAndPhase(db, projectId, phaseId, null)
+        var error = CheckDue(due) ?? CheckStart(start, due) ?? CheckEst(est) ?? await CheckProjectAndPhase(db, projectId, phaseId, null)
             ?? await CheckDepartment(db, projectId, departmentId, null) ?? CheckWorkType(projectId, departmentId, workType);
         if (error != null) return (null, error);
 
@@ -103,7 +109,7 @@ public static class TaskOps
         {
             Title = t, Notes = Clean(notes, 20000),
             ProjectId = projectId, PhaseId = phaseId, DepartmentId = departmentId, WorkType = WorkTypeOf(workType),
-            DueDate = due?.Date, EstHours = est, RemainingHours = est, RemainingUpdatedAt = est != null ? DateTime.UtcNow : null,
+            StartDate = start?.Date, DueDate = due?.Date, EstHours = est, RemainingHours = est, RemainingUpdatedAt = est != null ? DateTime.UtcNow : null,
             AssigneeId = me, CreatedById = me, Source = source
         };
         extra?.Invoke(task);
@@ -175,6 +181,7 @@ public static class TaskOps
         var parsed = QuickAddParser.Parse(text, DateTime.Today);
         var title = Clean(parsed.Title, 200);
         if (title == null) return (null, "Type what needs doing, e.g. Check coater tension #coating @fri ~2h", "");
+        if (CheckStart(parsed.StartDate, parsed.DueDate) is { } dateError) return (null, dateError, "");
 
         // #admin, #training, #reporting and #other are work types, not project names
         var workType = WorkTypeOf(parsed.ProjectTag);
@@ -187,7 +194,7 @@ public static class TaskOps
             ProjectId = match.ProjectId,
             WorkType = workType,
             ProjectHint = match.Kind == ProjectMatchKind.Single || workType != null ? null : Clean(parsed.ProjectTag, 100),
-            DueDate = parsed.DueDate, EstHours = parsed.EstHours,
+            StartDate = parsed.StartDate, DueDate = parsed.DueDate, EstHours = parsed.EstHours,
             RemainingHours = parsed.EstHours, RemainingUpdatedAt = parsed.EstHours != null ? DateTime.UtcNow : null,
             AssigneeId = me, CreatedById = me, Source = TaskCodes.Manual
         };
@@ -197,6 +204,7 @@ public static class TaskOps
         var projectNameNow = match.ProjectId == null ? null
             : await db.Projects.AsNoTracking().Where(p => p.ProjectId == match.ProjectId).Select(p => p.ProjectName).FirstOrDefaultAsync();
         var when = task.DueDate != null ? $"due {DayText(task.DueDate.Value)}" : "no due date";
+        if (task.StartDate != null) when = $"starts {DayText(task.StartDate.Value)}, {when}";
         var message = match.Kind switch
         {
             _ when workType != null    => $"Added as {workType}, {when}.",
@@ -262,7 +270,7 @@ public static class TaskOps
 
     public static async Task<string?> SetDue(AppDbContext db, TaskItem task, DateTime? due)
     {
-        var error = CheckDue(due);
+        var error = CheckDue(due) ?? CheckStart(task.StartDate, due);
         if (error != null) return error;
         task.DueDate = due?.Date;
         task.UpdatedAt = DateTime.UtcNow;

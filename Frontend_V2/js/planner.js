@@ -140,6 +140,7 @@ function plRender() {
           <div class="pl-item-title">${mdEsc(t.title)}</div>
           <div class="pl-item-meta">
             ${t.forName ? `<span>${mdEsc(t.forName)}</span>` : ""}
+            ${t.startDate && t.startDate > plDate(d.now) ? `<span>Starts ${mdUk(t.startDate)}</span>` : ""}
             ${t.dueDate ? `<span class="${t.overdue ? "md-over" : ""}">${t.overdue ? "Overdue · " : "Due "}${mdUk(t.dueDate)}</span>` : `<span>No due date</span>`}
             <span>${t.toPlan != null ? `${mdHours(t.toPlan)} to plan` : "no estimate"}${t.plannedHours > 0 ? ` · ${mdHours(t.plannedHours)} planned` : ""}</span>
           </div>
@@ -182,8 +183,8 @@ function plBlockHtml(b, open, slotH, moving = false) {
   const logged = b.status === "Logged";
   const missed = !logged && b.past && b.taskStatus !== "Done";
   const done = b.taskStatus === "Done";
-  const cls = ["pl-block", moving ? "pl-moving" : "", logged ? "pl-logged" : "", missed ? "pl-missed" : "", done ? "pl-done" : "", b.afterDue ? "pl-afterdue" : "", b.outsidePhase ? "pl-outphase" : ""].join(" ");
-  const tip = `${b.title}\n${b.forName ? b.forName + "\n" : ""}${b.start.slice(11)}–${b.end.slice(11)} (${mdHours(b.hours)})${b.afterDue ? `\nAfter its due date (${mdUk(b.dueDate)})` : ""}${b.outsidePhase ? `\nOutside its phase (${b.phaseName})` : ""}`;
+  const cls = ["pl-block", moving ? "pl-moving" : "", logged ? "pl-logged" : "", missed ? "pl-missed" : "", done ? "pl-done" : "", b.afterDue || b.beforeStart ? "pl-afterdue" : "", b.outsidePhase ? "pl-outphase" : ""].join(" ");
+  const tip = `${b.title}\n${b.forName ? b.forName + "\n" : ""}${b.start.slice(11)}–${b.end.slice(11)} (${mdHours(b.hours)})${b.afterDue ? `\nAfter its due date (${mdUk(b.dueDate)})` : ""}${b.beforeStart ? `\nBefore its start date (${mdUk(b.startDate)})` : ""}${b.outsidePhase ? `\nOutside its phase (${b.phaseName})` : ""}`;
   return `
     <div class="${cls}" data-pl-block="${b.id}" style="top:${top}px;height:${h}px;--c:${plColour(b)}" title="${mdEsc(tip)}" tabindex="0" role="button">
       <div class="pl-block-title">${logged ? "✓ " : ""}${mdEsc(b.title)}</div>
@@ -241,7 +242,8 @@ function plBlockMenu(b) {
     <h3>${mdEsc(b.title)}</h3>
     <p class="md-muted">${plDayText(plDate(b.start))} ${b.start.slice(11)}–${b.end.slice(11)} · ${mdHours(b.hours)}${b.forName ? ` · ${mdEsc(b.forName)}` : ""}
       ${logged ? `<br>${mdHours(b.loggedHours)} logged from this block.` : ""}
-      ${b.afterDue ? `<br><span class="md-over">After its due date (${mdUk(b.dueDate)}).</span>` : ""}</p>
+      ${b.afterDue ? `<br><span class="md-over">After its due date (${mdUk(b.dueDate)}).</span>` : ""}
+      ${b.beforeStart ? `<br><span class="md-over">Before its start date (${mdUk(b.startDate)}).</span>` : ""}</p>
     <div class="pl-menu">
       <button type="button" class="secondary-btn" data-pl-act="open">Open task</button>
       ${!logged && b.taskStatus !== "Done" ? `<button type="button" class="primary-btn" data-pl-act="log">Log this time</button>` : ""}
@@ -650,6 +652,7 @@ function plProposalBanner() {
       ${p.shortfalls.length ? `<ul class="pl-short">${p.shortfalls.map(s => `<li>⚠ ${mdEsc(s)}</li>`).join("")}</ul>` : ""}
       ${p.unplaced.length ? `<div class="md-muted">Won't fit this week: ${p.unplaced.map(u => `${mdEsc(u.title)} (${mdHours(u.hours)})`).join(", ")}.</div>` : ""}
       ${p.noEstimate ? `<div class="md-muted">${p.noEstimate} task${p.noEstimate === 1 ? " has" : "s have"} no estimate, so ${p.noEstimate === 1 ? "it isn't" : "they aren't"} planned: drag ${p.noEstimate === 1 ? "it" : "them"} in yourself.</div>` : ""}
+      ${p.noDueDate ? `<div class="md-muted">${p.noDueDate} task${p.noDueDate === 1 ? " has" : "s have"} no due date, so ${p.noDueDate === 1 ? "it isn't" : "they aren't"} planned: give ${p.noDueDate === 1 ? "it one" : "them one"}, or drag ${p.noDueDate === 1 ? "it" : "them"} in yourself.</div>` : ""}
       <div class="pl-proposal-btns">
         <button type="button" class="primary-btn" data-pl-proposal="accept">Accept</button>
         <button type="button" class="secondary-btn" data-pl-proposal="discard">Discard</button>

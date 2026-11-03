@@ -26,6 +26,19 @@ public class QuickAddParserTests
         Assert.Null(r.EstHours);
     }
 
+    [Fact]
+    public void Caret_date_is_the_start_and_drops_the_default_due_date()
+    {
+        var r = QuickAddParser.Parse("Order rollers ^16/11 ~1h", Today);
+        Assert.Equal("Order rollers", r.Title);
+        Assert.Equal(new DateTime(2026, 11, 16), r.StartDate);
+        Assert.Null(r.DueDate);   // not needed by any date: dragged in by hand
+        r = QuickAddParser.Parse("Order rollers ^mon @20/11", Today);
+        Assert.Equal(new DateTime(2026, 11, 2), r.StartDate);
+        Assert.Equal(new DateTime(2026, 11, 20), r.DueDate);
+        Assert.Null(QuickAddParser.Parse("Ring the supplier", Today).StartDate);
+    }
+
     [Theory]
     [InlineData("@today",      2026, 10, 28)]
     [InlineData("@tomorrow",   2026, 10, 29)]

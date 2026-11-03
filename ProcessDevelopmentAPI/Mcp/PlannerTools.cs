@@ -131,7 +131,8 @@ public static class PlannerTools
             var p = await PlannerOps.ProposeData(db, config, c.UserId, c.Manager, monday, replan);
             if (p.Blocks.Count == 0 && p.RemoveIds.Count == 0)
                 return new McpReply(p.Unplaced.Count > 0 ? "Nothing fits in the time left that week." : "Everything with hours left is already planned." +
-                    (p.NoEstimate > 0 ? $" ({p.NoEstimate} task{(p.NoEstimate == 1 ? " has" : "s have")} no estimate, so can't be planned automatically.)" : ""));
+                    (p.NoEstimate > 0 ? $" ({p.NoEstimate} task{(p.NoEstimate == 1 ? " has" : "s have")} no estimate, so can't be planned automatically.)" : "") +
+                    (p.NoDueDate > 0 ? $" ({p.NoDueDate} task{(p.NoDueDate == 1 ? " has" : "s have")} no due date, so {(p.NoDueDate == 1 ? "isn't" : "aren't")} planned automatically: offer to set one.)" : ""));
 
             var lines = new List<string>();
             if (confirm)
@@ -149,6 +150,7 @@ public static class PlannerTools
             if (p.Unplaced.Count > 0) lines.Add("Won't fit that week: " + string.Join("; ", p.Unplaced.Select(u => $"#{u.TaskId} {u.Title} {H(u.Hours)}")) +
                 ". Offer to plan it next week (week next).");
             if (p.NoEstimate > 0) lines.Add($"{p.NoEstimate} task{(p.NoEstimate == 1 ? " has" : "s have")} no estimate, so {(p.NoEstimate == 1 ? "isn't" : "aren't")} planned.");
+            if (p.NoDueDate > 0) lines.Add($"{p.NoDueDate} task{(p.NoDueDate == 1 ? " has" : "s have")} no due date, so {(p.NoDueDate == 1 ? "isn't" : "aren't")} planned. Offer to set one if it's needed by a date.");
             if (!confirm) lines.Add("Ask the person to agree, then call pd_plan_week again with the same week and mode and confirm true.");
             return new McpReply(string.Join("\n", lines));
         });

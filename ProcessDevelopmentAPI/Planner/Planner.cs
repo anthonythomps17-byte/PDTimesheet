@@ -230,12 +230,12 @@ public static partial class PlannerOps
             hours = p.Blocks.Sum(b => PlannerRules.Hours(b.Start, b.End)),
             shortfalls = p.Shortfalls,
             unplaced = p.Unplaced.Select(u => new { u.TaskId, u.Title, u.Hours }),
-            noEstimate = p.NoEstimate
+            noEstimate = p.NoEstimate, noDueDate = p.NoDueDate
         };
     }
 
     public record ProposedBlock(int TaskId, string Title, string? ForName, DateTime Start, DateTime End, bool AfterDue);
-    public record Proposal(DateTime Monday, DateTime From, List<ProposedBlock> Blocks, List<int> RemoveIds, List<string> Shortfalls, List<PlanUnplaced> Unplaced, int NoEstimate);
+    public record Proposal(DateTime Monday, DateTime From, List<ProposedBlock> Blocks, List<int> RemoveIds, List<string> Shortfalls, List<PlanUnplaced> Unplaced, int NoEstimate, int NoDueDate);
 
     public static async Task<Proposal> ProposeData(AppDbContext db, IConfiguration config, int me, bool manager, DateTime monday, bool replan)
     {
@@ -253,10 +253,14 @@ public static partial class PlannerOps
         var views = (await TaskEndpoints.Views(db, tasks, me, manager)).ToDictionary(v => v.Id);
         var planned = await FuturePlanned(db, tasks.Select(t => t.Id).ToList(), now);
         foreach (var b in remove) planned[b.TaskId] = planned.GetValueOrDefault(b.TaskId) - PlannerRules.Hours(b.Start, b.End);
-        var wanted = tasks.Where(t => views[t.Id].RemainingHours != null)
-            .Select(t => new PlanTask(t.Id, t.Title, t.DueDate, PlannerRules.ToPlan(views[t.Id].RemainingHours, planned.GetValueOrDefault(t.Id))))
+        // Only tasks with a due date are planned for you, between their start and due dates: work with no
+        // due date is dragged in by hand when you want it, so it never fills the week ahead of real deadlines
+        var wanted = tasks.Where(t => views[t.Id].RemainingHours != null && t.DueDate != null)
+            .Select(t => new PlanTask(t.Id, t.Title, t.DueDate, PlannerRules.ToPlan(views[t.Id].RemainingHours, planned.GetValueOrDefault(t.Id)), t.StartDate))
             .Where(p => p.Hours > 0).ToList();
         var noEstimate = tasks.Count(t => views[t.Id].RemainingHours == null && planned.GetValueOrDefault(t.Id) <= 0);
+        var noDueDate = tasks.Count(t => views[t.Id].RemainingHours != null && t.DueDate == null
+            && PlannerRules.ToPlan(views[t.Id].RemainingHours, planned.GetValueOrDefault(t.Id)) > 0);
 
         var plan = PlannerRules.PlanWeek(wanted, days, taken, from);
         var titles = tasks.ToDictionary(t => t.Id, t => t.Title);
@@ -264,7 +268,7 @@ public static partial class PlannerOps
         return new Proposal(monday, PlannerRules.CeilSlot(from),
             plan.Blocks.Select(b => new ProposedBlock(b.TaskId, titles[b.TaskId], For(b.TaskId), b.Start, b.End,
                 tasks.First(t => t.Id == b.TaskId).DueDate is { } due && b.Start.Date > due.Date)).ToList(),
-            remove.Select(b => b.Id).ToList(), plan.Shortfalls.Select(PlannerRules.ShortfallText).ToList(), plan.Unplaced, noEstimate);
+            remove.Select(b => b.Id).ToList(), plan.Shortfalls.Select(PlannerRules.ShortfallText).ToList(), plan.Unplaced, noEstimate, noDueDate);
     }
 
     // readOnly: a manager looking at someone else's week (from the Team Overview); personName says whose
@@ -304,6 +308,7 @@ public static partial class PlannerOps
             .Select(x => new
             {
                 taskId = x.t.Id, title = x.t.Title, x.t.ProjectId, forName = For(x.v), status = x.t.Status,
+                startDate = x.t.StartDate != null ? Ymd(x.t.StartDate.Value) : null,
                 dueDate = x.t.DueDate != null ? Ymd(x.t.DueDate.Value) : null, overdue = x.v.Overdue,
                 estHours = x.t.EstHours, remainingHours = x.v.RemainingHours, plannedHours = x.p, toPlan = x.toPlan,
                 defaultHours = PlannerRules.DefaultLength(x.toPlan)
@@ -337,6 +342,8 @@ public static partial class PlannerOps
                     hours = PlannerRules.Hours(b.Start, b.End), b.Status, b.Pinned, b.LoggedHours, taskStatus = t.Status,
                     dueDate = t.DueDate != null ? Ymd(t.DueDate.Value) : null,
                     afterDue = t.DueDate != null && b.Start.Date > t.DueDate.Value.Date,
+                    startDate = t.StartDate != null ? Ymd(t.StartDate.Value) : null,
+                    beforeStart = t.StartDate != null && b.Start.Date < t.StartDate.Value.Date,
                     past = b.End <= now, estHours = t.EstHours, remainingHours = v.RemainingHours, taskLoggedHours = v.LoggedHours,
                     phaseName = t.PhaseId != null && phases.TryGetValue(t.PhaseId.Value, out var ph) ? ph.PhaseName : null,
                     outsidePhase = t.PhaseId != null && phases.TryGetValue(t.PhaseId.Value, out var ph2) && (b.Start.Date < ph2.StartDate.Date || b.Start.Date > ph2.EndDate.Date)
