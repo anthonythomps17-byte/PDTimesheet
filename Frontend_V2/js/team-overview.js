@@ -268,6 +268,7 @@ function toRefreshProject(p) {
 
 // Bar body: name(s) + code, and an empty strip track that toDrawStrips fills in
 function toTemplate(item) {
+  if (item.kind === "plan") return item.content;   // built in toAddPlanned with toEsc
   if (item.kind !== "proj" && item.kind !== "phase") return item.content ? toEsc(item.content) : "";
   const p = toState.projects.get(item.projectId);
   if (!p) return "";

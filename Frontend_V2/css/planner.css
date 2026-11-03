@@ -21,7 +21,9 @@
 .pl-item { border: 1px solid var(--border); border-left: 4px solid var(--c); border-radius: 10px; padding: 6px 8px; cursor: grab; background: #fff; user-select: none; }
 .pl-item:hover { background: #f8fafc; }
 .pl-item.selected { outline: 2px solid #2563eb; background: #eff6ff; }
-.pl-item-title { font-weight: 800; font-size: 13px; }
+.pl-item-title { font-weight: 800; font-size: 13px; display: flex; align-items: flex-start; gap: 6px; }
+.pl-item-open { margin-left: auto; flex: none; border: 1px solid var(--border); border-radius: 6px; background: #fff; color: #2563eb; font-size: 11px; font-weight: 700; padding: 1px 6px; cursor: pointer; }
+.pl-item-open:hover { background: #eff6ff; }
 .pl-item-meta { display: flex; flex-wrap: wrap; gap: 2px 8px; font-size: 11px; color: var(--muted); }
 .pl-flash { animation: pl-flash 1.6s ease-out 2; }
 @keyframes pl-flash { 0% { box-shadow: 0 0 0 4px #93c5fd; } 100% { box-shadow: 0 0 0 0 transparent; } }
@@ -131,6 +133,8 @@
 .pl-busy { position: absolute; left: 0; right: 0; z-index: 1; font-size: 10px; color: #475569; overflow: hidden; cursor: pointer;
            background: repeating-linear-gradient(45deg, #e2e8f0 0 5px, #cbd5e1 5px 10px); border-top: 1px solid #94a3b8; border-bottom: 1px solid #94a3b8; }
 .pl-busy span { display: block; padding: 2px 4px; font-weight: 800; background: rgba(255, 255, 255, .7); width: fit-content; max-width: 100%; }
+.pl-busy-logged { background: repeating-linear-gradient(45deg, #dcfce7 0 5px, #bbf7d0 5px 10px); border-color: #16a34a; }
+.pl-busy-logged span + span { font-weight: 600; color: #166534; }
 .pl-cap { display: flex; }
 .pl-cap .pl-cap-busy { background: #94a3b8; }
 .pl-outlookbtn { margin-left: 8px; min-height: 34px; padding: 4px 12px; }

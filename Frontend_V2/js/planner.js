@@ -107,7 +107,8 @@ function plRender() {
     }).join("");
     const busy = (d.busy || []).filter(b => plDate(b.start) === day.date).map(b => {
       const top = (plTime(b.start) - open) / PL_SLOT * slotH, h = (plTime(b.end) - plTime(b.start)) / PL_SLOT * slotH;
-      return `<div class="pl-busy" data-pl-busy="${b.id}" style="top:${top}px;height:${h}px" title="${mdEsc(b.label)} (${b.source === "Manual" ? "blocked out" : "from Outlook"}): click to remove"><span>${mdEsc(b.label)}</span></div>`;
+      const logged = b.loggedHours != null ? `✓ ${mdHours(b.loggedHours)} · ${b.loggedTo || ""}` : "";
+      return `<div class="pl-busy ${logged ? "pl-busy-logged" : ""}" data-pl-busy="${b.id}" style="top:${top}px;height:${h}px" title="${mdEsc(b.label)} (${b.source === "Manual" ? "blocked out" : "from Outlook"})${logged ? `: ${mdEsc(logged)} logged` : ": click to log its time or remove it"}"><span>${mdEsc(b.label)}</span>${logged ? `<span>${mdEsc(logged)}</span>` : ""}</div>`;
     }).join("");
     const moving = new Set(plState.proposal?.removeIds || []);
     const blocks = d.blocks.filter(b => plDate(b.start) === day.date).map(b => plBlockHtml(b, open, slotH, moving.has(b.id))).join("")
@@ -137,7 +138,7 @@ function plRender() {
       ${d.tray.length ? d.tray.map(t => `
         <div class="pl-item ${plState.selected === t.taskId ? "selected" : ""} ${plState.highlight === t.taskId ? "pl-flash" : ""}" draggable="true"
              data-pl-item="${t.taskId}" style="--c:${plColour(t)}" title="Drag onto the week, or tap then tap a slot">
-          <div class="pl-item-title">${mdEsc(t.title)}</div>
+          <div class="pl-item-title">${mdEsc(t.title)}<button type="button" class="pl-item-open" data-pl-open="${t.taskId}" title="Open the task">Open</button></div>
           <div class="pl-item-meta">
             ${t.forName ? `<span>${mdEsc(t.forName)}</span>` : ""}
             ${t.startDate && t.startDate > plDate(d.now) ? `<span>Starts ${mdUk(t.startDate)}</span>` : ""}
@@ -362,7 +363,8 @@ function plBind(host) {
   });
 
   host.addEventListener("click", async e => {
-    const el = e.target.closest("[data-pl-week], [data-pl-day], [data-pl-item], [data-pl-unselect]");
+    const el = e.target.closest("[data-pl-week], [data-pl-day], [data-pl-open], [data-pl-item], [data-pl-unselect]");
+    if (el?.dataset.plOpen) { mdOpenTask(Number(el.dataset.plOpen)); return; }
     if (el?.dataset.plWeek !== undefined) {
       const step = Number(el.dataset.plWeek);
       plState.start = step === 0 ? null : plAddDays(plState.start, step * 7);
@@ -824,11 +826,54 @@ async function plImportIcs(file, keepTitles) {
 }
 
 // A meeting or blocked-out time: remove it (with Undo)
+// A meeting: log its time to a project, department or Admin/Training/…, or take it off the planner
 async function plBusyClick(id) {
   const b = plState.data.busy.find(x => x.id === id);
-  if (!b || !confirm(`Remove "${b.label}" ${b.start.slice(11)}–${b.end.slice(11)} from your planner? (It stays in Outlook.)`)) return;
+  if (!b) return;
+  const day = plDate(b.start), hours = (plTime(b.end) - plTime(b.start)) / 60;
+  const future = day > plDate(plState.data.now);
+  if (!mdState.lookups) { try { mdState.lookups = await apiRequest("/api/tasks/lookups"); } catch { /* the list just shows the work types */ } }
+  const m = mdModal(`
+    <h3>${mdEsc(b.label)}</h3>
+    <p class="md-muted">${plDayText(day)} ${b.start.slice(11)}–${b.end.slice(11)} · ${b.source === "Manual" ? "blocked out" : "from Outlook"}
+      ${b.loggedHours != null ? `<br>✓ ${mdHours(b.loggedHours)} logged to ${mdEsc(b.loggedTo || "")}.` : ""}</p>
+    ${b.loggedHours == null ? `
+    <form id="plBusyForm" class="md-log-form">
+      <label>For<select name="for" required>${mdForOptions(null, null, null)}</select></label>
+      <label>Hours<input type="number" name="hours" min="0.25" max="15" step="0.25" value="${hours}" required /></label>
+      <div class="md-log-msg form-message">${future ? "You can log this on the day of the meeting." : ""}</div>
+      <div class="md-actions"><button type="submit" class="primary-btn" ${future ? "disabled" : ""}>Log to timesheet</button></div>
+    </form>` : ""}
+    <div class="pl-menu">
+      <button type="button" class="secondary-btn" data-pl-busy-remove>Remove from planner</button>
+      <button type="button" class="secondary-btn" data-md-modal-close>Close</button>
+    </div>`);
+  m.querySelector("[data-md-modal-close]").addEventListener("click", mdCloseModal);
+  m.querySelector("[data-pl-busy-remove]").addEventListener("click", () => { mdCloseModal(); plRemoveBusy(b); });
+  const f = m.querySelector("#plBusyForm");
+  f?.addEventListener("submit", async e => {
+    e.preventDefault();
+    if (!f.for.value) { f.querySelector(".md-log-msg").textContent = "Pick what the meeting was for."; return; }
+    const btn = f.querySelector("button[type=submit]");
+    btn.disabled = true;
+    try {
+      const res = await apiRequest(`/api/planner/busy/${b.id}/log`, {
+        method: "POST", body: JSON.stringify({ ...mdForValue(f.for.value), hours: Number(f.hours.value) })
+      });
+      mdCloseModal();
+      showToast(res.message, "success");
+      await plLoad();
+    } catch (err) {
+      f.querySelector(".md-log-msg").textContent = err.message;
+      btn.disabled = false;
+    }
+  });
+}
+
+async function plRemoveBusy(b) {
+  if (!confirm(`Remove "${b.label}" ${b.start.slice(11)}–${b.end.slice(11)} from your planner? (It stays in Outlook.)`)) return;
   try {
-    const res = await apiRequest(`/api/planner/busy/${id}`, { method: "DELETE" });
+    const res = await apiRequest(`/api/planner/busy/${b.id}`, { method: "DELETE" });
     await plLoad();
     plUndoToast(res.message, () => apiRequest("/api/planner/busy", { method: "POST", body: JSON.stringify(res.removed) }));
   } catch (e) { showToast(e.message, "error"); }

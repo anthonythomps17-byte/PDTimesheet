@@ -103,4 +103,28 @@ public class PlannerRulesTests
         Assert.Equal(At(4, 10), PlannerRules.FitEnd(At(4, 8), 2m, d, None));
         Assert.Null(PlannerRules.FitEnd(At(4, 9, 30), 1m, d, others));                        // no room
     }
+
+    [Fact]
+    public void Meeting_time_under_a_task_block_is_counted_once()
+    {
+        // Monday 2 Nov on QA: meetings 11–13 and 13–15, blocks 11–12 and 13:30–14:30
+        var meetings = new List<(DateTime, DateTime)> { (At(2, 11), At(2, 13)), (At(2, 13), At(2, 15)), (At(2, 12), At(2, 12, 30)) };
+        var blocks = new List<(DateTime, DateTime)> { (At(2, 11), At(2, 12)), (At(2, 13, 30), At(2, 14, 30)) };
+        Assert.Equal(4m, PlannerRules.UnionHours(meetings));                       // the 12:00 one is inside 11–13
+        Assert.Equal(2m, PlannerRules.MeetingHoursOutside(meetings, blocks));
+        Assert.Equal(1.5m, PlannerRules.MeetingHoursOutside(new List<(DateTime, DateTime)> { (At(2, 15), At(2, 16, 30)) }, blocks));
+        Assert.Equal(0m, PlannerRules.MeetingHoursOutside(None, blocks));
+    }
+
+    [Fact]
+    public void A_reimported_meeting_only_fills_the_time_around_logged_ones()
+    {
+        var logged = new List<(DateTime, DateTime)> { (At(4, 10), At(4, 11)) };
+        Assert.Equal(new List<(DateTime, DateTime)> { (At(4, 9), At(4, 10)), (At(4, 11), At(4, 13)) },
+            PlannerRules.Outside((At(4, 9), At(4, 13)), logged));                          // split round it
+        Assert.Empty(PlannerRules.Outside((At(4, 10), At(4, 11)), logged));                 // the same meeting
+        Assert.Equal(new List<(DateTime, DateTime)> { (At(4, 11), At(4, 12)) },
+            PlannerRules.Outside((At(4, 10, 30), At(4, 12)), logged));
+        Assert.Single(PlannerRules.Outside((At(4, 14), At(4, 15)), logged));                // nothing in the way
+    }
 }

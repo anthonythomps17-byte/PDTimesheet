@@ -163,9 +163,16 @@ public static partial class PlannerOps
             }
             rows.Add(new CalendarBusy { UserId = me, Start = fit.Start, End = fit.End, Label = label, Source = source });
         }
+        // Meetings already logged to the timesheet stay; new ones only fill the time around them
+        var logged = (await db.CalendarBusy.AsNoTracking()
+            .Where(b => b.UserId == me && b.TimesheetEntryId != null && b.Start >= coverFrom.Date && b.Start < coverTo.Date.AddDays(1))
+            .Select(b => new { b.Start, b.End }).ToListAsync()).Select(b => (b.Start, b.End)).ToList();
+        if (logged.Count > 0)
+            rows = rows.SelectMany(r => PlannerRules.Outside((r.Start, r.End), logged)
+                .Select(p => new CalendarBusy { UserId = me, Start = p.Start, End = p.End, Label = r.Label, Source = r.Source })).ToList();
         var batch = Guid.NewGuid().ToString("N");
         rows.ForEach(r => r.ImportBatchId = batch);
-        db.CalendarBusy.RemoveRange(db.CalendarBusy.Where(b => b.UserId == me && replaceSources.Contains(b.Source) && b.Start >= coverFrom.Date && b.Start < coverTo.Date.AddDays(1)));
+        db.CalendarBusy.RemoveRange(db.CalendarBusy.Where(b => b.UserId == me && b.TimesheetEntryId == null && replaceSources.Contains(b.Source) && b.Start >= coverFrom.Date && b.Start < coverTo.Date.AddDays(1)));
         db.CalendarBusy.AddRange(rows);
         await db.SaveChangesAsync();
 
@@ -175,6 +182,43 @@ public static partial class PlannerOps
         var clashes = planned.Where(p => rows.Any(r => PlannerRules.Overlaps(p.Start, p.End, r.Start, r.End)))
             .Select(p => $"{p.Title} ({When(p.Start, p.End)})").ToList();
         return (rows.Count, rows.Select(r => r.Start.Date).Distinct().OrderBy(d => d).ToList(), clashes);
+    }
+
+    // ── Logging a meeting's time ─────────────────────────────────────────────
+    // To a project, a department (Department support) or Admin / Training / Reporting / Other, on
+    // the meeting's day. A logged meeting stays put when the calendar is imported again.
+    public static async Task<(string? Error, string Message)> LogBusy(AppDbContext db, AllocatedHoursForWeek allocated, int me, int id, PlannerBusyLogRequest r)
+    {
+        var row = await db.CalendarBusy.FirstOrDefaultAsync(b => b.Id == id && b.UserId == me);
+        if (row == null) return ("That meeting wasn't found.", "");
+        if (row.TimesheetEntryId != null) return ("That meeting's time is already logged.", "");
+        if (row.Start.Date > DateTime.Today) return ("That meeting hasn't happened yet. Log it on the day.", "");
+        var picked = (r.ProjectId != null ? 1 : 0) + (r.DepartmentId != null ? 1 : 0) + (string.IsNullOrWhiteSpace(r.WorkType) ? 0 : 1);
+        if (picked == 0) return ("Pick a project, a department, or Admin, Training, Reporting or Other.", "");
+        if (picked > 1) return ("Log a meeting to a project, a department or a work type, only one.", "");
+        var error = await TaskOps.CheckProjectAndPhase(db, r.ProjectId, null, null) ?? await TaskOps.CheckDepartment(db, r.ProjectId, r.DepartmentId, null);
+        if (error != null) return (error, "");
+
+        var workType = r.ProjectId != null ? "Project" : r.DepartmentId != null ? TaskCodes.DepartmentSupport
+            : TaskOps.WorkTypeOf(r.WorkType) ?? r.WorkType!.Trim();
+        var hours = Math.Round(r.Hours ?? PlannerRules.Hours(row.Start, row.End), 2);
+        var (logError, entry, dayHours) = await TaskOps.AddEntry(db, allocated, me, row.Start.Date, hours, workType, r.ProjectId, r.DepartmentId,
+            TaskOps.Clean(r.Notes, 1000) ?? TaskOps.Clean(row.Label, 1000), null);
+        if (logError != null) return (logError, "");
+        await db.SaveChangesAsync();
+        row.WorkType = workType;
+        row.ProjectId = r.ProjectId;
+        row.DepartmentId = r.DepartmentId;
+        row.LoggedHours = hours;
+        row.TimesheetEntryId = entry!.TimesheetEntryId;
+        await db.SaveChangesAsync();
+
+        var against = r.ProjectId != null
+            ? await db.Projects.AsNoTracking().Where(p => p.ProjectId == r.ProjectId).Select(p => p.ProjectName).FirstOrDefaultAsync()
+            : r.DepartmentId != null
+                ? "Department support · " + await db.Departments.AsNoTracking().Where(d => d.DepartmentId == r.DepartmentId).Select(d => d.DepartmentName).FirstOrDefaultAsync()
+                : workType;
+        return (null, $"Logged {hours:0.##}h to {against} on {TaskOps.DayText(row.Start)}. You have {dayHours + hours:0.##}h on the timesheet that day.");
     }
 
     // ── The Outlook feed ─────────────────────────────────────────────────────
@@ -289,6 +333,13 @@ public static partial class PlannerOps
             return Results.Ok(new { success = true, message = $"Blocked out {When(r.Start.Value, r.End.Value)}." });
         });
 
+        planner.MapPost("/busy/{id:int}/log", async (int id, PlannerBusyLogRequest r, ClaimsPrincipal user, AppDbContext db,
+            [Microsoft.AspNetCore.Mvc.FromServices] AllocatedHoursForWeek allocated) =>
+        {
+            var (error, message) = await LogBusy(db, allocated, FeatureAuth.UserId(user)!.Value, id, r);
+            return error != null ? Bad(error) : Results.Ok(new { success = true, message });
+        });
+
         planner.MapDelete("/busy/{id:int}", async (int id, ClaimsPrincipal user, AppDbContext db) =>
         {
             var me = FeatureAuth.UserId(user)!.Value;
@@ -296,7 +347,8 @@ public static partial class PlannerOps
             if (row == null) return Results.NotFound(new { success = false, message = "That busy time wasn't found." });
             db.CalendarBusy.Remove(row);
             await db.SaveChangesAsync();
-            return Results.Ok(new { success = true, message = "Removed.", removed = new { start = Local(row.Start), end = Local(row.End), label = row.Label } });
+            var message = row.LoggedHours != null ? $"Removed. The {row.LoggedHours:0.##}h logged stays on your timesheet." : "Removed.";
+            return Results.Ok(new { success = true, message, removed = new { start = Local(row.Start), end = Local(row.End), label = row.Label } });
         });
 
         // ── Outlook ──────────────────────────────────────────────────────────
@@ -363,7 +415,9 @@ public static partial class PlannerOps
                 {
                     personId = userId, weekStart = monday.ToString("yyyy-MM-dd", Inv),
                     plannedHours = inWeek.Sum(b => PlannerRules.Hours(b.Start, b.End)),
-                    busyHours = busy.Where(b => b.UserId == userId && PlannerRules.Monday(b.Start) == monday).Sum(b => PlannerRules.Hours(b.Start, b.End)),
+                    busyHours = PlannerRules.MeetingHoursOutside(
+                        busy.Where(b => b.UserId == userId && PlannerRules.Monday(b.Start) == monday).Select(b => (b.Start, b.End)),
+                        inWeek.Select(b => (b.Start, b.End))),
                     availableHours = available,
                     projects = inWeek.Where(b => b.ProjectId != null).GroupBy(b => (b.ProjectId, b.PhaseId))
                         .Select(g => new { projectId = g.Key.ProjectId, phaseId = g.Key.PhaseId, hours = g.Sum(b => PlannerRules.Hours(b.Start, b.End)) })

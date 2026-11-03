@@ -44,6 +44,22 @@ public class CalendarBusy
     public string   Source        { get; set; } = "";
     public string?  ImportBatchId { get; set; }
     public DateTime CreatedAt     { get; set; } = DateTime.UtcNow;
+    // Once its time is logged: what it went to and the timesheet entry (kept on a re-import)
+    public string?  WorkType         { get; set; }
+    public int?     ProjectId        { get; set; }
+    public int?     DepartmentId     { get; set; }
+    public decimal? LoggedHours      { get; set; }
+    public int?     TimesheetEntryId { get; set; }
+}
+
+// Logging a meeting's time: to a project, a department (Department support) or Admin/Training/…
+public class PlannerBusyLogRequest
+{
+    public decimal? Hours        { get; set; }   // default: the meeting's length
+    public int?     ProjectId    { get; set; }
+    public int?     DepartmentId { get; set; }
+    public string?  WorkType     { get; set; }
+    public string?  Notes        { get; set; }
 }
 
 // Answering a missed block: did (log its hours), partly (log some, say what's left), didnt (its time
@@ -107,6 +123,8 @@ public static class PlannerModel
             e.Property(x => x.Label).HasMaxLength(200).IsRequired();
             e.Property(x => x.Source).HasMaxLength(20).IsRequired();
             e.Property(x => x.ImportBatchId).HasMaxLength(50);
+            e.Property(x => x.WorkType).HasMaxLength(30);
+            e.Property(x => x.LoggedHours).HasColumnType("decimal(5,2)");
         });
     }
 }
@@ -278,6 +296,11 @@ public static partial class PlannerOps
         var now = DateTime.Now;
         var days = await Week(db, config, me, monday);
         var busy = await db.CalendarBusy.AsNoTracking().Where(b => b.UserId == me && b.Start >= monday && b.Start < monday.AddDays(7)).OrderBy(b => b.Start).ToListAsync();
+        // What logged meetings went to
+        var busyProjectIds = busy.Where(b => b.ProjectId != null).Select(b => b.ProjectId!.Value).Distinct().ToList();
+        var busyProjects = await db.Projects.AsNoTracking().Where(p => busyProjectIds.Contains(p.ProjectId)).ToDictionaryAsync(p => p.ProjectId, p => p.ProjectName);
+        var busyDeptIds = busy.Where(b => b.DepartmentId != null).Select(b => b.DepartmentId!.Value).Distinct().ToList();
+        var busyDepts = await db.Departments.AsNoTracking().Where(d => busyDeptIds.Contains(d.DepartmentId)).ToDictionaryAsync(d => d.DepartmentId, d => d.DepartmentName);
         var blocks = await db.TaskSchedules.AsNoTracking()
             .Where(b => b.UserId == me && b.Start >= monday && b.Start < monday.AddDays(7) && b.Status != PlannerCodes.Returned)
             .OrderBy(b => b.Start).ToListAsync();
@@ -318,7 +341,12 @@ public static partial class PlannerOps
         {
             start = Ymd(monday), now = Local(now), readOnly, personName,
             catchUp = await CatchUp(db, me, manager, now),
-            busy = busy.Select(b => new { b.Id, start = Local(b.Start), end = Local(b.End), b.Label, b.Source }),
+            busy = busy.Select(b => new
+            {
+                b.Id, start = Local(b.Start), end = Local(b.End), b.Label, b.Source, b.LoggedHours,
+                loggedTo = b.LoggedHours == null ? null : b.ProjectId != null ? busyProjects.GetValueOrDefault(b.ProjectId.Value)
+                    : b.DepartmentId != null ? $"Dept: {busyDepts.GetValueOrDefault(b.DepartmentId.Value)}" : b.WorkType
+            }),
             dayStart = days.FirstOrDefault()?.DayStart.ToString(@"hh\:mm") ?? "08:00",
             dayEnd = days.FirstOrDefault()?.DayEnd.ToString(@"hh\:mm") ?? "16:30",
             days = days.Select(d =>

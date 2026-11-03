@@ -358,28 +358,18 @@ public static class TaskOps
     // One entry on the user's own week, with the timesheet page's checks (TimesheetRules).
     // Then "how much is left?": the answer given, or what was left less these hours; Finished
     // sets nothing left and marks the task done. The first hours logged fix the estimate.
-    public static async Task<LogTimeResult> LogTime(AppDbContext db, AllocatedHoursForWeek allocated, TaskItem task, int me,
-        decimal hoursIn, DateTime? dateIn, string? workTypeIn, string? notes, decimal? remainingIn = null, bool finished = false)
+    // A timesheet entry for the person (making the week if they haven't one yet), once
+    // TimesheetRules.CheckLog passes. Added, not saved. DayHours: what the day had before it.
+    public static async Task<(string? Error, TimesheetEntry? Entry, decimal DayHours)> AddEntry(AppDbContext db, AllocatedHoursForWeek allocated, int me,
+        DateTime date, decimal hours, string workType, int? projectId, int? departmentId, string? notes, int? taskId)
     {
-        if (task.AssigneeId != me) return new("Only the person doing the task can log time against it.", "", 0, 0);
-        var remainingError = EstimateRules.CheckRemaining(remainingIn);
-        if (remainingError != null) return new(remainingError, "", 0, 0);
-        var loggedBefore = await LoggedHours(db, task.Id);
-
-        var today    = DateTime.Today;
-        var date     = (dateIn ?? today).Date;
-        var hours    = Math.Round(hoursIn, 2);
-        var workType = task.ProjectId != null ? "Project"
-            : task.DepartmentId != null ? TaskCodes.DepartmentSupport
-            : task.WorkType ?? WorkTypeOf(workTypeIn) ?? (workTypeIn ?? "");
-        var monday   = date.AddDays(-(((int)date.DayOfWeek + 6) % 7));
-
+        var monday = date.AddDays(-(((int)date.DayOfWeek + 6) % 7));
         var week = await db.TimesheetWeeks.FirstOrDefaultAsync(w => w.UserId == me && w.WeekStartDate == monday);
         var dayHours = week == null ? 0m
             : await db.TimesheetEntries.Where(e => e.TimesheetWeekId == week.TimesheetWeekId && e.EntryDate == date).SumAsync(e => (decimal?)e.Hours) ?? 0m;
 
-        var error = TimesheetRules.CheckLog(hours, date, today, workType, task.ProjectId, dayHours, week?.Submitted ?? false, task.DepartmentId);
-        if (error != null) return new(error, "", 0, 0);
+        var error = TimesheetRules.CheckLog(hours, date, DateTime.Today, workType, projectId, dayHours, week?.Submitted ?? false, departmentId);
+        if (error != null) return (error, null, 0);
 
         if (week == null)
         {
@@ -393,18 +383,39 @@ public static class TaskOps
             await db.SaveChangesAsync();
         }
 
-        db.TimesheetEntries.Add(new TimesheetEntry
+        var entry = new TimesheetEntry
         {
             TimesheetWeekId = week.TimesheetWeekId,
             EntryDate = date,
             WorkType = workType,
-            ProjectId = task.ProjectId,
-            DepartmentId = workType == TaskCodes.DepartmentSupport ? task.DepartmentId : null,
+            ProjectId = workType == "Project" ? projectId : null,
+            DepartmentId = workType == TaskCodes.DepartmentSupport ? departmentId : null,
             Hours = hours,
-            Notes = Clean(notes, 1000) ?? Clean(task.Title, 1000),
-            TaskId = task.Id,
+            Notes = notes,
+            TaskId = taskId,
             CreatedAt = DateTime.UtcNow
-        });
+        };
+        db.TimesheetEntries.Add(entry);
+        return (null, entry, dayHours);
+    }
+
+    public static async Task<LogTimeResult> LogTime(AppDbContext db, AllocatedHoursForWeek allocated, TaskItem task, int me,
+        decimal hoursIn, DateTime? dateIn, string? workTypeIn, string? notes, decimal? remainingIn = null, bool finished = false)
+    {
+        if (task.AssigneeId != me) return new("Only the person doing the task can log time against it.", "", 0, 0);
+        var remainingError = EstimateRules.CheckRemaining(remainingIn);
+        if (remainingError != null) return new(remainingError, "", 0, 0);
+        var loggedBefore = await LoggedHours(db, task.Id);
+
+        var date     = (dateIn ?? DateTime.Today).Date;
+        var hours    = Math.Round(hoursIn, 2);
+        var workType = task.ProjectId != null ? "Project"
+            : task.DepartmentId != null ? TaskCodes.DepartmentSupport
+            : task.WorkType ?? WorkTypeOf(workTypeIn) ?? (workTypeIn ?? "");
+
+        var (error, _, dayHours) = await AddEntry(db, allocated, me, date, hours, workType, task.ProjectId, task.DepartmentId,
+            Clean(notes, 1000) ?? Clean(task.Title, 1000), task.Id);
+        if (error != null) return new(error, "", 0, 0);
         task.UpdatedAt = DateTime.UtcNow;
         task.EstLockedAt ??= DateTime.UtcNow;
         var left = finished ? 0 : remainingIn ?? EstimateRules.LeftAfter(task.RemainingHours, task.EstHours, loggedBefore, hours);

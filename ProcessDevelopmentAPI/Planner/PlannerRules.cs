@@ -34,6 +34,38 @@ public static class PlannerRules
     public static decimal Hours(DateTime start, DateTime end) => (decimal)(end - start).TotalMinutes / 60m;
     public static bool Overlaps(DateTime aStart, DateTime aEnd, DateTime bStart, DateTime bEnd) => aStart < bEnd && bStart < aEnd;
     public static DateTime Monday(DateTime d) => d.Date.AddDays(-(((int)d.DayOfWeek + 6) % 7));
+
+    // Hours covered by any of the spans, overlaps counted once
+    public static decimal UnionHours(IEnumerable<(DateTime Start, DateTime End)> spans)
+    {
+        decimal total = 0;
+        DateTime? from = null, to = null;
+        foreach (var (s, e) in spans.Where(x => x.End > x.Start).OrderBy(x => x.Start))
+        {
+            if (to != null && s <= to) { if (e > to) to = e; continue; }
+            if (from != null) total += Hours(from.Value, to!.Value);
+            from = s; to = e;
+        }
+        if (from != null) total += Hours(from.Value, to!.Value);
+        return total;
+    }
+
+    // The parts of a span outside all the others
+    public static List<(DateTime Start, DateTime End)> Outside((DateTime Start, DateTime End) span, IEnumerable<(DateTime Start, DateTime End)> others)
+    {
+        var pieces = new List<(DateTime Start, DateTime End)> { span };
+        foreach (var (s, e) in others.Where(o => o.End > o.Start))
+            pieces = pieces.SelectMany(p => !Overlaps(p.Start, p.End, s, e) ? new[] { p }
+                : new[] { (p.Start, s), (e, p.End) }.Where(x => x.Item2 > x.Item1)).ToList();
+        return pieces;
+    }
+
+    // Meeting time that isn't already covered by a task block, so the two aren't counted twice
+    public static decimal MeetingHoursOutside(IEnumerable<(DateTime Start, DateTime End)> meetings, IEnumerable<(DateTime Start, DateTime End)> blocks)
+    {
+        var b = blocks.ToList();
+        return UnionHours(meetings.Concat(b)) - UnionHours(b);
+    }
     static string Clock(TimeSpan t) => $"{t.Hours:00}:{t.Minutes:00}";
 
     // Hours still to plan for a task: what's left less what's already in future planned blocks
