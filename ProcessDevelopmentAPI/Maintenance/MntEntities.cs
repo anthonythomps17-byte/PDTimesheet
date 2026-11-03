@@ -189,6 +189,30 @@ public class MntPlan
     public DateTime? ModifiedAt            { get; set; }
 
     public bool IsOpen => Status is "Planned" or "Missed";
+
+    // Open reported issues going with this job (not a column: MntWorld fills it, the planner sets it)
+    public List<MntReportedIssue> Issues { get; set; } = new();
+}
+
+// A problem reported on a machine that can wait for its next service. It goes with the machine's
+// next open planned job (PlanId), adding its days and labour to that job, until it's fixed.
+public class MntReportedIssue
+{
+    public int       IssueId     { get; set; }
+    public int       MachineId   { get; set; }
+    public string    Note        { get; set; } = "";
+    public int       Days        { get; set; } = 1;        // from the job's first day
+    public string    Trade       { get; set; } = "Mech";   // Mech / Elec
+    public int       People      { get; set; } = 1;        // each a full shift on each of its days
+    public string    Status      { get; set; } = "Open";   // Open / Fixed / Cancelled
+    public int?      PlanId      { get; set; }             // the job it goes with (open), or was fixed on
+    public string?   ReportedBy  { get; set; }
+    public DateTime  ReportedAt  { get; set; } = DateTime.UtcNow;
+    public string?   ClosedBy    { get; set; }
+    public DateTime? ClosedAt    { get; set; }
+    public string?   ClosedNotes { get; set; }
+    public string?   ModifiedBy  { get; set; }
+    public DateTime? ModifiedAt  { get; set; }
 }
 
 // A repeat job kept on a list (mostly contractor work) to pick from when adding a one-off job
@@ -425,6 +449,20 @@ public static class MntModel
             e.Property(x => x.CreatedBy).HasMaxLength(200);
             e.Property(x => x.ModifiedBy).HasMaxLength(200);
             e.Ignore(x => x.IsOpen);
+            e.Ignore(x => x.Issues);
+        });
+
+        mb.Entity<MntReportedIssue>(e =>
+        {
+            e.ToTable("ReportedIssues", "mnt");
+            e.HasKey(x => x.IssueId);
+            e.Property(x => x.Note).HasMaxLength(1000).IsRequired();
+            e.Property(x => x.Trade).HasMaxLength(10);
+            e.Property(x => x.Status).HasMaxLength(20);
+            e.Property(x => x.ReportedBy).HasMaxLength(200);
+            e.Property(x => x.ClosedBy).HasMaxLength(200);
+            e.Property(x => x.ClosedNotes).HasMaxLength(500);
+            e.Property(x => x.ModifiedBy).HasMaxLength(200);
         });
 
         mb.Entity<MntCompletion>(e =>

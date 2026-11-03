@@ -16,7 +16,8 @@ DEPLOY
    add_mnt_shift_report_hours.sql (hours from SCADA's SHIFT_REPORT), and
    add_mnt_multiday_oneoff.sql (tasks over several days, one-off jobs), and
    add_mnt_apprentices.sql (apprentices), add_mnt_rule_max_per_week.sql and
-   add_mnt_issue_week_do_together.sql (weekly limits, issued weeks, do together).
+   add_mnt_issue_week_do_together.sql (weekly limits, issued weeks, do together),
+   and add_mnt_reported_issues.sql (reported issues).
 2. Deploy the API build as usual. New in appsettings (optional, defaults shown):
      "Maintenance": { "NightlyEnabled": true, "NightlyHour": 2 }
 3. Copy the MaintenancePlanning folder over the existing site.
@@ -82,6 +83,24 @@ JOBS OVER SEVERAL DAYS, ONE-OFF JOBS, THE WEEKLY PLAN
   jobs ("H23", "PC5 Oven Maintenance") then one-off PM jobs; Planned Work rows
   the Planned Work jobs. Logos: put ngf-logo.png and nsg-logo.png in a Branding
   folder in the API folder (otherwise they're drawn as text).
+
+
+REPORTED ISSUES (Due list)
+- Found a problem that can wait for the next service? Due list > Report an
+  issue (or "Report issue" on a machine's row, or on a job on the Plan board):
+  what's wrong, days needed, trade (Mech/Elec) and people. Anyone signed in
+  can report one; managers, or whoever reported it, can edit or remove it.
+- It goes with the machine's next open planned job and adds its labour: each
+  person a full 8 h shift on each of its days, from the job's first day. A
+  2-day issue on a 1-day job makes the job 2 days (the machine is down both;
+  the extra day goes on the next day the machine may come down). It moves with
+  the job. With no job planned yet, it waits and the planner books it with the
+  machine's next one (and allows for its days and labour).
+- Complete: tick the issues fixed on the job. Any left go on to the
+  machine's next job. The Plan board shows "+1 issue" on the job; the plan PDF
+  lists them; the weekly sheet says "H23 + 1 issue".
+- SCADA_LIVE has no maintenance notes to use: its Notes columns (alarm tables)
+  are always empty, so issues are kept in mnt.ReportedIssues.
 
 
 HOW THE PLANNER DECIDES

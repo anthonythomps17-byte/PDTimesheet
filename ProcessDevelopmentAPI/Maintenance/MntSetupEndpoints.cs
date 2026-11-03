@@ -19,6 +19,7 @@ public static partial class MntEndpoints
         MapLabour(mnt);
         MapPlan(mnt);
         MapOneOffs(mnt);
+        MapIssues(mnt);
         MapReports(mnt);
     }
 

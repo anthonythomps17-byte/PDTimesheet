@@ -204,6 +204,13 @@ ul.plain { margin: 0; padding-left: 18px; }
 .flag.red { background: #fee2e2; color: #991b1b; }
 .flag.amber { background: #fef3c7; color: #92400e; }
 .flag.done { background: #dcfce7; color: #166534; }
+.flag.issue { background: #ede9fe; color: #5b21b6; }
+/* Reported issues */
+.issue-badge { margin-left: 6px; border: 0; border-radius: 999px; padding: 1px 7px; font-size: 11px; font-weight: 900; background: #ede9fe; color: #5b21b6; cursor: pointer; }
+.issue-note { max-width: 420px; white-space: pre-wrap; }
+.due-actions { white-space: nowrap; }
+.due-actions .small + .small { margin-left: 4px; }
+.issue-checks { list-style: none; padding-left: 0; }
 .backlog { border: 1px dashed #fca5a5; background: #fef2f2; border-radius: 16px; padding: 8px 10px; margin-bottom: 10px; }
 .backlog-head { color: #991b1b; font-weight: 800; font-size: 13px; margin-bottom: 6px; }
 .backlog-cards { display: flex; flex-wrap: wrap; gap: 6px; }

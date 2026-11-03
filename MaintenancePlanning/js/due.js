@@ -1,8 +1,10 @@
 // Due list: every machine × task with % of interval used, projected due date and RAG
 // (green below threshold, amber planned, red at risk / overdue / due but not planned,
-// grey when it needs a "last done" baseline).
+// grey when it needs a "last done" baseline). Above it, the reported issues waiting for each machine's
+// next service; anyone can report one from here.
 const dueModule = (() => {
   let rows = [];
+  let reported = [];   // open reported issues
   let ragFilter = "";
 
   function host() { return document.getElementById("dueContent"); }
@@ -41,6 +43,42 @@ const dueModule = (() => {
     return `${fmt.hours(r.last7Days, 0)} h${r.last7Days === 0 ? `<small>not running</small>` : ""}`;
   }
 
+  // "2 issues" beside a machine that has reported issues waiting
+  function issueBadge(machineId) {
+    const n = reported.filter(i => i.machineId === machineId).length;
+    return n ? ` <button type="button" class="issue-badge" data-issues="${machineId}" title="Reported issues for its next service">${n} issue${n === 1 ? "" : "s"}</button>` : "";
+  }
+
+  // Reported issues waiting for their machine's next service
+  function issuesCard() {
+    if (!reported.length) return "";
+    const list = [...reported].sort((a, b) => a.machine.localeCompare(b.machine, "en", { numeric: true }));
+    return `
+      <div class="card" id="dueIssues">
+        <h2 class="card-title">Reported issues for the next service (${reported.length})</h2>
+        <table class="mnt-table compact">
+          <thead><tr><th>Machine</th><th>Issue</th><th>Needs</th><th>Goes with</th><th>Reported</th><th></th></tr></thead>
+          <tbody>${list.map(i => `
+            <tr>
+              <td><strong>${escapeHtml(i.machine)}</strong></td>
+              <td class="issue-note">${escapeHtml(i.note)}</td>
+              <td>${escapeHtml(mntIssues.need(i))}</td>
+              <td>${i.planOpen ? `<button type="button" class="link-btn" data-week="${escapeHtml(isoWeek(i.plannedDate))}">${escapeHtml(mntIssues.goesWith(i))}</button>`
+                                 : `<span class="muted">${escapeHtml(mntIssues.goesWith(i))}</span>`}</td>
+              <td>${escapeHtml(i.reportedBy || "")}<small>${fmt.utc(i.reportedAt)}</small></td>
+              <td>${i.canEdit ? `<button type="button" class="secondary-btn small" data-edit-issue="${i.issueId}">Edit</button>` : ""}</td>
+            </tr>`).join("")}</tbody>
+        </table>
+      </div>`;
+  }
+
+  function wireIssues() {
+    document.querySelectorAll("#dueIssues [data-week]").forEach(b =>
+      b.addEventListener("click", () => navigateTo("plan", { week: b.dataset.week })));
+    document.querySelectorAll("#dueIssues [data-edit-issue]").forEach(b =>
+      b.addEventListener("click", () => mntIssues.open({ issue: reported.find(i => i.issueId === Number(b.dataset.editIssue)), done: load })));
+  }
+
   function renderRows() {
     const search = (document.getElementById("dueSearch")?.value || "").trim().toLowerCase();
     const shown = rows
@@ -52,7 +90,7 @@ const dueModule = (() => {
     document.getElementById("dueRows").innerHTML = shown.map(r => `
       <tr>
         <td class="rag-cell"><span class="rag rag-${r.rag}" title="${escapeHtml(r.ragText)}"></span>${escapeHtml(r.ragText)}</td>
-        <td><strong>${escapeHtml(r.machine)}</strong><small>${escapeHtml(r.type)} · ${escapeHtml(r.group || r.department)}</small></td>
+        <td><strong>${escapeHtml(r.machine)}</strong>${issueBadge(r.machineId)}<small>${escapeHtml(r.type)} · ${escapeHtml(r.group || r.department)}</small></td>
         <td>${escapeHtml(r.task)}<small>${escapeHtml(trigger(r))} · M ${fmt.hours(r.mechHours)} h / E ${fmt.hours(r.elecHours)} h</small></td>
         <td>${pctBar(r)}${r.hoursUsed != null ? `<small>${fmt.hours(r.hoursUsed, 0)} h used${r.ratePerDay ? ` · ${fmt.hours(r.ratePerDay)} h/day` : ""}</small>` : ""}</td>
         <td>${lastWeek(r)}</td>
@@ -60,11 +98,16 @@ const dueModule = (() => {
         <td>${planText(r)}</td>
         <td class="due-notes">${r.issues.length ? `<span class="text-red">${escapeHtml(r.issues.join("; "))}</span>` : ""}
             ${r.blocked ? `<small>blocked: ${escapeHtml(r.blocked)}</small>` : ""}</td>
-        <td>${manager ? `<button type="button" class="secondary-btn small" data-baseline="${r.machineId}:${r.taskId}">Last done</button>` : ""}</td>
+        <td class="due-actions">${manager ? `<button type="button" class="secondary-btn small" data-baseline="${r.machineId}:${r.taskId}">Last done</button>` : ""}
+          <button type="button" class="secondary-btn small" data-report="${r.machineId}">Report issue</button></td>
       </tr>`).join("") || `<tr><td colspan="9" class="empty">Nothing to show.</td></tr>`;
 
     document.querySelectorAll("#dueRows [data-week]").forEach(b =>
       b.addEventListener("click", () => navigateTo("plan", { week: b.dataset.week })));
+    document.querySelectorAll("#dueRows [data-report]").forEach(b =>
+      b.addEventListener("click", () => mntIssues.open({ machineId: Number(b.dataset.report), done: load })));
+    document.querySelectorAll("#dueRows [data-issues]").forEach(b =>
+      b.addEventListener("click", () => document.getElementById("dueIssues")?.scrollIntoView({ behavior: "smooth" })));
     document.querySelectorAll("#dueRows [data-baseline]").forEach(b =>
       b.addEventListener("click", () => {
         const [m, t] = b.dataset.baseline.split(":").map(Number);
@@ -114,6 +157,7 @@ const dueModule = (() => {
           <div id="dueFilters"></div>
           <div class="tool-group">
             <input id="dueSearch" type="search" placeholder="Search machine or task…" />
+            <button type="button" id="dueReport" class="secondary-btn">Report an issue</button>
             ${manager ? `<button type="button" id="dueRunPlanner" class="primary-btn">Run planner</button>` : ""}
           </div>
         </div>
@@ -127,9 +171,11 @@ const dueModule = (() => {
             <tbody id="dueRows"></tbody>
           </table>
         </div>
-        <p class="hint">Planning starts at each task's threshold (usually 90% of the interval), or ${data.horizonDays} days before a calendar due date.
+        <p class="hint">Found something that can wait for the next service? Report an issue: it goes with the machine's next planned job, adding its days and labour.
+          Planning starts at each task's threshold (usually 90% of the interval), or ${data.horizonDays} days before a calendar due date.
           "Last 7 days" is the hours the machine ran this past week, from SCADA.</p>
-      </div>`;
+      </div>
+      ${issuesCard()}`;
 
     mntFilters.render(document.getElementById("dueFilters"), load);
     document.getElementById("dueSearch").addEventListener("input", renderRows);
@@ -141,6 +187,8 @@ const dueModule = (() => {
       renderRows();
     });
     document.getElementById("dueRunPlanner")?.addEventListener("click", runPlanner);
+    document.getElementById("dueReport").addEventListener("click", () => mntIssues.open({ done: load }));
+    wireIssues();
     renderRows();
   }
 
@@ -164,6 +212,7 @@ const dueModule = (() => {
       await mntMeta.get();
       const data = await api.mntGet(`/due${mntFilters.query()}`);
       rows = data.rows;
+      reported = data.issues || [];
       render(data);
     } catch (error) {
       host().innerHTML = `<div class="card error-text">Could not load the due list: ${escapeHtml(error.message)}</div>`;

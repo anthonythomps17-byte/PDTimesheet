@@ -62,6 +62,7 @@ public class AppDbContext : DbContext
     public DbSet<MntOneOffJob> MntOneOffJobs { get; set; }
     public DbSet<MntIssuedWeek> MntIssuedWeeks { get; set; }
     public DbSet<MntJobTemplate> MntJobTemplates { get; set; }
+    public DbSet<MntReportedIssue> MntReportedIssues { get; set; }
     public DbSet<MntCurrentHours> MntCurrentHours { get; set; }
 
     // FEATURE FLAGS + MY TASKS (see Tasks/TaskEntities.cs)

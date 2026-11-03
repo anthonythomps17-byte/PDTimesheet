@@ -94,6 +94,14 @@ public static class MntPlanner
             foreach (var (plan, _, _) in created) db.MntPlans.Add(plan);
             await db.SaveChangesAsync();
 
+            // Reported issues the new jobs took on now point at them
+            foreach (var (plan, _, _) in created.Where(c => c.Plan.Issues.Count > 0))
+            {
+                var ids = plan.Issues.Select(i => i.IssueId).ToList();
+                await db.MntReportedIssues.Where(i => ids.Contains(i.IssueId) && i.Status == "Open")
+                    .ExecuteUpdateAsync(s => s.SetProperty(i => i.PlanId, plan.PlanId));
+            }
+
             foreach (var (plan, m, t) in created)
             {
                 db.MntPlanChanges.Add(new MntPlanChange
@@ -133,10 +141,12 @@ public static class MntPlanner
         List<(MntMachine M, MntTask T, MntDueInfo Due)> due, DateTime today, string by, MntRunResult result)
     {
         var created = new List<(MntPlan Plan, MntMachine M, MntTask T)>();
-        MntPlan Place(MntMachine m, MntTask t, MntDueInfo info, DateTime dueDate, DateTime date, string? extra, bool atRisk, string? note)
+        MntPlan Place(MntMachine m, MntTask t, MntDueInfo info, DateTime dueDate, DateTime date, string? extra, bool atRisk, string? note,
+            List<MntReportedIssue>? issues = null)
         {
             var plan = new MntPlan
             {
+                Issues        = issues ?? new(),
                 MachineId     = m.MachineId,
                 TaskId        = t.TaskId,
                 PlannedDate   = date,
@@ -179,14 +189,16 @@ public static class MntPlanner
                 if (joined) continue;
             }
 
-            var slot = dueDate >= today ? MntSlots.Find(w, m, t, today, dueDate) : new MntSlotResult();
+            // The machine's waiting reported issues go with its first job, adding their days and labour
+            var issues = w.IssuesForNewPlan(m);
+            var slot = dueDate >= today ? MntSlots.Find(w, m, t, today, dueDate, null, issues) : new MntSlotResult();
             var date = slot.Date;
             var extra = slot.ExtraDates;
             var atRisk = false;
             if (date == null)
             {
                 var after = MntSlots.Find(w, m, t, dueDate < today ? today : dueDate.AddDays(1),
-                                          dueDate.AddDays(w.Settings.SearchAfterDueDays));
+                                          dueDate.AddDays(w.Settings.SearchAfterDueDays), null, issues);
                 slot.Including(after);   // the reason it's late covers both searches
                 if (after.Date == null)
                 {
@@ -203,7 +215,7 @@ public static class MntPlanner
                 atRisk = true;
             }
 
-            Place(m, t, info, dueDate, date.Value, extra, atRisk, slot.Summary());
+            Place(m, t, info, dueDate, date.Value, extra, atRisk, slot.Summary(), issues);
 
             // Do together: bring this machine's other tasks due within the window onto the same stop
             if (together <= 0) continue;
@@ -311,6 +323,10 @@ public static class MntPlanner
         db.MntPlans.Add(plan);
         await db.SaveChangesAsync();
 
+        // Its reported issues go with it
+        await db.MntReportedIssues.Where(i => i.PlanId == old.PlanId && i.Status == "Open")
+            .ExecuteUpdateAsync(s => s.SetProperty(i => i.PlanId, plan.PlanId));
+
         // Anything still waiting on the old row is overtaken by this move
         var pending = await db.MntPlanChanges.Where(c => c.PlanId == old.PlanId && c.Status == "Pending").ToListAsync();
         foreach (var c in pending)
@@ -367,7 +383,7 @@ public static class MntPlanner
                         {
                             (bm, be) = w.Bookings.Load(d, site);
                             if (cap.Shortfall(bm, be) <= 0) break;
-                            var day = MntJobDays.Day(w.Tasks[p.TaskId], i);
+                            var day = MntJobDays.Day(w.Tasks[p.TaskId], i, p.Issues);
                             var helps = (day.MechHours > 0 && bm > cap.Mech.Capacity) || (day.ElecHours > 0 && be > cap.Elec.Capacity);
                             if (!helps) continue;
 
@@ -381,7 +397,7 @@ public static class MntPlanner
                     // Jobs that no longer have their crew that day (hours can fit while people don't)
                     var crewless = w.Bookings.Entries(d)
                         .Where(x => !handled.Contains(x.Plan.PlanId) && MntLabour.SameSite(w.Machines[x.Plan.MachineId].Site, site)
-                                    && MntJobDays.Day(w.Tasks[x.Plan.TaskId], x.Day) is var day
+                                    && MntJobDays.Day(w.Tasks[x.Plan.TaskId], x.Day, x.Plan.Issues) is var day
                                     && cap.CrewShort(day.MechPeople, day.ElecPeople).Count > 0)
                         .Select(x => x.Plan)
                         .ToList();
@@ -409,7 +425,7 @@ public static class MntPlanner
         w.Bookings.Remove(p);
 
         var due = p.DueDate ?? d;
-        var slot = due > d ? MntSlots.Find(w, m, t, d.AddDays(1), due, p.PlanId) : new MntSlotResult();
+        var slot = due > d ? MntSlots.Find(w, m, t, d.AddDays(1), due, p.PlanId, p.Issues) : new MntSlotResult();
         var tracked = await db.MntPlans.FirstAsync(x => x.PlanId == p.PlanId);
         tracked.LabourShort = true;
         tracked.ModifiedBy = by;
@@ -422,6 +438,7 @@ public static class MntPlanner
             await db.SaveChangesAsync();
             var moved = await Reschedule(db, p.PlanId, slot.Date.Value, slot.ExtraDates, $"Labour – absence: re-slotted from {MntDates.Short(d)}",
                 "LabourAbsence", by, "Absence", labourShort: true);
+            moved.Issues = p.Issues;
             w.Bookings.Add(moved);
             return new MntImpact(moved.PlanId, m.Code, t.Name, MntDates.Ymd(d), "Moved", MntDates.Ymd(slot.Date.Value),
                 $"Moved to {MntDates.Short(slot.Date.Value)} (same week)");
@@ -432,7 +449,7 @@ public static class MntPlanner
         if (target == null)
         {
             tracked.AtRisk = true;
-            var after = MntSlots.Find(w, m, t, (due > d ? due : d).AddDays(1), due.AddDays(w.Settings.SearchAfterDueDays), p.PlanId);
+            var after = MntSlots.Find(w, m, t, (due > d ? due : d).AddDays(1), due.AddDays(w.Settings.SearchAfterDueDays), p.PlanId, p.Issues);
             target = after.Date;
             targetExtra = after.ExtraDates;
         }
@@ -454,7 +471,7 @@ public static class MntPlanner
                 Status = "Pending", Source = "Absence", CreatedBy = by
             });
             // Hold the proposed day so the next job doesn't take the same hours
-            w.Bookings.Add(new MntPlan { PlanId = p.PlanId, MachineId = p.MachineId, TaskId = p.TaskId, PlannedDate = target.Value, ExtraDates = targetExtra, Status = "Planned" });
+            w.Bookings.Add(new MntPlan { PlanId = p.PlanId, MachineId = p.MachineId, TaskId = p.TaskId, PlannedDate = target.Value, ExtraDates = targetExtra, Status = "Planned", Issues = p.Issues });
         }
         else
         {

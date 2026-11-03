@@ -293,8 +293,15 @@ public static class MntPdf
                 Cell().AlignRight().Text(H(c.ElecHours));
                 Cell().Text(c.DueDate != null ? Day(c.DueDate) : "–");
                 Cell().Text(Flags(c)).FontColor(risky ? Red : c.Status == "Done" ? Green : Ink).SemiBold();
-                Cell().Text(string.Join(" · ", new[] { c.RescheduleReason, c.DelayReason, c.BlockedReason }
-                    .Where(s => !string.IsNullOrWhiteSpace(s)).Distinct())).FontSize(7).FontColor(Grey);
+                Cell().Column(col =>
+                {
+                    // Reported issues going with the job, on its first day
+                    if (c.Day == 0)
+                        foreach (var i in c.Issues)
+                            col.Item().Text($"Issue: {i.Note} ({i.Need})").FontSize(7).FontColor(Ink);
+                    col.Item().Text(string.Join(" · ", new[] { c.RescheduleReason, c.DelayReason, c.BlockedReason }
+                        .Where(s => !string.IsNullOrWhiteSpace(s)).Distinct())).FontSize(7).FontColor(Grey);
+                });
             }
         });
     }

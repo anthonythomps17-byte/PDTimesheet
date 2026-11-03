@@ -337,3 +337,89 @@ async function downloadFile(path, fallbackName) {
 }
 
 const DAY_BITS = [["Mon", 1], ["Tue", 2], ["Wed", 4], ["Thu", 8], ["Fri", 16], ["Sat", 32], ["Sun", 64]];
+
+// Reported issues: a problem found on a machine that can wait for its next service. It goes with the
+// machine's next planned job, adding its days and labour (a day = one 8 h shift per person).
+const mntIssues = (() => {
+  const SHIFT_HOURS = 8;
+
+  // e.g. "1 day, Elec ×2"
+  function need(i) {
+    return `${i.days} day${i.days === 1 ? "" : "s"}, ${i.trade}${i.people > 1 ? ` ×${i.people}` : ""}`;
+  }
+
+  // Where it is on the plan, e.g. "With Oven service, Thu 29 Oct" or "Waiting for the next planned job"
+  function goesWith(i) {
+    if (i.status !== "Open") return i.status === "Fixed" ? `Fixed${i.closedBy ? ` by ${i.closedBy}` : ""}` : "Removed";
+    return i.planOpen ? `With ${i.task}, ${fmt.day(i.plannedDate)}` : "Waiting for the next planned job";
+  }
+
+  // Add (machineId to start on, or a choice of machines) or edit; done() after a change
+  async function open({ issue = null, machineId = null, done = () => {} }) {
+    const meta = await mntMeta.get();
+    const i = issue || { machineId, days: 1, trade: "Mech", people: 1, note: "" };
+    const machines = (meta.machines || []).filter(m => m.active || m.machineId === i.machineId)
+      .sort((a, b) => a.code.localeCompare(b.code, "en", { numeric: true }));
+    const opt = (v, l, cur) => `<option value="${escapeHtml(v)}" ${String(v) === String(cur ?? "") ? "selected" : ""}>${escapeHtml(l)}</option>`;
+    const send = async body => {
+      const res = await (issue ? api.mntPut(`/issues/${issue.issueId}`, body) : api.mntPost("/issues", body));
+      showToast(res.message, "success");
+      done();
+    };
+    const close = status => async () => {
+      const ok = status === "Fixed"
+        ? await mntModal.confirm("Mark fixed", `Mark "${issue.note}" as fixed? It comes off the plan.`, "Mark fixed")
+        : await mntModal.confirm("Remove issue", `Remove "${issue.note}"? It comes off the plan.`, "Remove", "danger");
+      if (!ok) return;
+      try {
+        const res = await api.mntPost(`/issues/${issue.issueId}/close`, { status });
+        showToast(res.message, "success");
+        done();
+      } catch (error) { showToast(error.message, "error"); }
+    };
+
+    const dlg = mntModal.open({
+      title: issue ? `Issue – ${issue.machine}` : "Report an issue",
+      body: `
+        <div class="form-grid">
+          <label class="span-2">Machine
+            <select name="machineId" ${issue ? "disabled" : ""}>${issue || machineId ? "" : opt("", "— choose —", "")}${machines.map(m =>
+              opt(m.machineId, `${m.code}${m.name !== m.code ? ` – ${m.name}` : ""}`, i.machineId)).join("")}</select></label>
+          <label class="span-2">What's wrong / what needs doing
+            <textarea name="note" maxlength="1000" rows="3" placeholder="e.g. Gearbox noisy – change the input bearing">${escapeHtml(i.note || "")}</textarea></label>
+          <label>Days needed <input name="days" type="number" min="1" max="10" step="1" value="${i.days}" /></label>
+          <label>Trade <select name="trade">${opt("Mech", "Mech", i.trade)}${opt("Elec", "Elec", i.trade)}</select></label>
+          <label>People <input name="people" type="number" min="1" max="10" step="1" value="${i.people}" /></label>
+        </div>
+        <p class="hint" data-issue-hint></p>
+        ${issue ? `<p class="hint">${escapeHtml(goesWith(issue))} · reported by ${escapeHtml(issue.reportedBy || "?")}, ${fmt.utc(issue.reportedAt)}</p>` : ""}`,
+      actions: [
+        { label: "Cancel" },
+        ...(issue ? [
+          { label: "Remove", kind: "danger", onClick: () => { setTimeout(close("Cancelled")); } },
+          { label: "Mark fixed", onClick: () => { setTimeout(close("Fixed")); } }
+        ] : []),
+        {
+          label: issue ? "Save" : "Report issue", kind: "primary",
+          onClick: async d => {
+            const f = readForm(d);
+            const machine = issue ? issue.machineId : Number(f.machineId);
+            if (!machine) throw new Error("Choose the machine.");
+            await send({ machineId: machine, note: f.note, days: f.days ?? 1, trade: f.trade, people: f.people ?? 1 });
+          }
+        }
+      ]
+    });
+    const hint = () => {
+      const f = readForm(dlg);
+      const days = f.days || 1, people = f.people || 1;
+      dlg.querySelector("[data-issue-hint]").textContent =
+        `Goes with the machine's next planned job: adds ${days} day${days === 1 ? "" : "s"} of ${people} ${f.trade} ${people === 1 ? "person" : "people"} ` +
+        `(${fmt.hours(days * people * SHIFT_HOURS)} h – a day is one ${SHIFT_HOURS} h shift). If that's longer than the job, the machine is down the extra days.`;
+    };
+    dlg.querySelectorAll("input, select").forEach(el => el.addEventListener("input", hint));
+    hint();
+  }
+
+  return { open, need, goesWith };
+})();

@@ -61,6 +61,9 @@ const homeModule = (() => {
       tiles.push(tile("due", count("red"), "need attention", "overdue, at risk or not planned", count("red") ? "bad" : "good"));
       tiles.push(tile("due", count("amber"), "planned", "on the plan, not done yet"));
       if (count("grey")) tiles.push(tile("due", count("grey"), "need a last done", "can't work out when they're due", "warn"));
+      const issues = due.issues || [];
+      if (issues.length) tiles.push(tile("due", issues.length, issues.length === 1 ? "reported issue" : "reported issues",
+        `for the next service${issues.some(i => !i.planOpen) ? ` · ${issues.filter(i => !i.planOpen).length} not on a job yet` : ""}`, "warn"));
     }
     if (tiles.length) parts.push(`<div class="home-tiles">${tiles.join("")}</div>`);
 

@@ -12,7 +12,8 @@ const completeModule = (() => {
       <button type="button" class="job-btn ${late ? "late" : ""}" data-plan="${p.planId}">
         <span class="job-main"><strong>${escapeHtml(p.machine)}</strong> ${escapeHtml(p.task)}</span>
         <span class="job-sub">${fmt.day(p.plannedDate)}${p.status === "Missed" ? " · Missed" : ""}${p.atRisk ? " · At risk" : ""}
-          · ${[p.mechHours > 0 ? `Mech ${fmt.hours(p.mechHours)} h` : "", p.elecHours > 0 ? `Elec ${fmt.hours(p.elecHours)} h` : ""].filter(Boolean).join(" · ")}</span>
+          · ${[p.mechHours > 0 ? `Mech ${fmt.hours(p.mechHours)} h` : "", p.elecHours > 0 ? `Elec ${fmt.hours(p.elecHours)} h` : "",
+               p.issueCount ? `+${p.issueCount} reported issue${p.issueCount === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ")}</span>
       </button>`;
   }
 
@@ -89,6 +90,13 @@ const completeModule = (() => {
               <input type="text" class="check-note" data-note="${i}" placeholder="Note (optional)" maxlength="300" />
             </li>`).join("")}</ol>` : `<p class="muted">This task has no checklist.</p>`}
 
+          ${d.issues?.length ? `
+            <h3>Reported issues</h3>
+            <p class="muted small">Tick the ones fixed on this job. Any left unticked go on to ${escapeHtml(d.machine.code)}'s next planned job.</p>
+            <ul class="checklist issue-checks">${d.issues.map(i => `
+              <li><label class="check-line"><input type="checkbox" data-fixed="${i.issueId}" />
+                <span>${escapeHtml(i.note)} <span class="muted">· ${escapeHtml(mntIssues.need(i))}${i.reportedBy ? ` · ${escapeHtml(i.reportedBy)}` : ""}</span></span></label></li>`).join("")}</ul>` : ""}
+
           <h3>2. Hours and date</h3>
           <div class="form-grid">
             ${usesHours && d.machine.hoursSource === "ScadaShift" ? `<label>Hours since last maintenance (SCADA)
@@ -142,7 +150,8 @@ const completeModule = (() => {
         const res = await api.mntPost(`/plan/${planId}/complete`, {
           completedDate: f.completedDate, hoursAtCompletion: f.hoursAtCompletion, checklist: items, notes: f.notes,
           delayReasonCode: f.completedDate > d.plannedWeekEnds ? f.delayReasonCode : null, delayNotes: f.delayNotes,
-          signOff: !!f.signOff
+          signOff: !!f.signOff,
+          fixedIssueIds: [...form.querySelectorAll("[data-fixed]:checked")].map(x => Number(x.dataset.fixed))
         });
         showToast(res.message, "success");
         load();
@@ -166,7 +175,8 @@ const completeModule = (() => {
           <dt>Hours</dt><dd>${fmt.hours(c.hoursAtCompletion)}</dd>
           ${c.notes ? `<dt>Notes</dt><dd>${escapeHtml(c.notes)}</dd>` : ""}
         </dl>
-        ${items.length ? `<ul class="plain">${items.map(x => `<li>${x.done ? "✔" : "✘"} ${escapeHtml(x.item)}${x.note ? ` – <em>${escapeHtml(x.note)}</em>` : ""}</li>`).join("")}</ul>` : ""}`,
+        ${items.length ? `<ul class="plain">${items.map(x => `<li>${x.done ? "✔" : "✘"} ${escapeHtml(x.item)}${x.note ? ` – <em>${escapeHtml(x.note)}</em>` : ""}</li>`).join("")}</ul>` : ""}
+        ${d.issues?.length ? `<h3>Issues fixed</h3><ul class="plain">${d.issues.map(i => `<li>✔ ${escapeHtml(i.note)}</li>`).join("")}</ul>` : ""}`,
       actions: [{ label: "Close" }]
     });
   }

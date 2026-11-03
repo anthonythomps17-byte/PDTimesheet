@@ -34,6 +34,15 @@ public sealed class MntWorld
     public Dictionary<int, MachineHours>    Hours    { get; init; } = new();
     public List<MntOneOffJob>               OneOffs  { get; init; } = new();   // not cancelled, overlapping the labour dates
     public Dictionary<DateTime, MntIssuedWeek> Issued { get; init; } = new();  // issued weeks by their Saturday
+    public List<MntReportedIssue>           Issues   { get; init; } = new();   // open reported issues
+
+    // Open issues not going with an open job yet: they go with the machine's next one
+    public List<MntReportedIssue> WaitingIssues(int machineId) =>
+        Issues.Where(i => i.MachineId == machineId && !Plans.Any(p => p.IsOpen && p.PlanId == i.PlanId && i.PlanId != null)).ToList();
+
+    // The issues a new job on the machine takes: its waiting ones, when it has no other open job
+    public List<MntReportedIssue>? IssuesForNewPlan(MntMachine m) =>
+        Plans.Any(p => p.IsOpen && p.MachineId == m.MachineId) ? null : WaitingIssues(m.MachineId) is { Count: > 0 } list ? list : null;
 
     // In an issued week: the planner doesn't book there and absences only propose moves
     public bool IsFrozen(DateTime d) => Issued.ContainsKey(MntReports.Saturday(d));
@@ -95,6 +104,11 @@ public sealed class MntWorld
         var oneOffs  = await db.MntOneOffJobs.AsNoTracking()
             .Where(j => j.Status != "Cancelled" && j.StartDate <= labourTo && j.EndDate >= labourFrom)
             .ToListAsync();
+        // Open issues ride on their open job, adding to its days and labour
+        var issues = await db.MntReportedIssues.AsNoTracking().Where(i => i.Status == "Open").ToListAsync();
+        foreach (var p in plans.Where(p => p.IsOpen))
+            p.Issues = issues.Where(i => i.PlanId == p.PlanId).ToList();
+
         var bookings = new MntBookings(machines, tasks, completedOn);
         foreach (var p in plans) bookings.Add(p);
         foreach (var j in oneOffs) bookings.Add(j);
@@ -113,6 +127,7 @@ public sealed class MntWorld
             Plans       = plans,
             CompletedOn = completedOn,
             OneOffs     = oneOffs,
+            Issues      = issues,
             Issued      = await db.MntIssuedWeeks.AsNoTracking().Where(i => i.WeekStart >= labourFrom.AddDays(-7))
                                   .ToDictionaryAsync(i => i.WeekStart),
             Hours       = withHours ? await MntHoursReader.Load(db, machines.Values, settings, today) : new(),
@@ -397,6 +412,38 @@ public static class MntJobDays
 
     public static string DayLabel(MntTask t, int i) => Day(t, i).Name ?? $"Day {i + 1}";
 
+    // A reported issue's person-day: one full shift
+    public const decimal IssueShiftHours = 8m;
+
+    // The task's days with the job's reported issues on top. Each issue runs from the first day for its
+    // Days, adding People × a shift of its trade's hours, and needs its People together (the crew is the
+    // larger of the task's and the issue's). Issues longer than the task add days ("Issues").
+    public static List<MntTaskDay> Days(MntTask t, IReadOnlyCollection<MntReportedIssue>? issues)
+    {
+        var days = Days(t);
+        if (issues is not { Count: > 0 }) return days;
+        var count = Math.Max(days.Count, issues.Max(x => x.Days));
+        return Enumerable.Range(0, count).Select(i =>
+        {
+            var b = i < days.Count ? days[i] : new MntTaskDay("Issues", 0, 0, 0, 0);
+            var on = issues.Where(x => i < x.Days).ToList();
+            decimal Hours(string trade) => on.Where(x => x.Trade == trade).Sum(x => x.People * IssueShiftHours);
+            int Crew(string trade) => on.Where(x => x.Trade == trade).Select(x => x.People).DefaultIfEmpty(0).Max();
+            return new MntTaskDay(b.Name, b.MechHours + Hours("Mech"), b.ElecHours + Hours("Elec"),
+                Math.Max(b.MechPeople, Crew("Mech")), Math.Max(b.ElecPeople, Crew("Elec")));
+        }).ToList();
+    }
+
+    public static MntTaskDay Day(MntTask t, int i, IReadOnlyCollection<MntReportedIssue>? issues)
+    {
+        if (issues is not { Count: > 0 }) return Day(t, i);
+        var days = Days(t, issues);
+        return days[Math.Clamp(i, 0, days.Count - 1)];
+    }
+
+    public static string DayLabel(MntTask t, int i, IReadOnlyCollection<MntReportedIssue>? issues) =>
+        Day(t, i, issues).Name ?? $"Day {i + 1}";
+
     public static List<DateTime> Dates(MntPlan p)
     {
         var dates = new List<DateTime> { p.PlannedDate.Date };
@@ -510,7 +557,7 @@ public sealed class MntBookings
             : Enumerable.Empty<DateTime>();
 
     // Mech / Elec hours booked on a day, for machines on a site (null = every site): each job's hours
-    // for that day of it, plus one-off jobs (no machine = any site)
+    // for that day of it (its reported issues included), plus one-off jobs (no machine = any site)
     public (decimal Mech, decimal Elec) Load(DateTime date, string? site, int? ignorePlanId = null)
     {
         decimal m = 0, e = 0;
@@ -518,7 +565,7 @@ public sealed class MntBookings
         {
             if (site != null && machines.TryGetValue(p.MachineId, out var mc) && !MntLabour.SameSite(mc.Site, site)) continue;
             if (!tasks.TryGetValue(p.TaskId, out var t)) continue;
-            var day = MntJobDays.Day(t, i);
+            var day = MntJobDays.Day(t, i, p.Issues);
             m += day.MechHours;
             e += day.ElecHours;
         }
@@ -992,10 +1039,12 @@ public sealed record MntJobAt(List<DateTime> Dates, string? RuleProblem, string?
 
 public static class MntSlots
 {
-    // Labour for one day of a task on a date: crew size first, then hours against what's free
-    public static string? LabourProblem(MntWorld w, MntMachine m, MntTask t, DateTime d, int? ignorePlanId = null, int day = 0)
+    // Labour for one day of a task on a date: crew size first, then hours against what's free.
+    // issues: the reported issues going with the job (they add to its days and labour).
+    public static string? LabourProblem(MntWorld w, MntMachine m, MntTask t, DateTime d, int? ignorePlanId = null, int day = 0,
+        IReadOnlyCollection<MntReportedIssue>? issues = null)
     {
-        var td = MntJobDays.Day(t, day);
+        var td = MntJobDays.Day(t, day, issues);
         if (td.MechHours <= 0 && td.ElecHours <= 0) return null;
         var cap = w.Labour.Day(d, m.Site);
         var crew = cap.CrewShort(td.MechPeople, td.ElecPeople);
@@ -1012,15 +1061,16 @@ public static class MntSlots
     // The job starting on `start`: day 1 on that date, each later day on the next date (within a week)
     // the machine may come down — so a Friday oven day takes its twister day on Monday when weekends
     // aren't allowed. Every day must then pass the full rules and have its own labour.
-    public static MntJobAt At(MntWorld w, MntMachine m, MntTask t, DateTime start, int? ignorePlanId = null)
+    public static MntJobAt At(MntWorld w, MntMachine m, MntTask t, DateTime start, int? ignorePlanId = null,
+        IReadOnlyCollection<MntReportedIssue>? issues = null)
     {
-        var days = MntJobDays.Days(t);
+        var days = MntJobDays.Days(t, issues);
         var dates = new List<DateTime>();
         string? rule = null, labour = null;
         string Why(int i, string reason)
         {
             var key = reason.StartsWith("min gap") ? "min gap" : reason;
-            return days.Count < 2 ? key : $"{MntJobDays.DayLabel(t, i)}: {key}";
+            return days.Count < 2 ? key : $"{MntJobDays.DayLabel(t, i, issues)}: {key}";
         }
 
         for (var i = 0; i < days.Count; i++)
@@ -1037,19 +1087,20 @@ public static class MntSlots
                 var check = w.RuleResolver.Check(m, d, ignorePlanId);
                 if (!check.Ok) rule = Why(i, check.Reasons[0]);
             }
-            labour ??= LabourProblem(w, m, t, d, ignorePlanId, i) is { } problem ? Why(i, problem) : null;
+            labour ??= LabourProblem(w, m, t, d, ignorePlanId, i, issues) is { } problem ? Why(i, problem) : null;
         }
         return new MntJobAt(dates, rule, labour);
     }
 
     // The first day from..to a job fits. Only the planner and absence re-slotting search, so days in an
     // issued week are skipped: what's been issued only changes by hand (or by an approved proposal).
-    public static MntSlotResult Find(MntWorld w, MntMachine m, MntTask t, DateTime from, DateTime to, int? ignorePlanId = null)
+    public static MntSlotResult Find(MntWorld w, MntMachine m, MntTask t, DateTime from, DateTime to, int? ignorePlanId = null,
+        IReadOnlyCollection<MntReportedIssue>? issues = null)
     {
         var result = new MntSlotResult();
         for (var d = from.Date; d <= to.Date; d = d.AddDays(1))
         {
-            var at = At(w, m, t, d, ignorePlanId);
+            var at = At(w, m, t, d, ignorePlanId, issues);
             var problem = at.Dates.Any(w.IsFrozen) ? "week issued" : at.RuleProblem ?? at.LabourProblem;
             if (problem != null)
             {

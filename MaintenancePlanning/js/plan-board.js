@@ -32,6 +32,7 @@ const planBoardModule = (() => {
     if (c.status === "Missed") flags.push(`<span class="flag red">Missed</span>`);
     if (c.atRisk && c.status !== "Done") flags.push(`<span class="flag red">At risk</span>`);
     if (c.labourShort && c.status !== "Done") flags.push(`<span class="flag amber">Labour short</span>`);
+    if (c.day === 0 && c.issues?.length) flags.push(`<span class="flag issue" title="${escapeHtml(c.issues.map(i => `${i.note} (${mntIssues.need(i)})`).join("\n"))}">+${c.issues.length} issue${c.issues.length === 1 ? "" : "s"}</span>`);
     const trades = [c.mechHours > 0 ? `M ${fmt.hours(c.mechHours)}h` : "", c.elecHours > 0 ? `E ${fmt.hours(c.elecHours)}h` : ""].filter(Boolean).join(" · ");
     const dayText = c.dayName ? ` – ${c.dayName} (${c.day + 1}/${c.dayCount})` : "";
     return `
@@ -248,6 +249,7 @@ const planBoardModule = (() => {
     const open = p.status === "Planned" || p.status === "Missed";
     const history = detail.history.map(h => `<li>${fmt.day(h.plannedDate)}${h.rescheduleReason ? ` – ${escapeHtml(h.rescheduleReason)}` : ""}</li>`).join("");
     const actions = [{ label: "Close" }];
+    if (open) actions.push({ label: "Report issue…", onClick: () => { setTimeout(() => mntIssues.open({ machineId: detail.machine.machineId, done: load })); } });
     if (open) actions.push({ label: "Complete…", kind: "secondary", onClick: () => navigateTo("complete", { planId: p.planId }) });
     if (open && manager) {
       actions.push({ label: "Cancel job…", kind: "danger", onClick: () => { cancelJob(card); return false; } });
@@ -268,9 +270,12 @@ const planBoardModule = (() => {
             : fmt.day(p.plannedDate)} (planned week ${escapeHtml(p.plannedWeek)}, ends ${fmt.day(detail.plannedWeekEnds)})</dd>
           <dt>Due</dt><dd>${fmt.day(p.dueDate)}</dd>
           <dt>Machine</dt><dd>${escapeHtml(detail.machine.name)} · ${escapeHtml(detail.machine.type)} · ${escapeHtml(detail.machine.department)}</dd>
-          <dt>Labour</dt><dd>${detail.task.days
-            ? detail.task.days.map(d => `${escapeHtml(d.name)}: Mech ${fmt.hours(d.mechHours)} h · Elec ${fmt.hours(d.elecHours)} h`).join("<br>")
-            : `Mech ${fmt.hours(detail.task.mechHours)} h · Elec ${fmt.hours(detail.task.elecHours)} h`}</dd>
+          <dt>Labour</dt><dd>${detail.days?.length > 1
+            ? detail.days.map(d => `${escapeHtml(d.name)}: Mech ${fmt.hours(d.mechHours)} h · Elec ${fmt.hours(d.elecHours)} h`).join("<br>")
+            : `Mech ${fmt.hours(detail.days?.[0]?.mechHours ?? detail.task.mechHours)} h · Elec ${fmt.hours(detail.days?.[0]?.elecHours ?? detail.task.elecHours)} h`}
+            ${detail.issues?.length && open ? `<small class="muted">Reported issues included.</small>` : ""}</dd>
+          ${detail.issues?.length ? `<dt>${open ? "Reported issues" : "Issues fixed"}</dt><dd><ul class="plain">${detail.issues.map(i =>
+            `<li>${escapeHtml(i.note)} <span class="muted">· ${escapeHtml(mntIssues.need(i))}${i.reportedBy ? ` · ${escapeHtml(i.reportedBy)}` : ""}</span></li>`).join("")}</ul></dd>` : ""}
           ${p.blockedReason ? `<dt>Planner</dt><dd>${escapeHtml(p.blockedReason)}</dd>` : ""}
           ${p.rescheduleReason ? `<dt>Moved because</dt><dd>${escapeHtml(p.rescheduleReason)}</dd>` : ""}
           ${p.delayReason ? `<dt>Late reason</dt><dd>${escapeHtml(p.delayReason)}${p.delayNotes ? ` – ${escapeHtml(p.delayNotes)}` : ""}</dd>` : ""}

@@ -15,7 +15,7 @@ public static partial class MntEndpoints
         // Every machine × task with % of interval used, projected due date and RAG:
         // green below threshold, amber planned, red at risk / overdue / due but not planned,
         // grey when there's no baseline (last done) or reading to work from.
-        mnt.MapGet("/due", async ([AsParameters] MntFilter f, AppDbContext db) =>
+        mnt.MapGet("/due", async ([AsParameters] MntFilter f, ClaimsPrincipal user, AppDbContext db) =>
         {
             await MntPlanner.EnsureStates(db);
             var today = DateTime.Today;
@@ -44,10 +44,11 @@ public static partial class MntEndpoints
                     rag = "red"; ragText = overdue ? "Overdue – not planned" : "Due – not planned";
                     // Where the planner would put it and what it skips, so nothing is a silent skip
                     var dueBy = due.DueDate ?? today.AddDays(w.Settings.HorizonDays);
-                    var window = overdue ? new MntSlotResult() : MntSlots.Find(w, m, t, today, dueBy);
+                    var issues = w.IssuesForNewPlan(m);
+                    var window = overdue ? new MntSlotResult() : MntSlots.Find(w, m, t, today, dueBy, null, issues);
                     if (window.Date == null)
                     {
-                        var after = MntSlots.Find(w, m, t, overdue ? today : dueBy.AddDays(1), dueBy.AddDays(w.Settings.SearchAfterDueDays));
+                        var after = MntSlots.Find(w, m, t, overdue ? today : dueBy.AddDays(1), dueBy.AddDays(w.Settings.SearchAfterDueDays), null, issues);
                         window.Including(after);
                         blocked = (after.Date != null ? $"no day before due; next possible {MntDates.Short(after.Date.Value)}" : "no valid day found")
                                   + (window.Summary() is { } why ? $" – {why}" : "");
@@ -81,7 +82,10 @@ public static partial class MntEndpoints
                     sort = rag switch { "red" => 0, "amber" => 1, "grey" => 2, _ => 3 }
                 });
             }
-            return Results.Ok(new { today = MntDates.Ymd(today), horizonDays = w.Settings.HorizonDays, rows });
+            // Open reported issues, for the machines in the filter
+            var issueRows = w.Issues.Where(i => w.Machines.TryGetValue(i.MachineId, out var m) && f.Machine(m))
+                .OrderByDescending(i => i.ReportedAt).Select(i => IssueView(i, w, user)).ToList();
+            return Results.Ok(new { today = MntDates.Ymd(today), horizonDays = w.Settings.HorizonDays, rows, issues = issueRows });
         });
 
         // Set when a task was last done on a machine (the starting point for its counter)
@@ -148,7 +152,8 @@ public static partial class MntEndpoints
                 var open = w.OpenPlan(m.MachineId, t.TaskId);
                 if (open != null) return Bad($"{m.Code} {t.Name} is already planned for {MntDates.Short(open.PlannedDate)} – move that job instead.");
 
-                var at = MntSlots.At(w, m, t, date);
+                var issues = w.IssuesForNewPlan(m);   // the machine's waiting issues go with its first job
+                var at = MntSlots.At(w, m, t, date, null, issues);
                 if (at.RuleProblem != null) return Bad($"{MntDates.Short(date)} is blocked: {at.RuleProblem}.");
                 if (at.LabourProblem != null && !r.Force)
                     return Results.Json(new { success = false, needsConfirm = true,
@@ -180,7 +185,9 @@ public static partial class MntEndpoints
                     Status = "Applied", Source = "User", CreatedBy = by
                 });
                 await db.SaveChangesAsync();
-                return Results.Ok(new { success = true, message = $"{m.Code} {t.Name} planned for {MntDates.Short(date)}.", plan = PlanView(plan) });
+                if (issues != null) await SyncIssues(db, m.MachineId);
+                var withIssues = issues != null ? $" {issues.Count} reported issue{(issues.Count == 1 ? " goes" : "s go")} with it." : "";
+                return Results.Ok(new { success = true, message = $"{m.Code} {t.Name} planned for {MntDates.Short(date)}.{withIssues}", plan = PlanView(plan) });
             });
         });
 
@@ -226,7 +233,7 @@ public static partial class MntEndpoints
                 {
                     p.PlanId, machine = m.Code, machineName = m.Name, type = w.TypeName(m.MachineTypeId), task = t.Name,
                     plannedDate = MntDates.Ymd(p.PlannedDate), p.PlannedWeek, p.Status, p.AtRisk, p.LabourShort,
-                    t.MechHours, t.ElecHours,
+                    t.MechHours, t.ElecHours, issueCount = p.Issues.Count,
                     completedDate = w.CompletedOn.TryGetValue(p.PlanId, out var c) ? MntDates.Ymd(c) : null
                 };
             }
@@ -267,9 +274,15 @@ public static partial class MntEndpoints
             }
             var weekEnd = MntDates.WeekSunday(plan.PlannedWeek);
             var h = w.HoursFor(m.MachineId);
+            // Reported issues going with it (open job) or fixed with it (done)
+            var issues = (await db.MntReportedIssues.AsNoTracking().Where(i => i.PlanId == id && i.Status != "Cancelled")
+                .OrderBy(i => i.ReportedAt).ToListAsync()).Select(MntIssueBrief.Of).ToList();
+            var withIssues = w.Plans.FirstOrDefault(p => p.PlanId == id)?.Issues;
             return Results.Ok(new
             {
                 plan = PlanView(plan),
+                issues,
+                days = MntJobDays.Days(t, withIssues).Select((d, i) => new { name = MntJobDays.DayLabel(t, i, withIssues), d.MechHours, d.ElecHours }),
                 machine = new { m.MachineId, m.Code, m.Name, m.HoursSource, m.HoursResetOnService, type = w.TypeName(m.MachineTypeId), department = w.DeptName(m.DepartmentId) },
                 task = TaskView(t),
                 currentHours = h.Current, readingAt = h.ReadingAt,
@@ -312,7 +325,7 @@ public static partial class MntEndpoints
                 var w = await MntWorld.Load(db, today, false, today, date.AddDays(7));
                 var m = w.Machines[plan.MachineId];
                 var t = w.Tasks[plan.TaskId];
-                var at = MntSlots.At(w, m, t, date, plan.PlanId);
+                var at = MntSlots.At(w, m, t, date, plan.PlanId, w.Plans.FirstOrDefault(p => p.PlanId == id)?.Issues);
                 if (at.RuleProblem != null) return Bad($"{MntDates.Short(date)} is blocked: {at.RuleProblem}.");
                 if (at.LabourProblem != null && !r.Force)
                     return Results.Json(new { success = false, needsConfirm = true,
@@ -396,9 +409,31 @@ public static partial class MntEndpoints
                 c.DecidedBy = $"Job completed ({by})";
                 c.DecidedAt = DateTime.UtcNow;
             }
+
+            // Reported issues that went with it: the ticked ones are fixed (and keep this job); the rest go on
+            var fixedIds = r.FixedIssueIds ?? new();
+            var issues = await db.MntReportedIssues.Where(i => i.PlanId == id && i.Status == "Open").ToListAsync();
+            foreach (var i in issues)
+            {
+                if (fixedIds.Contains(i.IssueId))
+                {
+                    i.Status = "Fixed";
+                    i.ClosedBy = by;
+                    i.ClosedAt = DateTime.UtcNow;
+                }
+                else i.PlanId = null;
+            }
             await db.SaveChangesAsync();
             await tx.CommitAsync();
-            return Results.Ok(new { success = true, message = late ? "Job completed (late)." : "Job completed." });
+
+            var message = late ? "Job completed (late)." : "Job completed.";
+            var left = issues.Count(i => i.Status == "Open");
+            if (left > 0)
+            {
+                var where = await MntPlanner.Exclusive(() => SyncIssues(db, plan.MachineId));
+                message += $" {left} issue{(left == 1 ? " wasn't" : "s weren't")} fixed – {where.Replace("It goes", left == 1 ? "it goes" : "they go")}";
+            }
+            return Results.Ok(new { success = true, message });
         });
 
         mnt.MapPost("/plan/{id:int}/sign-off", async (int id, ClaimsPrincipal user, AppDbContext db) =>
@@ -431,8 +466,15 @@ public static partial class MntEndpoints
                 c.DecidedBy = $"Job cancelled ({MntAuth.Name(user)})";
                 c.DecidedAt = DateTime.UtcNow;
             }
+            // Its reported issues go on to the machine's next job
+            var issues = await db.MntReportedIssues.Where(i => i.PlanId == id && i.Status == "Open").ToListAsync();
+            foreach (var i in issues) i.PlanId = null;
             await db.SaveChangesAsync();
-            return Results.Ok(new { success = true, message = "Job cancelled. The planner will plan it again when it's next due." });
+            var message = "Job cancelled. The planner will plan it again when it's next due.";
+            if (issues.Count > 0)
+                message += " " + (await MntPlanner.Exclusive(() => SyncIssues(db, plan.MachineId)))
+                    .Replace("It goes", issues.Count == 1 ? "Its reported issue goes" : $"Its {issues.Count} reported issues go");
+            return Results.Ok(new { success = true, message });
         });
 
         // Reason code for a late or missed job (adherence report)
@@ -497,7 +539,7 @@ public static partial class MntEndpoints
                 var date = change.ToDate.Value < today ? today : change.ToDate.Value;
                 var w = await MntWorld.Load(db, today, false, today, date.AddDays(7));
                 var m = w.Machines[plan.MachineId];
-                var at = MntSlots.At(w, m, w.Tasks[plan.TaskId], date, plan.PlanId);
+                var at = MntSlots.At(w, m, w.Tasks[plan.TaskId], date, plan.PlanId, w.Plans.FirstOrDefault(p => p.PlanId == plan.PlanId)?.Issues);
                 if (at.RuleProblem != null)
                     return Bad($"{MntDates.Short(date)} is no longer allowed: {at.RuleProblem}. Reject this and move the job on the board.");
                 // Labour may have changed since the move was proposed
@@ -571,6 +613,7 @@ public class MntCompleteRequest
     public string?                   DelayReasonCode   { get; set; }
     public string?                   DelayNotes        { get; set; }
     public bool                      SignOff           { get; set; }
+    public List<int>?                FixedIssueIds     { get; set; }   // reported issues fixed with this job
 }
 
 public class MntReasonRequest { public string? ReasonCode { get; set; } public string? Notes { get; set; } }

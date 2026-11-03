@@ -29,7 +29,16 @@ public sealed record MntIssuedView(string WeekStart, string WeekEnd, string? Iss
 public sealed record MntBoardCard(int PlanId, int MachineId, string Machine, string MachineName, string Type, string Department, string? Group,
     int TaskId, string Task, decimal MechHours, decimal ElecHours, string PlannedDate, string PlannedWeek, string? DueDate, string Status,
     bool AtRisk, bool LabourShort, string? BlockedReason, string? RescheduleReason, string? DelayReason, string? CompletedDate,
-    Dictionary<string, string> BlockedDays, int Day, int DayCount, string? DayName, string StartDate);
+    Dictionary<string, string> BlockedDays, int Day, int DayCount, string? DayName, string StartDate, List<MntIssueBrief> Issues);
+
+// A reported issue going with a job, as the board, PDFs and Complete screen show it
+public sealed record MntIssueBrief(int IssueId, string Note, int Days, string Trade, int People, string? ReportedBy)
+{
+    public static MntIssueBrief Of(MntReportedIssue i) => new(i.IssueId, i.Note, i.Days, i.Trade, i.People, i.ReportedBy);
+
+    // e.g. "1 day, Elec ×2"
+    public string Need => $"{Days} day{(Days == 1 ? "" : "s")}, {Trade}{(People > 1 ? $" ×{People}" : "")}";
+}
 
 // A one-off job on one day of the board
 public sealed record MntOneOffCard(int JobId, string Title, string Category, int? MachineId, string? Machine, string Date,
@@ -76,13 +85,13 @@ public static class MntReports
             var m = w.Machines[p.MachineId];
             var t = w.Tasks[p.TaskId];
             var dates = MntJobDays.Dates(p);
-            var day = MntJobDays.Day(t, i);
+            var day = MntJobDays.Day(t, i, p.Issues);
             var blocked = new Dictionary<string, string>();
             if (p.IsOpen && i == 0)
                 foreach (var d in days)
                 {
                     if (d < today) { blocked[MntDates.Ymd(d)] = "in the past"; continue; }
-                    var at = MntSlots.At(w, m, t, d, p.PlanId);
+                    var at = MntSlots.At(w, m, t, d, p.PlanId, p.Issues);
                     if (at.RuleProblem != null) blocked[MntDates.Ymd(d)] = at.RuleProblem;
                 }
             return new MntBoardCard(p.PlanId, m.MachineId, m.Code, m.Name, w.TypeName(m.MachineTypeId), w.DeptName(m.DepartmentId),
@@ -90,7 +99,8 @@ public static class MntReports
                 MntDates.Ymd(dates[Math.Min(i, dates.Count - 1)]), p.PlannedWeek, p.DueDate.HasValue ? MntDates.Ymd(p.DueDate.Value) : null, p.Status,
                 p.AtRisk, p.LabourShort, p.BlockedReason, p.RescheduleReason, p.DelayReasonCode != null ? MntCodes.DelayText(p.DelayReasonCode) : null,
                 w.CompletedOn.TryGetValue(p.PlanId, out var c) ? MntDates.Ymd(c) : null, blocked,
-                i, dates.Count, dates.Count > 1 ? MntJobDays.DayLabel(t, i) : null, MntDates.Ymd(p.PlannedDate));
+                i, dates.Count, dates.Count > 1 ? MntJobDays.DayLabel(t, i, p.Issues) : null, MntDates.Ymd(p.PlannedDate),
+                p.Issues.Select(MntIssueBrief.Of).ToList());
         }
 
         // Every day of every job that falls in this week
@@ -152,13 +162,15 @@ public static class MntReports
         var pm = days.Select(_ => new List<string>()).ToList();
         var planned = days.Select(_ => new List<string>()).ToList();
 
-        // "H23" for the standard service, "H23 Gearbox oil" for another task, "PC5 Oven Maintenance" for a day of a multi-day one
+        // "H23" for the standard service, "H23 Gearbox oil" for another task, "PC5 Oven Maintenance" for a day of a multi-day one;
+        // its first day says how many reported issues go with it ("H23 + 2 issues")
         string Text(MntPlan p, int i)
         {
             var m = w.Machines[p.MachineId];
             var t = w.Tasks[p.TaskId];
-            if (MntJobDays.Dates(p).Count > 1) return $"{m.Code} {MntJobDays.DayLabel(t, i)} {t.Name}";
-            return t.Name.Equals("Maintenance", StringComparison.OrdinalIgnoreCase) ? m.Code : $"{m.Code} {t.Name}";
+            var text = MntJobDays.Dates(p).Count > 1 ? $"{m.Code} {MntJobDays.DayLabel(t, i, p.Issues)} {t.Name}"
+                     : t.Name.Equals("Maintenance", StringComparison.OrdinalIgnoreCase) ? m.Code : $"{m.Code} {t.Name}";
+            return i == 0 && p.IsOpen && p.Issues.Count > 0 ? $"{text} + {p.Issues.Count} issue{(p.Issues.Count == 1 ? "" : "s")}" : text;
         }
 
         foreach (var p in w.Plans.Where(p => (p.IsOpen || p.Status == "Done")
