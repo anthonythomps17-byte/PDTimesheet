@@ -410,7 +410,7 @@ public static class TaskEndpoints
                 assignee = (aid, name);
             }
             var (task, error) = await TaskOps.Create(db, me, r.Title, r.Notes, r.ProjectId, r.PhaseId, r.DueDate, r.EstHours, TaskCodes.Email, assignee,
-                t => { t.EmailFrom = TaskOps.Clean(pending.From, 300); t.EmailDate = pending.Date; }, r.DepartmentId, r.WorkType);
+                t => { t.EmailFrom = TaskOps.Clean(pending.From, 300); t.EmailDate = pending.Date; }, r.DepartmentId, r.WorkType, r.StartDate);
             if (error != null) return Bad(error);
 
             task!.SourceFile = EmailCapture.Attach(config, token, task.Id, pending);

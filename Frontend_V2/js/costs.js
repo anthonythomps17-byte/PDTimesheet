@@ -676,6 +676,10 @@ function costWireImport() {
           ${rows ? `<table style="margin-top:10px;font-size:12px;border-collapse:collapse;width:100%;">
             <thead><tr style="color:#64748b;text-align:left;"><th style="padding:3px 10px;">Project</th><th style="padding:3px 10px;text-align:right;">Lines</th><th style="padding:3px 10px;text-align:right;">Total</th></tr></thead>
             <tbody>${rows}</tbody></table>` : ""}
+          ${(res.valueChanged || []).length ? `<div style="margin-top:10px;font-size:12px;color:#92400e;font-weight:700;">Already recorded, but SAP now shows a different value. Not imported again: edit the ledger line if the new value is right.</div>
+            <table style="margin-top:4px;font-size:12px;border-collapse:collapse;width:100%;">
+            <thead><tr style="color:#64748b;text-align:left;"><th style="padding:3px 10px;">PO</th><th style="padding:3px 10px;">Line</th><th style="padding:3px 10px;text-align:right;">In ledger</th><th style="padding:3px 10px;text-align:right;">In SAP</th></tr></thead>
+            <tbody>${res.valueChanged.map(v => `<tr><td style="padding:3px 10px;">${costEsc(v.po)}</td><td style="padding:3px 10px;">${costEsc(v.text)}</td><td style="padding:3px 10px;text-align:right;">£${Number(v.ledgerAmount).toLocaleString("en-GB",{minimumFractionDigits:2})}</td><td style="padding:3px 10px;text-align:right;">£${Number(v.sapAmount).toLocaleString("en-GB",{minimumFractionDigits:2})}</td></tr>`).join("")}</tbody></table>` : ""}
         </div>`;
       // refresh the ledger so the new costs appear
       chosen = []; showFiles(); input.value = "";

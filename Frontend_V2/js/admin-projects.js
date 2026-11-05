@@ -2548,19 +2548,24 @@ async function projLoadDetailTab(tab, projectId, orderNumber, fmtMoney, fmtDate,
         return;
       }
 
+      const esc = s => String(s ?? "").replace(/[&<>"]/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]);
+      // Long part numbers ("SYNQTESEPT-001(NGF_BUSHING12_FIELD_WIRE)") wrap anywhere so the
+      // Amount column stays inside the 600px drawer; the import's [req:] tag is hidden here
+      const wrapCell = "overflow-wrap:anywhere;word-break:break-word;";
       const tableRows = rows
         .sort((a,b) => new Date(b.requisitionDate||b.RequisitionDate) - new Date(a.requisitionDate||a.RequisitionDate))
         .map(r => {
           const type  = r.costType||r.CostType||"";
           const col   = type==="CAPEX"?"#f59e0b":"#16a34a";
           const reqNo = r.requisitionNumber||r.RequisitionNumber||"";
+          const desc  = (r.notes||r.Notes||"").replace(/\s*\[req:[^\]]*\]/g, "");
           return `<tr>
-            <td>${fmtDate((r.requisitionDate||r.RequisitionDate||"").split("T")[0])}</td>
-            <td style="color:#64748b;font-size:11px;">${reqNo}</td>
-            <td>${r.supplierName||r.SupplierName||""}</td>
-            <td>${r.notes||r.Notes||""}</td>
-            <td><span style="background:${col}22;color:${col};border-radius:999px;padding:2px 8px;font-size:10px;font-weight:900;">${type}</span></td>
-            <td style="font-weight:900;text-align:right;">${fmtMoney(r.amount||r.Amount)}</td>
+            <td style="white-space:nowrap;">${fmtDate((r.requisitionDate||r.RequisitionDate||"").split("T")[0])}</td>
+            <td style="color:#64748b;font-size:11px;">${esc(reqNo)}</td>
+            <td style="${wrapCell}">${esc(r.supplierName||r.SupplierName||"")}</td>
+            <td style="${wrapCell}">${esc(desc)}</td>
+            <td><span style="background:${col}22;color:${col};border-radius:999px;padding:2px 8px;font-size:10px;font-weight:900;">${esc(type)}</span></td>
+            <td style="font-weight:900;text-align:right;white-space:nowrap;">${fmtMoney(r.amount||r.Amount)}</td>
           </tr>`;
         }).join("");
 

@@ -2427,7 +2427,7 @@ app.MapPost("/api/costs/reports/update", async (CostReportUpdateRequest request,
     report.ProjectId         = request.ProjectId;
     report.AccountCode       = request.AccountCode;
     report.DepartmentId      = request.DepartmentId;
-    report.Notes             = request.Notes;
+    report.Notes             = CostImportRules.KeepTags(report.Notes, request.Notes);   // keeps the import's [req:] tag
 
     // Enforce CK_CostReports_CAPEX_OPEX_Logic constraint:
     // CAPEX: InternalAccountNumber NOT NULL, OpexAccountNumber NULL, CostCentreCode NULL
@@ -2735,7 +2735,7 @@ app.MapPost("/api/costs/suppliers/save", async (SupplierSaveRequest request, App
 //   basicFile: has Purchase Requisition, Total Value, Supplier, Release Date, PO, Currency, Short Text
 //   accFile:   has Purchase Requisition + Item, Order (internal order), G/L, Cost Center
 //   Join on Purchase Req + Item; match Order to a project's InternalOrderNumber;
-//   skip rows whose requisition already exists (dedup); insert survivors as CAPEX.
+//   skip lines already in the ledger (CostImportRules); insert the rest as CAPEX.
 // ============================================================
 app.MapPost("/api/costs/import", async (HttpRequest httpReq, ClaimsPrincipal userClaims, AppDbContext db) =>
 {
@@ -2812,36 +2812,18 @@ app.MapPost("/api/costs/import", async (HttpRequest httpReq, ClaimsPrincipal use
         .GroupBy(p => p.InternalOrderNumber!.Trim())
         .ToDictionary(g => g.Key, g => g.First());
 
-    // ---- dedup sets ----
-    // Dedup by a requisition tag we embed in Notes, so it's independent of what
-    // goes in RequisitionNumber (which stores the PO for readability). Any cost
-    // whose Notes already contains [req:NNN] means that requisition is recorded.
-    var existingNotes = await db.CostReports
-        .Where(c => c.Notes != null)
-        .Select(c => c.Notes!)
+    // ---- what's already in the ledger (see CostImportRules: matched line by line) ----
+    var existing = await db.CostReports.AsNoTracking()
+        .Select(c => new CostImportExisting(c.CostReportId, c.RequisitionNumber, c.Amount, c.Notes))
         .ToListAsync();
-    var existingReqTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-    foreach (var n in existingNotes)
-    {
-        var m = System.Text.RegularExpressions.Regex.Matches(n, @"\[req:([^\]]+)\]");
-        foreach (System.Text.RegularExpressions.Match mm in m)
-            existingReqTags.Add(mm.Groups[1].Value.Trim());
-    }
-    // Also treat any requisition already sitting in RequisitionNumber as recorded,
-    // so manually-added costs that used the req number still dedup.
-    var existingReqs = (await db.CostReports
-        .Where(c => c.RequisitionNumber != null)
-        .Select(c => c.RequisitionNumber!)
-        .ToListAsync())
-        .Select(x => x.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     var suppliers = await db.Suppliers.ToListAsync();
     var supplierNames = suppliers.Select(s => s.SupplierName.ToLower()).ToHashSet();
 
     int imported = 0, skippedDup = 0, skippedNoProject = 0, skippedNoValue = 0, converted = 0, suppliersAdded = 0;
     decimal importedTotal = 0;
-    var reqsSeenThisRun = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     var perProject = new Dictionary<string, (int count, decimal total)>();
+    var valueChanged = new List<object>();
 
     DateTime ParseDate(string s)
     {
@@ -2851,6 +2833,8 @@ app.MapPost("/api/costs/import", async (HttpRequest httpReq, ClaimsPrincipal use
         return DateTime.UtcNow.Date;
     }
 
+    // Lines that have a value and a project, before checking the ledger
+    var candidates = new List<(Dictionary<string, string> b, string req, string item, string po, decimal amount, string cur, decimal rate, decimal gbp, string order, Project project)>();
     foreach (var b in basicRows)
     {
         var req = b.GetValueOrDefault("Purchase Requisition", "").Trim();
@@ -2867,20 +2851,32 @@ app.MapPost("/api/costs/import", async (HttpRequest httpReq, ClaimsPrincipal use
         if (string.IsNullOrWhiteSpace(order) || !projectByOrder.TryGetValue(order, out var project))
         { skippedNoProject++; continue; }
 
-        // dedup on requisition (tag in Notes, req in RequisitionNumber, or already this run)
-        if (existingReqTags.Contains(req) || existingReqs.Contains(req) || reqsSeenThisRun.Contains(req)) { skippedDup++; continue; }
-
         // currency
         var cur = b.GetValueOrDefault("Currency", "GBP").Trim().ToUpper();
         if (cur == "") cur = "GBP";
         var rate = fx.TryGetValue(cur, out var rr) ? rr : 1m;
         var gbp = Math.Round(amount / rate, 2);
+        var po = b.GetValueOrDefault("Purchase order", "").Trim();
+        candidates.Add((b, req, item, po, amount, cur, rate, gbp, order, project));
+    }
+
+    // Already recorded: the same requisition line, or an older row with the same PO and text
+    var matches = CostImportRules.Classify(existing,
+        candidates.Select(c => new CostImportLine(c.req, c.item, c.po, c.gbp, c.b.GetValueOrDefault("Short Text", ""))).ToList());
+
+    for (int ci = 0; ci < candidates.Count; ci++)
+    {
+        var (b, req, item, po, amount, cur, rate, gbp, order, project) = candidates[ci];
+        var match = matches[ci];
+        if (match.Match == CostLineMatch.ValueChanged)
+            valueChanged.Add(new { po, text = b.GetValueOrDefault("Short Text", ""), ledgerAmount = match.ExistingAmount, sapAmount = gbp, costReportId = match.ExistingId });
+        if (match.Match != CostLineMatch.New) { skippedDup++; continue; }
+
         var note = b.GetValueOrDefault("Short Text", "");
         if (cur != "GBP") { note = $"{note} [{cur} {amount:N2} @ {rate}]"; converted++; }
-        note = $"{note} [req:{req}]";   // dedup tag — do not remove
+        note = $"{note} {CostImportRules.Tag(req, item)}";   // dedup tag — do not remove
 
         var supplier = b.GetValueOrDefault("Name of Supplier", "").Trim();
-        var po = b.GetValueOrDefault("Purchase order", "").Trim();
         var reference = !string.IsNullOrWhiteSpace(po) ? po : req;
 
         // add supplier if new
@@ -2907,7 +2903,6 @@ app.MapPost("/api/costs/import", async (HttpRequest httpReq, ClaimsPrincipal use
             CreatedAt             = DateTime.UtcNow
         });
 
-        reqsSeenThisRun.Add(req);
         imported++; importedTotal += gbp;
         var key = $"{project.ProjectName} ({order})";
         var cur2 = perProject.TryGetValue(key, out var pv) ? pv : (0, 0m);
@@ -2932,8 +2927,10 @@ app.MapPost("/api/costs/import", async (HttpRequest httpReq, ClaimsPrincipal use
         currencyConverted = converted,
         suppliersAdded,
         breakdown,
+        valueChanged,
         message = $"Imported {imported} cost line(s) totalling £{importedTotal:N2}. " +
-                  $"Skipped {skippedDup} already-recorded, {skippedNoProject} with no matching project."
+                  $"Skipped {skippedDup} already-recorded, {skippedNoProject} with no matching project." +
+                  (valueChanged.Count > 0 ? $" {valueChanged.Count} recorded line(s) have a different value in SAP now: check them below." : "")
     });
 });
 

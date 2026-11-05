@@ -898,6 +898,7 @@ function mdEmailCard(em) {
       <label class="md-wide">Title<input name="title" maxlength="200" value="${mdEsc(em.title)}" required /></label>
       <label>For<select name="for">${mdForOptions(null, null)}</select></label>
       <label>Phase<select name="phaseId" disabled>${mdPhaseOptions(null, null)}</select></label>
+      <label>Start<input type="date" name="startDate" value="${mdYmd(new Date())}" title="Plan my week won't plan it before this" /></label>
       <label>Due<input type="date" name="dueDate" value="${mdEsc(em.dueDate || mdYmd(new Date()))}" /></label>
       <label>Estimated hours<input type="number" name="estHours" min="0.25" max="999" step="0.25" /></label>
       ${mdIsManager() ? `<label class="md-wide">Assign to<select name="assigneeId">${mdPeopleOptions(getCurrentUserId())}</select></label>` : ""}
@@ -926,6 +927,7 @@ function mdEmailCard(em) {
           title: f.elements.title.value,
           ...mdForValue(f.elements.for.value),
           phaseId: f.phaseId.value ? Number(f.phaseId.value) : null,
+          startDate: f.startDate.value || null,
           dueDate: f.dueDate.value || null,
           estHours: f.estHours.value ? Number(f.estHours.value) : null,
           assigneeId: f.assigneeId ? Number(f.assigneeId.value) : null,

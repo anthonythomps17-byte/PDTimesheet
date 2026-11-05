@@ -18,6 +18,7 @@
     <Compile Include="..\ProcessDevelopmentAPI\Mcp\McpRules.cs" Link="Linked\McpRules.cs" />
     <Compile Include="..\ProcessDevelopmentAPI\Planner\PlannerRules.cs" Link="Linked\PlannerRules.cs" />
     <Compile Include="..\ProcessDevelopmentAPI\Planner\IcsRules.cs" Link="Linked\IcsRules.cs" />
+    <Compile Include="..\ProcessDevelopmentAPI\CostImportRules.cs" Link="Linked\CostImportRules.cs" />
   </ItemGroup>
 
   <ItemGroup>
