@@ -100,7 +100,7 @@ public static class ProjectTools
         [Description("Lifecycle stage: Concept, Development or Delivery")] string? stage = null,
         [Description("Start date: 2026-11-02 or 02/11/2026")] string? start = null,
         [Description("Target end date: 2027-05-28 or 28/05/2027")] string? end = null,
-        [Description("Internal order number")] string? internalOrder = null,
+        [Description("Internal order number(s); a large project can have several, comma separated: 600659, 600660")] string? internalOrder = null,
         [Description("Link to the project folder (SharePoint / OneDrive)")] string? folderUrl = null,
         [Description("The team and each person's planned hours; budget hours are their total")] McpTeamInput[]? team = null) =>
         McpAccess.Run(http, db, features, Log(logs), "pd_create_project", null, async c =>
@@ -150,6 +150,8 @@ public static class ProjectTools
                 if (allocations.Any(a => a.UserId == uid)) { problem ??= $"{t.Person} is in the team twice."; continue; }
                 allocations.Add(new ProjectAllocationInput { UserId = uid.Value, AllocatedHours = Math.Round(t.Hours, 2) });
             }
+            var (orders, orderError) = await ProjectOps.CheckOrders(db, internalOrder);
+            problem ??= orderError;
             if (problem != null) return McpReply.Fail(problem + " Nothing was created.");
 
             var created = await ProjectOps.Create(db, new ProjectSaveRequest
@@ -160,7 +162,7 @@ public static class ProjectTools
                 LifecycleStage = lifecycle,
                 StartDate = startDate,
                 TargetEndDate = endDate,
-                InternalOrderNumber = TaskOps.Clean(internalOrder, 100),
+                InternalOrderNumber = orders,
                 ProjectFolderUrl = TaskOps.Clean(folderUrl, 1000),
                 Status = "Active",
                 Allocations = allocations

@@ -508,6 +508,10 @@ app.MapPost("/api/projects/create", async (ProjectSaveRequest request, AppDbCont
         return Results.BadRequest(new { success = false, message = "Project name is required." });
     }
 
+    var (orders, orderError) = await ProjectOps.CheckOrders(db, request.InternalOrderNumber);
+    if (orderError != null) return Results.BadRequest(new { success = false, message = orderError });
+    request.InternalOrderNumber = orders;
+
     var project = await ProjectOps.Create(db, request);
 
     return Results.Ok(new
@@ -776,7 +780,12 @@ app.MapPost("/api/projects/update", async (ProjectUpdateRequest request, AppDbCo
     var updAlloc = request.Allocations ?? new List<ProjectAllocationInput>();
     project.BudgetHours = updAlloc.Any() ? updAlloc.Sum(a => a.AllocatedHours) : request.BudgetHours;
     project.BudgetCost = request.BudgetCost;
-    project.InternalOrderNumber = request.InternalOrderNumber;
+    var others = await db.Projects.AsNoTracking().Where(p => p.ProjectId != project.ProjectId && p.InternalOrderNumber != null)
+        .Select(p => new { p.ProjectName, p.InternalOrderNumber }).ToListAsync();
+    var (orders, orderError) = ProjectOrders.Check(request.InternalOrderNumber,
+        others.Select(p => (p.ProjectName, p.InternalOrderNumber)), keep: project.InternalOrderNumber);
+    if (orderError != null) return Results.BadRequest(new { success = false, message = orderError });
+    project.InternalOrderNumber = orders;
     project.Status = request.Status ?? "Active";
     project.ProjectFolderUrl = request.ProjectFolderUrl;
     project.LifecycleStage = request.LifecycleStage;
@@ -889,15 +898,8 @@ app.MapGet("/api/projects/analytics", async (AppDbContext db) =>
             .Where(c => c.ProjectId == project.ProjectId)
             .Sum(c => c.Amount);
 
-        var internalOrderSpend = 0m;
-
-        if (!string.IsNullOrWhiteSpace(project.InternalOrderNumber))
-        {
-            internalOrderSpend = costs
-                .Where(c => c.InternalAccountNumber == project.InternalOrderNumber
-                         && (c.ProjectId == null || c.ProjectId != project.ProjectId))
-                .Sum(c => c.Amount);
-        }
+        // Lines on any of its internal orders that aren't already linked to it
+        var internalOrderSpend = ProjectSpend.ViaOrder(project, costs).Sum(c => c.Amount);
 
         var actualCost = linkedSpend + internalOrderSpend;
         var budgetHours = project.BudgetHours ?? 0;
@@ -978,14 +980,9 @@ app.MapGet("/api/projects/control-cards", async (AppDbContext db) =>
             .Where(c => c.ProjectId == project.ProjectId)
             .Sum(c => c.Amount);
 
-        var internalOrderSpend = 0m;
-
-        if (!string.IsNullOrWhiteSpace(project.InternalOrderNumber))
-        {
-            internalOrderSpend = costs
-                .Where(c => c.InternalAccountNumber == project.InternalOrderNumber)
-                .Sum(c => c.Amount);
-        }
+        // Lines on any of its internal orders that aren't already linked to it (a line with
+        // both used to be counted twice here)
+        var internalOrderSpend = ProjectSpend.ViaOrder(project, costs).Sum(c => c.Amount);
 
         var actualCost = linkedSpend + internalOrderSpend;
         var budgetHours = project.BudgetHours ?? 0;
@@ -2734,7 +2731,7 @@ app.MapPost("/api/costs/suppliers/save", async (SupplierSaveRequest request, App
 // MONTHLY COST IMPORT — drag & drop the two SAP export sheets
 //   basicFile: has Purchase Requisition, Total Value, Supplier, Release Date, PO, Currency, Short Text
 //   accFile:   has Purchase Requisition + Item, Order (internal order), G/L, Cost Center
-//   Join on Purchase Req + Item; match Order to a project's InternalOrderNumber;
+//   Join on Purchase Req + Item; match Order to one of a project's internal orders (ProjectOrders);
 //   skip lines already in the ledger (CostImportRules); insert the rest as CAPEX.
 // ============================================================
 app.MapPost("/api/costs/import", async (HttpRequest httpReq, ClaimsPrincipal userClaims, AppDbContext db) =>
@@ -2805,12 +2802,9 @@ app.MapPost("/api/costs/import", async (HttpRequest httpReq, ClaimsPrincipal use
         );
     }
 
-    // ---- projects by internal order ----
+    // ---- projects by internal order (every number of every project: a large one has several) ----
     var projects = await db.Projects.ToListAsync();
-    var projectByOrder = projects
-        .Where(p => !string.IsNullOrWhiteSpace(p.InternalOrderNumber))
-        .GroupBy(p => p.InternalOrderNumber!.Trim())
-        .ToDictionary(g => g.Key, g => g.First());
+    var projectByOrder = ProjectOrders.Index(projects, p => p.InternalOrderNumber);
 
     // ---- what's already in the ledger (see CostImportRules: matched line by line) ----
     var existing = await db.CostReports.AsNoTracking()

@@ -216,8 +216,7 @@ public static class ReportTools
 
             var projects = await db.Projects.AsNoTracking().ToListAsync();
             var byId = projects.ToDictionary(p => p.ProjectId);
-            var byOrder = projects.Where(p => !string.IsNullOrWhiteSpace(p.InternalOrderNumber))
-                .GroupBy(p => p.InternalOrderNumber!).ToDictionary(g => g.Key, g => g.First());
+            var byOrder = ProjectOrders.Index(projects, p => p.InternalOrderNumber);
 
             var inRange = await db.CostReports.AsNoTracking().Where(r => r.RequisitionDate >= start && r.RequisitionDate <= end).ToListAsync();
             // One project per line: its own link first, else its internal order
@@ -266,7 +265,7 @@ public static class ReportTools
                 .Where(p => (p.BudgetCost ?? 0) > 0).ToList();
             if (budgeted.Count > 0)
             {
-                var orders = budgeted.Where(p => !string.IsNullOrWhiteSpace(p.InternalOrderNumber)).Select(p => p.InternalOrderNumber).ToList();
+                var orders = budgeted.SelectMany(p => ProjectOrders.Parse(p.InternalOrderNumber)).Distinct().ToList();
                 var budgetIds = budgeted.Select(p => p.ProjectId).ToList();
                 var allTime = await db.CostReports.AsNoTracking()
                     .Where(r => (r.ProjectId != null && budgetIds.Contains(r.ProjectId.Value)) || (r.InternalAccountNumber != null && orders.Contains(r.InternalAccountNumber)))

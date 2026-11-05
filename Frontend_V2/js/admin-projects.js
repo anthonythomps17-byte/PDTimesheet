@@ -1398,8 +1398,9 @@ function projShowEditModal(project, allUsers) {
           <label style="display:grid;gap:4px;font-size:12px;font-weight:900;color:#64748b;">Project type
             <select id="peType" style="min-height:38px;border:1px solid #e2e8f0;border-radius:10px;padding:6px 10px;">${projTypeOptions(ptype)}</select>
           </label>
-          <label style="display:grid;gap:4px;font-size:12px;font-weight:900;color:#64748b;">Internal order
-            <input id="peOrder" value="${String(order).replace(/"/g,'&quot;')}" style="min-height:38px;border:1px solid #e2e8f0;border-radius:10px;padding:6px 10px;" />
+          <label style="display:grid;gap:4px;font-size:12px;font-weight:900;color:#64748b;" title="A large project can have several internal orders: costs on any of them count against this project">Internal order(s)
+            <input id="peOrder" value="${String(order).replace(/"/g,'&quot;')}" placeholder="600659, 600660" maxlength="100" style="min-height:38px;border:1px solid #e2e8f0;border-radius:10px;padding:6px 10px;" />
+            <span style="font-size:11px;font-weight:600;color:#94a3b8;">Separate several with commas</span>
           </label>
           <label style="display:grid;gap:4px;font-size:12px;font-weight:900;color:#64748b;">Project manager
             <select id="peMgr" style="min-height:38px;border:1px solid #e2e8f0;border-radius:10px;padding:6px 10px;">
@@ -2371,6 +2372,11 @@ async function saAddAllocation() {
 // PROJECT DETAIL PANEL
 // ============================================================
 
+// A project's internal order numbers: "600659, 600660" → ["600659", "600660"] (same split as ProjectOrders.cs)
+function projOrderList(field) {
+  return [...new Set(String(field || "").split(/[,;\s]+/).map(s => s.trim()).filter(s => /\d/.test(s)))];
+}
+
 async function projShowDetailPanel(project) {
   const id      = adminPick(project, "projectId",          "ProjectId")          || 0;
   const name    = adminPick(project, "projectName",         "ProjectName")         || "Project";
@@ -2437,8 +2443,8 @@ async function projShowDetailPanel(project) {
             <div style="font-size:13px;margin-top:2px;"><span style="color:#64748b;">Target:</span> <b id="projDetailEnd">${fmtDate(end)}</b></div>
           </div>
           <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;padding:12px 16px;">
-            <div style="font-size:11px;font-weight:900;color:#64748b;text-transform:uppercase;margin-bottom:4px;">Internal Order</div>
-            <div style="font-size:16px;font-weight:900;">${order || "—"}</div>
+            <div style="font-size:11px;font-weight:900;color:#64748b;text-transform:uppercase;margin-bottom:4px;">Internal Order${projOrderList(order).length > 1 ? "s" : ""}</div>
+            <div style="font-size:16px;font-weight:900;overflow-wrap:anywhere;">${projOrderList(order).join(", ") || "—"}</div>
           </div>
         </div>
 
@@ -2526,6 +2532,7 @@ async function projLoadDetailTab(tab, projectId, orderNumber, fmtMoney, fmtDate,
       // If a cost has ProjectId = this project, count it once via ProjectId only.
       // If a cost has InternalAccountNumber = order number but a DIFFERENT ProjectId (or no ProjectId), count it once.
       const projIdNum = Number(projectId);
+      const orders = projOrderList(orderNumber);   // a large project can have several
       const rows = all.filter(c => {
         const pid = c.projectId != null ? Number(c.projectId) : (c.ProjectId != null ? Number(c.ProjectId) : null);
         const ian = (c.internalAccountNumber || c.InternalAccountNumber || "").trim();
@@ -2533,8 +2540,8 @@ async function projLoadDetailTab(tab, projectId, orderNumber, fmtMoney, fmtDate,
         // Directly linked by ProjectId — always include
         if (pid === projIdNum) return true;
 
-        // Linked by internal order number only — include if NOT already counted by ProjectId
-        if (orderNumber && ian === orderNumber && pid !== projIdNum) return true;
+        // Linked by one of its internal order numbers only — include if NOT already counted by ProjectId
+        if (ian && orders.includes(ian) && pid !== projIdNum) return true;
 
         return false;
       });
@@ -2569,6 +2576,23 @@ async function projLoadDetailTab(tab, projectId, orderNumber, fmtMoney, fmtDate,
           </tr>`;
         }).join("");
 
+      // Several internal orders: what's been spent on each (lines on none of them under "Other")
+      let byOrder = "";
+      if (orders.length > 1) {
+        const sums = new Map(orders.map(o => [o, { n: 0, t: 0 }]));
+        for (const r of rows) {
+          const ian = (r.internalAccountNumber || r.InternalAccountNumber || "").trim();
+          const key = sums.has(ian) ? ian : "Other";
+          if (!sums.has(key)) sums.set(key, { n: 0, t: 0 });
+          sums.get(key).n++; sums.get(key).t += Number(r.amount || r.Amount || 0);
+        }
+        byOrder = `<div style="display:flex;gap:8px;margin:-6px 0 16px;flex-wrap:wrap;">${[...sums].map(([o, s]) =>
+          `<div style="border:1px solid #e2e8f0;border-radius:10px;padding:6px 12px;font-size:12px;background:#fff;">
+             <span style="color:#64748b;font-weight:800;">${esc(o)}</span>
+             <b style="margin-left:6px;">${fmtMoney(s.t)}</b>
+             <span style="color:#94a3b8;margin-left:4px;">(${s.n})</span></div>`).join("")}</div>`;
+      }
+
       content.innerHTML = `
         <div style="display:flex;gap:12px;margin-bottom:16px;flex-wrap:wrap;">
           <div style="background:#fff7ed;border:1px solid #fed7aa;border-radius:12px;padding:10px 16px;flex:1;min-width:100px;">
@@ -2584,6 +2608,7 @@ async function projLoadDetailTab(tab, projectId, orderNumber, fmtMoney, fmtDate,
             <div style="font-size:18px;font-weight:900;">${fmtMoney(total)}</div>
           </div>
         </div>
+        ${byOrder}
         <div style="overflow-x:auto;">
           <table class="ledger-table">
             <thead><tr><th>Date</th><th>Req / PO</th><th>Supplier</th><th>Description</th><th>Type</th><th style="text-align:right;">Amount</th></tr></thead>

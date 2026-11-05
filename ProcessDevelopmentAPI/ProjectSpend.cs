@@ -9,10 +9,15 @@ public static class ProjectSpend
     public static IEnumerable<CostReport> Linked(Project p, IEnumerable<CostReport> costs) =>
         costs.Where(c => c.ProjectId == p.ProjectId);
 
-    public static IEnumerable<CostReport> ViaOrder(Project p, IEnumerable<CostReport> costs) =>
-        string.IsNullOrWhiteSpace(p.InternalOrderNumber)
+    // Any of the project's internal orders (a large project can have several: ProjectOrders)
+    public static IEnumerable<CostReport> ViaOrder(Project p, IEnumerable<CostReport> costs)
+    {
+        var orders = ProjectOrders.Parse(p.InternalOrderNumber).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return orders.Count == 0
             ? Enumerable.Empty<CostReport>()
-            : costs.Where(c => c.InternalAccountNumber == p.InternalOrderNumber && (c.ProjectId == null || c.ProjectId != p.ProjectId));
+            : costs.Where(c => c.InternalAccountNumber != null && orders.Contains(c.InternalAccountNumber.Trim())
+                            && (c.ProjectId == null || c.ProjectId != p.ProjectId));
+    }
 
     public static IEnumerable<CostReport> Lines(Project p, IEnumerable<CostReport> costs) =>
         Linked(p, costs).Concat(ViaOrder(p, costs));

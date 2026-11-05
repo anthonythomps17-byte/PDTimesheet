@@ -26,6 +26,14 @@ public static class ProjectOps
         return $"{startYear}/{endYear:D2}";
     }
 
+    // A new project's internal order numbers, tidied ("600659, 600660") and checked against every other project's
+    public static async Task<(string? Value, string? Error)> CheckOrders(AppDbContext db, string? typed)
+    {
+        var others = await db.Projects.AsNoTracking().Where(p => p.InternalOrderNumber != null)
+            .Select(p => new { p.ProjectName, p.InternalOrderNumber }).ToListAsync();
+        return ProjectOrders.Check(typed, others.Select(p => (p.ProjectName, p.InternalOrderNumber)));
+    }
+
     // The next number (PD-NNN-YY), the project, and its team. Budget hours are the team's
     // hours added up (or the explicit value when there's no team). The name is checked by the caller.
     public static async Task<Project> Create(AppDbContext db, ProjectSaveRequest request)
