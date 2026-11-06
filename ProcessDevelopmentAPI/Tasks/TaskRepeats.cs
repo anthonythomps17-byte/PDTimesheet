@@ -3,8 +3,9 @@ using Microsoft.EntityFrameworkCore;
 // ============================================================
 // MY TASKS — repeating tasks. A task is made to repeat from its due date; its details and the
 // schedule are kept in projects.TaskRepeats, and TaskRepeatService makes a copy for every
-// scheduled date as it arrives, whether or not the last copy is finished. Changing the newest
-// copy changes the copies still to come.
+// scheduled date as it arrives, whether or not the last copy is finished. Ticking off the newest
+// copy makes the next one at once (MakeNextOnDone). Changing the newest copy changes the copies
+// still to come.
 // ============================================================
 
 public static class TaskRepeatOps
@@ -118,6 +119,49 @@ public static class TaskRepeatOps
         Source = TaskCodes.Repeat, RepeatId = r.Id,
         CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow
     };
+
+    // Ticking off the newest copy makes the next one straight away, so it's on the list (and can be
+    // planned) instead of disappearing until its date. It keeps the same lead time: a copy due on the
+    // 28th that could start on the 14th makes one due next month that can start 14 days before.
+    // An older copy ticked off late makes nothing (a newer one exists). The caller saves.
+    public static async Task<DateTime?> MakeNextOnDone(AppDbContext db, TaskItem done)
+    {
+        if (done.RepeatId == null) return null;
+        var r = await db.TaskRepeats.FindAsync(done.RepeatId.Value);
+        if (r == null || !r.IsActive || r.NextDate == null) return null;
+        if (await db.Tasks.Where(t => t.RepeatId == r.Id).MaxAsync(t => t.Id) != done.Id) return null;
+
+        var due = r.NextDate.Value;
+        var copy = Copy(r, due);
+        if (done.StartDate != null && done.DueDate != null && done.StartDate < done.DueDate)
+            copy.StartDate = due - (done.DueDate.Value - done.StartDate.Value);
+        db.Tasks.Add(copy);
+        r.NextDate = RepeatRules.OnOrAfter(r.Rule(), due.AddDays(1));
+        if (r.NextDate == null) r.IsActive = false;   // that was the last date
+        r.UpdatedAt = DateTime.UtcNow;
+        return due;
+    }
+
+    // Undoing Done (or reopening) takes back the copy that ticking it off made early, as long as it's
+    // untouched: still To do, nothing logged or planned, and its date hasn't come yet. The caller saves.
+    public static async Task TakeBackEarlyCopy(AppDbContext db, TaskItem reopened, DateTime today)
+    {
+        if (reopened.RepeatId == null) return;
+        var r = await db.TaskRepeats.FindAsync(reopened.RepeatId.Value);
+        if (r == null) return;
+        // Stopped since (rather than ended by reaching its last date): the copies made stay
+        if (!r.IsActive && (r.EndDate == null || r.NextDate != null)) return;
+        var next = await db.Tasks.Where(t => t.RepeatId == r.Id && t.Id > reopened.Id).OrderBy(t => t.Id).ToListAsync();
+        if (next.Count != 1) return;
+        var copy = next[0];
+        if (copy.Status != TaskCodes.ToDo || copy.DueDate == null || copy.DueDate.Value.Date <= today) return;
+        if (await db.TimesheetEntries.AnyAsync(e => e.TaskId == copy.Id) || await db.TaskSchedules.AnyAsync(b => b.TaskId == copy.Id)
+            || await db.TaskComments.AnyAsync(c => c.TaskId == copy.Id)) return;
+        db.Tasks.Remove(copy);
+        r.NextDate = copy.DueDate.Value.Date;
+        r.IsActive = true;
+        r.UpdatedAt = DateTime.UtcNow;
+    }
 
     // Makes every copy that's due (TaskRepeatService calls this every 15 minutes). Returns how many.
     public static async Task<int> MakeDueCopies(AppDbContext db, DateTime today, ILogger logger)

@@ -26,6 +26,9 @@ public static class PlannerRules
 {
     public const int SlotMinutes = 30;
     public const decimal MaxDefaultHours = 4m;
+    // Plan my week never makes a block shorter than this (by the time you've refocused, half an
+    // hour has gone) unless the task has less than that left altogether
+    public const decimal MinPlanHours = 1m;
     static readonly CultureInfo Uk = CultureInfo.GetCultureInfo("en-GB");
 
     public static DateTime FloorSlot(DateTime t) => t.Date.AddMinutes(Math.Floor(t.TimeOfDay.TotalMinutes / SlotMinutes) * SlotMinutes);
@@ -157,7 +160,8 @@ public static class PlannerRules
     }
 
     // Fills free time with each task's hours to plan: earliest due first (then smallest), on or before
-    // its due date first, in blocks of up to 4h, never past a day's available hours. Work that only fits
+    // its due date first, in blocks of 1h to 4h (less only for a task with under 1h left), never past a
+    // day's available hours. Work that only fits
     // after its due date is still placed but reported as short; work that doesn't fit at all comes back
     // as unplaced. Tasks overdue before the plan starts aren't reported short: they're already late.
     // Nothing is placed before a task's start date.
@@ -186,10 +190,13 @@ public static class PlannerRules
                     while (i < list.Count && left > 0)
                     {
                         var (s, e) = list[i];
+                        var min = Math.Min(MinPlanHours, left);
                         var len = Math.Floor(Math.Min(Math.Min(left, MaxDefaultHours), Math.Min(Hours(s, e), room[d.Date])) * 2) / 2;
-                        if (len < 0.5m)
+                        // Don't leave a crumb shorter than the minimum for later: 4.5h goes 3.5h + 1h, not 4h + 0.5h
+                        if (len < left && left - len < MinPlanHours) len -= MinPlanHours - (left - len);
+                        if (len < min)
                         {
-                            if (room[d.Date] < 0.5m) break;
+                            if (room[d.Date] < min) break;
                             i++;
                             continue;
                         }

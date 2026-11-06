@@ -242,6 +242,9 @@ public static class TaskOps
         task.UpdatedAt     = DateTime.UtcNow;
         var freed = status == TaskCodes.Done ? PlannerOps.FreeFuture(db, task.Id).Count : 0;
         if (status == TaskCodes.Done) NothingLeft(task);
+        // A repeating task: done makes the next copy now; undoing that takes the untouched copy back
+        var nextDue = status == TaskCodes.Done ? await TaskRepeatOps.MakeNextOnDone(db, task) : null;
+        if (was == TaskCodes.Done && status != TaskCodes.Done) await TaskRepeatOps.TakeBackEarlyCopy(db, task, DateTime.Today);
 
         db.TaskComments.Add(new TaskComment
         {
@@ -255,7 +258,8 @@ public static class TaskOps
 
         await db.SaveChangesAsync();
         return (null, $"Marked {TaskCodes.StatusText(status).ToLowerInvariant()}." +
-            (freed > 0 ? $" {freed} planned block{(freed == 1 ? " was" : "s were")} freed." : ""));
+            (freed > 0 ? $" {freed} planned block{(freed == 1 ? " was" : "s were")} freed." : "") +
+            (nextDue != null ? $" The next one is on your list, due {DayText(nextDue.Value)}." : ""));
     }
 
     public static async Task<string?> AddComment(AppDbContext db, TaskItem task, int me, string? text)

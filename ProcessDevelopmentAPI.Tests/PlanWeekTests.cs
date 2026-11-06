@@ -35,14 +35,15 @@ public class PlanWeekTests
             new PlanTask(2, "Trial prep", At(3, 0), 6m)
         };
         var r = PlannerRules.PlanWeek(tasks, Week(), None, At(3, 10, 12));
-        // Trial prep is due today: 10:30–12:30 and 13:00–16:30 (4h max per block → 13:00–16:30 is 3.5h)
+        // Trial prep is due today: 10:30–12:30, then 13:00–16:00 rather than 16:30, so what's left
+        // over is a whole hour, not half an hour that's gone before you've refocused
         Assert.Equal(new PlanBlock(2, At(3, 10, 30), At(3, 12, 30)), r.Blocks[0]);
-        Assert.Equal(new PlanBlock(2, At(3, 13), At(3, 16, 30)), r.Blocks[1]);
-        Assert.Equal(0.5m, r.Shortfalls.Single(s => s.TaskId == 2).Hours);   // 6h needed, 5.5h left today
-        Assert.Equal("Trial prep: 0.5h short before Tue 3 Nov", PlannerRules.ShortfallText(r.Shortfalls[0]));
-        // Its last half hour goes after the due date, on Wednesday, then the report
-        Assert.Equal(new PlanBlock(2, At(4, 8), At(4, 8, 30)), r.Blocks[2]);
-        Assert.Equal(new PlanBlock(1, At(4, 8, 30), At(4, 10, 30)), r.Blocks[3]);
+        Assert.Equal(new PlanBlock(2, At(3, 13), At(3, 16)), r.Blocks[1]);
+        Assert.Equal(1m, r.Shortfalls.Single(s => s.TaskId == 2).Hours);
+        Assert.Equal("Trial prep: 1h short before Tue 3 Nov", PlannerRules.ShortfallText(r.Shortfalls[0]));
+        // Its last hour goes after the due date, on Wednesday, then the report
+        Assert.Equal(new PlanBlock(2, At(4, 8), At(4, 9)), r.Blocks[2]);
+        Assert.Equal(new PlanBlock(1, At(4, 9), At(4, 11)), r.Blocks[3]);
         Assert.Empty(r.Unplaced);
     }
 
@@ -94,6 +95,30 @@ public class PlanWeekTests
     {
         var r = PlannerRules.PlanWeek(new[] { new PlanTask(1, "Quick", null, 0.25m), new PlanTask(2, "None", null, 0m) }, Week(), None, At(2, 7));
         Assert.Equal(new PlanBlock(1, At(2, 8), At(2, 8, 30)), r.Blocks.Single());
+    }
+
+    [Fact]
+    public void Blocks_are_at_least_an_hour_and_leave_no_half_hour_crumbs()
+    {
+        // 4.5h: 3.5h + 1h, not 4h + 0.5h
+        var r = PlannerRules.PlanWeek(new[] { new PlanTask(1, "Drawing pack", null, 4.5m) }, Week(), None, At(2, 7));
+        Assert.Equal(new[] { new PlanBlock(1, At(2, 8), At(2, 11, 30)), new PlanBlock(1, At(2, 11, 30), At(2, 12, 30)) }, r.Blocks);
+
+        // A half-hour gap isn't used for a bigger task; the next hour-long gap is
+        var taken = new List<(DateTime, DateTime)> { (At(2, 8, 30), At(2, 12, 30)), (At(2, 13), At(2, 16, 30)) };
+        r = PlannerRules.PlanWeek(new[] { new PlanTask(1, "Report", null, 2m) }, new List<PlannerDay> { Day(2), Day(3) }, taken, At(2, 7));
+        Assert.Equal(new PlanBlock(1, At(3, 8), At(3, 10)), r.Blocks.Single());
+
+        // 1.5h won't split into 1h + 0.5h: it waits for a gap that takes it whole
+        taken = new List<(DateTime, DateTime)> { (At(2, 9), At(2, 12, 30)), (At(2, 13), At(2, 16, 30)) };
+        r = PlannerRules.PlanWeek(new[] { new PlanTask(1, "Check", null, 1.5m) }, new List<PlannerDay> { Day(2), Day(3) }, taken, At(2, 7));
+        Assert.Equal(new PlanBlock(1, At(3, 8), At(3, 9, 30)), r.Blocks.Single());
+
+        // A task with under an hour left still gets its half hour
+        r = PlannerRules.PlanWeek(new[] { new PlanTask(1, "Quick call", null, 0.5m) }, new List<PlannerDay> { Day(2) }, taken, At(2, 7));
+        Assert.Equal(new PlanBlock(1, At(2, 8), At(2, 8, 30)), r.Blocks.Single());
+        Assert.All(PlannerRules.PlanWeek(new[] { new PlanTask(1, "Big", null, 9m) }, Week(), None, At(2, 7)).Blocks,
+            b => Assert.True(PlannerRules.Hours(b.Start, b.End) >= 1m));
     }
 
     [Fact]
