@@ -5239,6 +5239,7 @@ app.MapMeetings();
 app.MapProjectNotes();
 app.MapPlanner();
 app.MapPlannerSchedule();
+app.MapPlannerReflow();
 app.MapApiKeys();
 app.MapMcp("/mcp");
 

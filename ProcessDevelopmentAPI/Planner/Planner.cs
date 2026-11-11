@@ -216,7 +216,7 @@ public static partial class PlannerOps
     public static async Task<List<(TaskSchedule Block, TaskItem Task, TaskView View)>> Missed(AppDbContext db, int me, bool manager, DateTime now)
     {
         var blocks = await db.TaskSchedules.AsNoTracking()
-            .Where(b => b.UserId == me && b.Status == PlannerCodes.Planned && b.End <= now && b.Start >= now.Date.AddDays(-CatchUpDays))
+            .Where(b => b.UserId == me && (b.Status == PlannerCodes.Missed || (b.Status == PlannerCodes.Planned && b.End <= now)) && b.Start >= now.Date.AddDays(-CatchUpDays))
             .OrderBy(b => b.Start).ToListAsync();
         var ids = blocks.Select(b => b.TaskId).Distinct().ToList();
         var tasks = await db.Tasks.AsNoTracking()
@@ -262,7 +262,7 @@ public static partial class PlannerOps
         var from = monday > now ? monday : now;
         var days = await Week(db, config, me, monday);
         var existing = await db.TaskSchedules.AsNoTracking()
-            .Where(b => b.UserId == me && b.Start >= monday && b.Start < monday.AddDays(7) && b.Status != PlannerCodes.Returned).ToListAsync();
+            .Where(b => b.UserId == me && b.Start >= monday && b.Start < monday.AddDays(7) && b.Status != PlannerCodes.Returned && b.Status != PlannerCodes.Missed).ToListAsync();
         var remove = replan ? existing.Where(b => !b.Pinned && b.Status == PlannerCodes.Planned && b.Start >= PlannerRules.CeilSlot(now)).ToList() : new();
         var taken = existing.Except(remove).Select(b => (b.Start, b.End)).Concat(await Busy(db, me, monday, monday.AddDays(7))).ToList();
 
@@ -290,7 +290,7 @@ public static partial class PlannerOps
     }
 
     // readOnly: a manager looking at someone else's week (from the Team Overview); personName says whose
-    public static async Task<object> WeekView(AppDbContext db, IConfiguration config, int me, bool manager, DateTime monday, bool readOnly = false, string? personName = null)
+    public static async Task<object> WeekView(AppDbContext db, IConfiguration config, int me, bool manager, DateTime monday, bool readOnly = false, string? personName = null, List<string>? notes = null)
     {
         monday = PlannerRules.Monday(monday);
         var now = DateTime.Now;
@@ -317,6 +317,12 @@ public static partial class PlannerOps
         var phaseIds = tasks.Where(t => t.PhaseId != null).Select(t => t.PhaseId!.Value).Distinct().ToList();
         var phases = await db.ProjectPhases.AsNoTracking().Where(p => phaseIds.Contains(p.ProjectPhaseId)).ToDictionaryAsync(p => p.ProjectPhaseId);
 
+        // Every block of those tasks, in any week: "part 2 of 3", and what's done, missed and still to come
+        var taskIds = tasks.Select(t => t.Id).ToList();
+        var allBlocks = (await db.TaskSchedules.AsNoTracking()
+                .Where(b => taskIds.Contains(b.TaskId) && b.Status != PlannerCodes.Returned).OrderBy(b => b.Start).ToListAsync())
+            .GroupBy(b => b.TaskId).ToDictionary(g => g.Key, g => g.ToList());
+
         string? For(TaskView v) => v.ProjectName ?? (v.DepartmentName != null ? $"Dept: {v.DepartmentName}" : v.WorkType);
         var tray = tasks.Where(t => t.AssigneeId == me && TaskCodes.IsOpen(t.Status))
             .Select(t =>
@@ -333,13 +339,14 @@ public static partial class PlannerOps
                 taskId = x.t.Id, title = x.t.Title, x.t.ProjectId, forName = For(x.v), status = x.t.Status,
                 startDate = x.t.StartDate != null ? Ymd(x.t.StartDate.Value) : null,
                 dueDate = x.t.DueDate != null ? Ymd(x.t.DueDate.Value) : null, overdue = x.v.Overdue,
-                estHours = x.t.EstHours, remainingHours = x.v.RemainingHours, plannedHours = x.p, toPlan = x.toPlan,
+                estHours = x.t.EstHours, remainingHours = x.v.RemainingHours, loggedHours = x.v.LoggedHours, plannedHours = x.p, toPlan = x.toPlan,
                 defaultHours = PlannerRules.DefaultLength(x.toPlan)
             }).ToList();
 
         return new
         {
-            start = Ymd(monday), now = Local(now), readOnly, personName,
+            start = Ymd(monday), now = Local(now), readOnly, personName, reflow = notes ?? new List<string>(),
+            taskBlocks = allBlocks.ToDictionary(g => g.Key.ToString(), g => g.Value.Select(b => BlockSummary(b, now))),
             catchUp = await CatchUp(db, me, manager, now),
             busy = busy.Select(b => new
             {
@@ -351,7 +358,7 @@ public static partial class PlannerOps
             dayEnd = days.FirstOrDefault()?.DayEnd.ToString(@"hh\:mm") ?? "16:30",
             days = days.Select(d =>
             {
-                var plannedHours = blocks.Where(b => b.Start.Date == d.Date).Sum(b => PlannerRules.Hours(b.Start, b.End));
+                var plannedHours = blocks.Where(b => b.Start.Date == d.Date && b.Status != PlannerCodes.Missed).Sum(b => PlannerRules.Hours(b.Start, b.End));
                 var busyHours = busy.Where(b => b.Start.Date == d.Date).Sum(b => PlannerRules.Hours(b.Start, b.End));
                 return new
                 {
@@ -364,8 +371,10 @@ public static partial class PlannerOps
             {
                 var v = views[b.TaskId];
                 var t = tasks.First(x => x.Id == b.TaskId);
+                var parts = allBlocks.GetValueOrDefault(b.TaskId) ?? new List<TaskSchedule>();
                 return new
                 {
+                    part = parts.FindIndex(x => x.Id == b.Id) + 1, parts = parts.Count,
                     b.Id, b.TaskId, title = t.Title, t.ProjectId, forName = For(v), start = Local(b.Start), end = Local(b.End),
                     hours = PlannerRules.Hours(b.Start, b.End), b.Status, b.Pinned, b.LoggedHours, taskStatus = t.Status,
                     dueDate = t.DueDate != null ? Ymd(t.DueDate.Value) : null,
@@ -400,7 +409,10 @@ public static partial class PlannerOps
                 if (name == null) return Results.NotFound(new { success = false, message = "That person wasn't found." });
                 return Results.Ok(await WeekView(db, config, userId.Value, false, monday, readOnly: true, personName: name));
             }
-            return Results.Ok(await WeekView(db, config, me, FeatureAuth.IsManagerOrAdmin(user), monday));
+            // Reading your own week puts the plan right first: missed work moves forward, spare blocks come out
+            List<string> notes;
+            using (await Lock(me)) notes = await Reflow(db, config, me, DateTime.Now);
+            return Results.Ok(await WeekView(db, config, me, FeatureAuth.IsManagerOrAdmin(user), monday, notes: notes));
         });
 
         // Plan a task: drop it on a slot. With no end it gets its default length, cut short at
@@ -424,37 +436,29 @@ public static partial class PlannerOps
                 var p = (await FuturePlanned(db, new List<int> { task.Id }, DateTime.Now)).GetValueOrDefault(task.Id);
                 decimal? toPlan = view.RemainingHours != null ? PlannerRules.ToPlan(view.RemainingHours, p) : null;
                 end = PlannerRules.FitEnd(start, PlannerRules.DefaultLength(toPlan), day, others);
-                if (end == null) return Bad(PlannerRules.CheckBlock(start, start.AddMinutes(PlannerRules.SlotMinutes), day, others, DateTime.Now) ?? "There's no room at that time.");
+                // Dropped on another block: it takes its default length there and the others move later
+                end ??= start.AddMinutes((double)(PlannerRules.DefaultLength(toPlan) * 60)) is var e && e <= day.Closes ? e : day.Closes;
             }
-            var error = PlannerRules.CheckBlock(start, end.Value, day, others, DateTime.Now);
-            if (error != null) return Bad(error);
-
-            var block = new TaskSchedule { TaskId = task.Id, UserId = me, Start = start, End = end.Value, Pinned = r.Pinned ?? true };
-            db.TaskSchedules.Add(block);
-            await db.SaveChangesAsync();
-            return Results.Ok(new { success = true, message = $"Planned {When(block)}.", id = block.Id });
+            var now = DateTime.Now;
+            RoomResult room;
+            TaskSchedule block;
+            using (await Lock(me))
+            {
+                room = await MakeRoom(db, config, me, null, start, end.Value, now, startChanged: true);
+                if (room.Error != null) return Bad(room.Error);
+                block = new TaskSchedule { TaskId = task.Id, UserId = me, Start = start, End = end.Value, Pinned = r.Pinned ?? true };
+                db.TaskSchedules.Add(block);
+                await db.SaveChangesAsync();
+                var moved = await PlaceForward(db, config, me, now, room.Overflow);
+                return Results.Ok(new { success = true, message = $"Planned {When(block)}." + PushedText(room, moved), id = block.Id, pushed = room.Pushed });
+            }
         });
 
         // Move (new start and end) or resize (new end)
         planner.MapPatch("/blocks/{id:int}", async (int id, PlannerBlockRequest r, ClaimsPrincipal user, AppDbContext db, IConfiguration config) =>
         {
-            var me = FeatureAuth.UserId(user)!.Value;
-            var block = await db.TaskSchedules.FirstOrDefaultAsync(b => b.Id == id && b.UserId == me);
-            if (block == null) return NotFound();
-            if (block.Status != PlannerCodes.Planned) return Bad("Time is logged against that block, so it stays where it is.");
-            var start = r.Start ?? block.Start;
-            var end = r.End ?? start + (block.End - block.Start);
-            var error = PlannerRules.CheckBlock(start, end, await DayOf(db, config, me, start), await Others(db, me, start, block.Id),
-                DateTime.Now, startChanged: start != block.Start);
-            if (error != null) return Bad(error);
-            var resized = start == block.Start;
-            block.Start = start;
-            block.End = end;
-            block.Sequence++;
-            block.Pinned = true;
-            block.UpdatedAt = DateTime.UtcNow;
-            await db.SaveChangesAsync();
-            return Results.Ok(new { success = true, message = resized ? $"Now {When(block)}." : $"Moved to {When(block)}." });
+            var (error, message, undo) = await MoveBlock(db, config, FeatureAuth.UserId(user)!.Value, id, r.Start, r.End);
+            return error != null ? Bad(error) : Results.Ok(new { success = true, message, undo });
         });
 
         // Unplan a block (the task stays as it is)

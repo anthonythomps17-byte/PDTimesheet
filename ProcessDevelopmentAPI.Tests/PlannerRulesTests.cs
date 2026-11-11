@@ -105,6 +105,35 @@ public class PlannerRulesTests
     }
 
     [Fact]
+    public void A_dropped_block_pushes_the_others_later_round_lunch_and_meetings()
+    {
+        var d = Day(At(4, 0));
+        // Dropped 09:00–11:00 onto A (09:00–10:00); B (10:00–12:00) is next; C (14:00–15:00) is clear
+        var dropped = new List<(DateTime, DateTime)> { (At(4, 9), At(4, 11)) };
+        var movable = new[] { (1, At(4, 9), At(4, 10)), (2, At(4, 10), At(4, 12)), (3, At(4, 14), At(4, 15)) };
+        var r = PlannerRules.Push(d, dropped, movable);
+        Assert.Equal((At(4, 11), At(4, 12)), r.Moves[1]);              // straight after the dropped block
+        Assert.Equal((At(4, 13), At(4, 15)), r.Moves[2]);              // 2h won't fit before lunch: straight after it
+        Assert.Equal((At(4, 15), At(4, 16)), r.Moves[3]);              // which pushes C along in turn
+        Assert.Empty(r.Overflow);
+    }
+
+    [Fact]
+    public void A_pushed_block_takes_the_first_gap_it_fits_and_overflows_when_the_day_is_full()
+    {
+        var d = Day(At(4, 0));
+        // A meeting 13:00–15:00 is fixed; the dropped block takes 10:00–12:30
+        var fixedTimes = new List<(DateTime, DateTime)> { (At(4, 10), At(4, 12, 30)), (At(4, 13), At(4, 15)) };
+        var r = PlannerRules.Push(d, fixedTimes, new[] { (1, At(4, 10), At(4, 11, 30)), (2, At(4, 11, 30), At(4, 12, 30)), (3, At(4, 15), At(4, 16, 30)) });
+        Assert.Equal((At(4, 15), At(4, 16, 30)), r.Moves[1]);          // after lunch and the meeting
+        Assert.Equal(new[] { 2, 3 }, r.Overflow);                      // nothing left that day for the other two
+        // Nothing in the way: nothing moves
+        r = PlannerRules.Push(d, new List<(DateTime, DateTime)> { (At(4, 8), At(4, 9)) }, new[] { (1, At(4, 9), At(4, 10)) });
+        Assert.Empty(r.Moves);
+        Assert.Empty(r.Overflow);
+    }
+
+    [Fact]
     public void Meeting_time_under_a_task_block_is_counted_once()
     {
         // Monday 2 Nov on QA: meetings 11–13 and 13–15, blocks 11–12 and 13:30–14:30

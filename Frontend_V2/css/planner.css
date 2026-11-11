@@ -153,3 +153,43 @@
 .pl-readonly { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 0 0 10px; padding: 8px 14px; border-radius: 12px; background: #f1f5f9; border: 1px solid var(--border); }
 .pl-ro { grid-template-columns: 1fr; }
 .pl-ro .pl-block { cursor: default; }
+
+/* ── Where you're up to: parts, progress, and how a block got there ── */
+.pl-partchip { display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 999px; font-size: 10px; font-weight: 800;
+  background: rgba(15, 23, 42, .12); color: inherit; vertical-align: middle; white-space: nowrap; }
+.pl-block-prog { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgba(15, 23, 42, .12); pointer-events: none; }
+.pl-block-prog div { height: 100%; background: var(--c); }
+.pl-auto { border-style: dashed; }
+.pl-prog { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 11px; color: var(--muted); }
+.pl-prog-bar { flex: 1; min-width: 40px; height: 5px; border-radius: 999px; background: #e2e8f0; overflow: hidden; }
+.pl-prog-bar div { height: 100%; background: #16a34a; border-radius: 999px; }
+.pl-prog span { white-space: nowrap; }
+.pl-parts-h { margin: 12px 0 4px; font-size: 12px; font-weight: 900; color: var(--muted); text-transform: uppercase; }
+.pl-parts { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 2px; font-size: 13px; }
+.pl-parts li { display: flex; justify-content: space-between; gap: 12px; padding: 4px 8px; border-radius: 8px; border-left: 3px solid #cbd5e1; }
+.pl-parts .pl-part-logged { border-left-color: #16a34a; color: #166534; }
+.pl-parts .pl-part-missed { border-left-color: #f59e0b; color: #92400e; }
+.pl-parts .pl-part-now { border-left-color: #2563eb; font-weight: 800; }
+.pl-parts .pl-part-this { background: #f1f5f9; }
+.pl-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 0 0 8px; font-size: 11px; }
+.pl-key { display: inline-block; width: 14px; height: 10px; border-radius: 3px; margin-left: 10px; border: 1px solid #64748b; background: #dbeafe; }
+.pl-key:first-child { margin-left: 0; }
+.pl-key-missed { opacity: .55; border-style: dashed; border-color: #b45309; }
+.pl-key-auto { border-style: dashed; }
+.pl-todayprog { font-size: 12px; }
+.pl-todayhead [data-pl-today-came] { margin-left: auto; }
+.pl-todayhead [data-pl-today-came] + .secondary-btn { margin-left: 0; }
+
+/* ── The plan updated itself ── */
+.pl-notes { display: grid; gap: 4px; max-width: 520px; }
+.pl-notes ul { margin: 0; padding-left: 18px; font-size: 13px; }
+.pl-notes button { justify-self: end; border: none; background: rgba(255, 255, 255, .25); color: inherit; font-weight: 800; border-radius: 8px; padding: 4px 12px; cursor: pointer; }
+
+/* ── Checking off the day ── */
+.pl-rv { width: 100%; border-collapse: collapse; margin: 0 0 8px; }
+.pl-rv th { text-align: left; font-size: 11px; font-weight: 900; color: var(--muted); text-transform: uppercase; padding: 4px 8px; }
+.pl-rv td { padding: 8px; border-top: 1px solid var(--border); vertical-align: middle; }
+.pl-rv input[type=number] { width: 80px; }
+.pl-rv .pl-rv-none { min-height: 32px; padding: 4px 10px; }
+.pl-rv-total { margin: 0 0 10px; }
+@media (max-width: 700px) { .pl-rv thead { display: none; } .pl-rv td { display: block; border: none; padding: 2px 4px; } .pl-rv tr { display: block; padding: 8px 0; border-top: 1px solid var(--border); } }

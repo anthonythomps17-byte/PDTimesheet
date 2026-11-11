@@ -138,6 +138,30 @@ public static class PlannerRules
         return end > start ? end : null;
     }
 
+    // ── Making room ──────────────────────────────────────────────────────────
+
+    // A block has been dropped where others already are. Each block that can move (movable, in start
+    // order) stays put if it's clear, otherwise slides later on the same day to the first place it
+    // fits whole, round lunch, meetings and the blocks that can't move (fixedTimes, which includes
+    // the block just dropped). One with no room left that day comes back as overflow.
+    public static PushResult Push(PlannerDay day, IEnumerable<(DateTime Start, DateTime End)> fixedTimes,
+        IEnumerable<(int Id, DateTime Start, DateTime End)> movable)
+    {
+        var taken = fixedTimes.Concat(day.Off.Select(o => (o.Start, o.End))).ToList();
+        var result = new PushResult(new(), new());
+        foreach (var m in movable.OrderBy(m => m.Start).ThenBy(m => m.Id))
+        {
+            var len = m.End - m.Start;
+            DateTime? at = null;
+            for (var s = m.Start; s + len <= day.Closes; s = s.AddMinutes(SlotMinutes))
+                if (!taken.Any(t => Overlaps(s, s + len, t.Start, t.End))) { at = s; break; }
+            if (at == null) { result.Overflow.Add(m.Id); continue; }
+            if (at != m.Start) result.Moves[m.Id] = (at.Value, at.Value + len);
+            taken.Add((at.Value, at.Value + len));
+        }
+        return result;
+    }
+
     // ── Plan my week from now ────────────────────────────────────────────────
 
     // A day's free time from `from` on (the next half hour after now): working hours less time off
@@ -223,4 +247,5 @@ public record PlanTask(int TaskId, string Title, DateTime? Due, decimal Hours, D
 public record PlanBlock(int TaskId, DateTime Start, DateTime End);
 public record PlanShortfall(int TaskId, string Title, decimal Hours, DateTime Due);
 public record PlanUnplaced(int TaskId, string Title, decimal Hours);
+public record PushResult(Dictionary<int, (DateTime Start, DateTime End)> Moves, List<int> Overflow);
 public record PlanResult(List<PlanBlock> Blocks, List<PlanShortfall> Shortfalls, List<PlanUnplaced> Unplaced);

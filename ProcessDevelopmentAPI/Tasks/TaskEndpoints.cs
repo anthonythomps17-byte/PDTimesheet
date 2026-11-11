@@ -296,7 +296,11 @@ public static class TaskEndpoints
                     (e, u) => new { e.TimesheetEntryId, e.entryDate, e.Hours, e.WorkType, e.Notes, userName = u.FullName })
                 .ToListAsync();
             var files = EmailCapture.Files(config, task).Select(f => new { name = f.Name, size = f.Size, original = f.Original });
-            return Results.Ok(new { task = view, comments, time, files });
+            // Its planner blocks, oldest first: logged, missed, under way and still to come
+            var now = DateTime.Now;
+            var plan = (await db.TaskSchedules.AsNoTracking().Where(b => b.TaskId == id && b.Status != PlannerCodes.Returned).OrderBy(b => b.Start).ToListAsync())
+                .Select(b => PlannerOps.BlockSummary(b, now));
+            return Results.Ok(new { task = view, comments, time, files, plan });
         });
 
         // An email's saved file or one of its attachments

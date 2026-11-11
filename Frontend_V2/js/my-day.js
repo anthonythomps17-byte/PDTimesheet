@@ -760,6 +760,7 @@ function mdTaskHtml() {
     ${d.time.length ? `<table class="md-time"><thead><tr><th>Date</th><th>Hours</th><th>Who</th></tr></thead><tbody>${d.time.map(e =>
       `<tr><td>${mdUk(e.entryDate)}</td><td>${mdHours(e.hours)}</td><td>${mdEsc(e.userName)}</td></tr>`).join("")}</tbody></table>`
       : `<div class="md-muted">No hours logged yet.</div>`}
+    ${d.plan?.length && typeof plTaskBlocksHtml === "function" ? `<h4 class="pl-parts-h">In the week planner</h4>${plTaskBlocksHtml(d.plan, null)}` : ""}
     ${mine ? `<div class="md-actions"><button type="button" class="primary-btn" data-md-log="${t.id}">Log time…</button></div>` : ""}`;
 
   const files = `<div class="md-email-box">

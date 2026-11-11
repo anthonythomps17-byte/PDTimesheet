@@ -26,7 +26,7 @@ public static partial class PlannerOps
     {
         var block = await db.TaskSchedules.FirstOrDefaultAsync(b => b.Id == blockId && b.UserId == me);
         if (block == null) return ("That block wasn't found.", "");
-        if (block.Status != PlannerCodes.Planned) return ("That block is already answered.", "");
+        if (block.Status != PlannerCodes.Planned && block.Status != PlannerCodes.Missed) return ("That block is already answered.", "");
         if (block.End > DateTime.Now) return ("That block hasn't finished yet.", "");
         var task = await db.Tasks.FirstOrDefaultAsync(t => t.Id == block.TaskId);
         if (task == null || task.IsDraft) return ("Task not found.", "");
@@ -230,7 +230,7 @@ public static partial class PlannerOps
     public static async Task<string> FeedIcs(AppDbContext db, IConfiguration config, int userId, DateTime from, DateTime to, string calendarName)
     {
         var rows = await db.TaskSchedules.AsNoTracking()
-            .Where(b => b.UserId == userId && b.Start >= from && b.Start < to && b.Status != PlannerCodes.Returned)
+            .Where(b => b.UserId == userId && b.Start >= from && b.Start < to && b.Status != PlannerCodes.Returned && b.Status != PlannerCodes.Missed)
             .Join(db.Tasks.AsNoTracking().Where(t => t.Status != TaskCodes.Cancelled), b => b.TaskId, t => t.Id, (b, t) => new { b, t })
             .OrderBy(x => x.b.Start).ToListAsync();
         var projectIds = rows.Where(r => r.t.ProjectId != null).Select(r => r.t.ProjectId!.Value).Distinct().ToList();
@@ -399,7 +399,7 @@ public static partial class PlannerOps
             var end = (to ?? DateTime.Today.AddDays(7 * 12)).Date;
             if (end > start.AddDays(7 * 27)) end = start.AddDays(7 * 27);
             var blocks = await db.TaskSchedules.AsNoTracking()
-                .Where(b => b.Start >= start && b.Start < end.AddDays(1) && b.Status != PlannerCodes.Returned)
+                .Where(b => b.Start >= start && b.Start < end.AddDays(1) && b.Status != PlannerCodes.Returned && b.Status != PlannerCodes.Missed)
                 .Join(db.Tasks.AsNoTracking(), b => b.TaskId, t => t.Id, (b, t) => new { b.UserId, b.Start, b.End, t.ProjectId, t.PhaseId })
                 .ToListAsync();
             var busy = await db.CalendarBusy.AsNoTracking().Where(b => b.Start >= start && b.Start < end.AddDays(1))
