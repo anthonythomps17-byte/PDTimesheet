@@ -1,0 +1,70 @@
+/* ACTIONS page (#actions): every project's actions in one place. Uses meetings.css tags and status pills. */
+
+#actionsContent .card { margin-bottom: 12px; }
+
+.ac-toolbar { display: grid; gap: 10px; }
+.ac-filters { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; }
+.ac-filters label { display: grid; gap: 4px; font-size: 12px; font-weight: 800; color: var(--muted); min-width: 140px; flex: 1 1 140px; }
+.ac-filters .ac-search { flex: 2 1 220px; }
+.ac-filters select, .ac-filters input { min-height: 34px; font-size: 13px; }
+.ac-buttons { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: flex-end; }
+.ac-check { display: flex; gap: 6px; align-items: center; font-size: 12px; font-weight: 700; color: var(--muted); margin-right: auto; }
+.ac-check input { width: auto; min-height: 0; }
+
+.ac-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-bottom: 12px; }
+.ac-tile { display: grid; gap: 2px; text-align: left; padding: 10px 14px; border: 1px solid var(--border); border-radius: 12px; background: #fff; cursor: pointer; font: inherit; }
+.ac-tile strong { font-size: 22px; line-height: 1.1; }
+.ac-tile span { font-size: 12px; font-weight: 700; color: var(--muted); }
+.ac-tile:hover { border-color: var(--blue); }
+.ac-tile-on { border-color: var(--blue); box-shadow: inset 0 0 0 1px var(--blue); background: #eff6ff; }
+.ac-tile-overdue strong { color: var(--red); }
+.ac-tile-blocked strong { color: #b45309; }
+.ac-tile-chase strong { color: #92400e; }
+
+.ac-count { margin: 0 2px 8px; }
+.ac-empty { padding: 20px; text-align: center; }
+
+.ac-group { padding: 0; overflow: hidden; }
+.ac-group-head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 10px 14px; background: var(--surface-soft, #f8fafc); border-bottom: 1px solid var(--border); }
+.ac-fold { border: none; background: none; font: inherit; font-size: 15px; font-weight: 800; cursor: pointer; padding: 0; color: inherit; text-align: left; }
+.ac-group-counts { font-size: 12px; font-weight: 700; color: var(--muted); margin-left: auto; }
+.ac-late { color: var(--red); }
+.ac-group-add { min-height: 28px; padding: 2px 10px; font-size: 12px; }
+
+.ac-rows { display: grid; }
+.ac-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 190px 140px 130px auto; gap: 6px 12px; align-items: start;
+  padding: 10px 14px; border-bottom: 1px solid var(--border); border-left: 4px solid transparent;
+}
+.ac-row:last-child { border-bottom: none; }
+.ac-overdue { border-left-color: var(--red); }
+.ac-done { background: #f8fafc; }
+.ac-done .ac-text { color: var(--muted); text-decoration: line-through; }
+.ac-main { display: grid; gap: 3px; min-width: 0; }
+.ac-text { font-weight: 700; font-size: 14px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; overflow-wrap: anywhere; }
+.ac-id { font-size: 11px; font-weight: 700; color: var(--muted); }
+.ac-sub { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.ac-sub a { color: var(--blue); font-weight: 700; }
+.ac-cell { display: grid; gap: 2px; }
+.ac-cell select, .ac-cell input { min-height: 32px; font-size: 13px; width: 100%; }
+.ac-label { display: none; font-size: 11px; font-weight: 800; color: var(--muted); }
+.ac-ro { font-size: 13px; padding-top: 6px; }
+.ac-cell .mt-tag { justify-self: start; margin-top: 6px; }
+.ac-tools { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.ac-tools .secondary-btn { min-height: 30px; padding: 2px 10px; font-size: 12px; }
+.ac-done-btn { color: var(--green); border-color: var(--green); }
+
+.ac-history { grid-column: 1 / -1; margin: 4px 0 0; padding: 8px 12px 8px 28px; background: #f8fafc; border-radius: 10px; display: grid; gap: 4px; font-size: 12px; }
+.ac-history li { display: grid; gap: 1px; }
+.ac-h-when { font-size: 11px; color: var(--muted); font-weight: 700; }
+.ac-h-system span:last-child { color: var(--muted); }
+
+@media (max-width: 1100px) {
+  .ac-row { grid-template-columns: 1fr 1fr 1fr; }
+  .ac-main, .ac-tools, .ac-history { grid-column: 1 / -1; }
+  .ac-tools { justify-content: flex-start; }
+  .ac-label { display: block; }
+}
+@media (max-width: 600px) {
+  .ac-row { grid-template-columns: 1fr; }
+}

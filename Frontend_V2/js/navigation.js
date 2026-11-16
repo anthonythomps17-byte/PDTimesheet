@@ -3,6 +3,10 @@ const pageMeta = {
     title: "Meetings",
     subtitle: "Project and team meetings: minutes, decisions and actions."
   },
+  actions: {
+    title: "Actions",
+    subtitle: "Every project's actions in one place: filter, chase, update and print them."
+  },
   myDay: {
     title: "My Work",
     subtitle: "Your tasks for today, and your week planned out. Finish one and log its hours to your timesheet."

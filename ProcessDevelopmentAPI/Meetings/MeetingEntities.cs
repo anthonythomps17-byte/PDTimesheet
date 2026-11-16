@@ -172,6 +172,16 @@ public class MeetingActionRequest
 }
 
 // A change to an earlier action from the carried-forward list: close, redate, reassign or comment
+// A new action from the Actions page (a project task)
+public class ActionAddRequest
+{
+    public int?      ProjectId   { get; set; }
+    public string?   Text        { get; set; }
+    public string?   Notes       { get; set; }
+    public int?      OwnerUserId { get; set; }   // null: the caller
+    public DateTime? DueDate     { get; set; }
+}
+
 public class CarriedActionRequest
 {
     public string?   Do                { get; set; }   // close / status / redate / reassign / comment

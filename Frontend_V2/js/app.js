@@ -1,6 +1,7 @@
 const pageModules = {
   myDay:      myDayModule,
   meetings:   meetingsModule,
+  actions:    actionsModule,
   dashboard:  dashboardModule,
   timesheets: timesheetModule,
   holidays:   holidaysModule,

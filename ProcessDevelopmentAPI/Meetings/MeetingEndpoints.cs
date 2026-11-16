@@ -49,6 +49,20 @@ public static class MeetingEndpoints
         return rows.Where(r => r.OwnerUserId == me || mine.Contains(r.SourceMeetingId)).Select(r => r.TaskId).ToHashSet();
     }
 
+    // The same rules across every project, for the Actions page: managers can change any action; others
+    // their own, those on projects they manage, and those from meetings they set up or were invited to
+    static async Task<HashSet<int>> EditableBoard(AppDbContext db, ClaimsPrincipal user, List<BoardRow> rows)
+    {
+        if (FeatureAuth.IsManagerOrAdmin(user)) return rows.Select(r => r.Row.TaskId).ToHashSet();
+        var me = FeatureAuth.UserId(user)!.Value;
+        var managed = (await db.Projects.AsNoTracking().Where(p => p.ProjectManagerUserId == me).Select(p => p.ProjectId).ToListAsync()).ToHashSet();
+        var mine = (await db.Meetings.AsNoTracking().Where(m => m.CreatedById == me).Select(m => m.Id).ToListAsync())
+            .Concat(await db.MeetingAttendees.AsNoTracking().Where(a => a.UserId == me).Select(a => a.MeetingId).ToListAsync())
+            .ToHashSet();
+        return rows.Where(r => r.Row.OwnerUserId == me || (r.ProjectId != null && managed.Contains(r.ProjectId.Value)) || mine.Contains(r.Row.SourceMeetingId))
+            .Select(r => r.Row.TaskId).ToHashSet();
+    }
+
     // List rows: date, attendee count, open / total actions
     static async Task<List<object>> ListRows(AppDbContext db, List<Meeting> meetings)
     {
@@ -138,8 +152,9 @@ public static class MeetingEndpoints
     }
 
     // A project task that didn't come from a meeting has no source meeting; its date is when it was added
-    static object CarriedView(CarriedRow c, bool canEdit = false, EstimateFigures? h = null) => new
+    static object CarriedView(CarriedRow c, bool canEdit = false, EstimateFigures? h = null, BoardRow? board = null) => new
     {
+        projectId = board?.ProjectId, completedAt = board?.CompletedAt,
         c.TaskId, c.Text, c.OwnerUserId, c.ExternalOwnerName, c.OwnerName,
         dueDate = c.DueDate != null ? Ymd(c.DueDate.Value) : null, c.Status, c.BlockedReason,
         sourceMeetingId = c.SourceMeetingId == 0 ? (int?)null : c.SourceMeetingId,
@@ -283,7 +298,91 @@ public static class MeetingEndpoints
             var (error, message) = await ChangeAction(db, task, FeatureAuth.UserId(user)!.Value, r, "");
             if (error != null) return Bad(error);
             var now = (await CarryForwardData.ProjectActionsAndTasks(db, features, projectId)).First(a => a.TaskId == taskId);
-            return Results.Ok(new { success = true, message, action = CarriedView(now, true) });
+            var figures = await TaskOps.Figures(db, new List<int> { taskId });
+            return Results.Ok(new { success = true, message, action = CarriedView(now, true, figures.GetValueOrDefault(taskId)) });
+        }).RequireAuthorization().RequireFeature(FeatureKeys.Meetings);
+
+        // ── The Actions page (#actions) ──────────────────────────────────────
+        // Every open action and project task across all projects (and general meetings), each with its
+        // project and whether the caller can change it there; Done ones too with includeDone.
+        app.MapGet("/api/actions", async (bool? includeDone, ClaimsPrincipal user, AppDbContext db, FeatureService features) =>
+        {
+            var rows = await CarryForwardData.Board(db, features, includeDone == true);
+            var editable = await EditableBoard(db, user, rows);
+            var hours = await TaskOps.Figures(db, rows.Select(r => r.Row.TaskId).ToList());
+            var projectIds = rows.Where(r => r.ProjectId != null).Select(r => r.ProjectId!.Value).Distinct().ToList();
+            var projects = await db.Projects.AsNoTracking().Where(p => projectIds.Contains(p.ProjectId)).ToListAsync();
+            var pmIds = projects.Where(p => p.ProjectManagerUserId != null).Select(p => p.ProjectManagerUserId!.Value).Distinct().ToList();
+            var pms = await db.Users.AsNoTracking().Where(u => pmIds.Contains(u.UserId)).ToDictionaryAsync(u => u.UserId, u => u.FullName);
+            return Results.Ok(new
+            {
+                me = FeatureAuth.UserId(user),
+                projects = projects.OrderBy(p => p.ProjectName).Select(p => new
+                {
+                    p.ProjectId, name = p.ProjectName, isOpen = IsOpenProject(p),
+                    managerUserId = p.ProjectManagerUserId,
+                    managerName = p.ProjectManagerUserId != null ? pms.GetValueOrDefault(p.ProjectManagerUserId.Value) : null
+                }),
+                actions = rows.Select(r => CarriedView(r.Row, editable.Contains(r.Row.TaskId), hours.GetValueOrDefault(r.Row.TaskId), r))
+            });
+        }).RequireAuthorization().RequireFeature(FeatureKeys.Meetings);
+
+        // Change one action from the Actions page: close, status, redate, reassign or comment
+        app.MapPost("/api/actions/{taskId:int}", async (int taskId, CarriedActionRequest r, ClaimsPrincipal user, AppDbContext db, FeatureService features) =>
+        {
+            var row = (await CarryForwardData.Board(db, features, includeDone: true, taskId)).FirstOrDefault();
+            if (row == null) return NotFound("Action");
+            if (!(await EditableBoard(db, user, new List<BoardRow> { row })).Contains(taskId))
+                return Results.Json(new { success = false, message = "Only the action's owner, the project manager, managers and the meeting's attendees can change it." }, statusCode: 403);
+            var task = await db.Tasks.FindAsync(taskId);
+            if (task == null) return NotFound("Action");
+            var (error, message) = await ChangeAction(db, task, FeatureAuth.UserId(user)!.Value, r, "");
+            if (error != null) return Bad(error);
+            var now = (await CarryForwardData.Board(db, features, includeDone: true, taskId)).First();
+            var figures = await TaskOps.Figures(db, new List<int> { taskId });
+            return Results.Ok(new { success = true, message, action = CarriedView(now.Row, true, figures.GetValueOrDefault(taskId), now) });
+        }).RequireAuthorization().RequireFeature(FeatureKeys.Meetings);
+
+        // Add an action to a project from the Actions page. It's a project task on its owner's My Day; managers and the
+        // project's manager can give it to anyone with My Tasks (who then accepts or pushes it back), others only to themselves.
+        app.MapPost("/api/actions", async (ActionAddRequest r, ClaimsPrincipal user, AppDbContext db, FeatureService features) =>
+        {
+            var me = FeatureAuth.UserId(user)!.Value;
+            if (r.ProjectId == null) return Bad("Pick the project.");
+            var project = await db.Projects.AsNoTracking().FirstOrDefaultAsync(p => p.ProjectId == r.ProjectId);
+            if (project == null || !IsOpenProject(project)) return Bad("That project isn't open.");
+            (int Id, string Name)? owner = null;
+            if (r.OwnerUserId != null && r.OwnerUserId != me)
+            {
+                var canGive = FeatureAuth.IsManagerOrAdmin(user) || project.ProjectManagerUserId == me;
+                if (!canGive) return Bad("Only managers and the project manager can give actions to other people.");
+                var (id, name, error) = await TaskOps.CheckAssignee(db, features, me, true, r.OwnerUserId.Value);
+                if (error != null) return Bad(error);
+                owner = (id, name);
+            }
+            var (task, createError) = await TaskOps.Create(db, me, r.Text, r.Notes, r.ProjectId, null, r.DueDate, null, TaskCodes.Manual, owner);
+            if (createError != null) return Bad(createError);
+            var row = (await CarryForwardData.Board(db, features, includeDone: true, task!.Id)).First();
+            return Results.Ok(new
+            {
+                success = true, message = owner != null ? $"Action given to {owner.Value.Name}." : "Action added.",
+                action = CarriedView(row.Row, true, null, row)
+            });
+        }).RequireAuthorization().RequireFeature(FeatureKeys.Meetings);
+
+        // An action's history: comments and the changes the app recorded, oldest first
+        app.MapGet("/api/actions/{taskId:int}/history", async (int taskId, AppDbContext db, FeatureService features) =>
+        {
+            if ((await CarryForwardData.Board(db, features, includeDone: true, taskId)).Count == 0) return NotFound("Action");
+            var comments = await db.TaskComments.AsNoTracking().Where(c => c.TaskId == taskId)
+                .OrderBy(c => c.CreatedAt).ThenBy(c => c.Id).ToListAsync();
+            var ids = comments.Select(c => c.UserId).Distinct().ToList();
+            var names = await db.Users.AsNoTracking().Where(u => ids.Contains(u.UserId)).ToDictionaryAsync(u => u.UserId, u => u.FullName);
+            return Results.Ok(comments.Select(c => new
+            {
+                c.Id, c.Text, c.IsSystem, createdAt = DateTime.SpecifyKind(c.CreatedAt, DateTimeKind.Utc),
+                userName = names.GetValueOrDefault(c.UserId, "Unknown")
+            }));
         }).RequireAuthorization().RequireFeature(FeatureKeys.Meetings);
 
         var meetings = app.MapGroup("/api/meetings").RequireAuthorization().RequireFeature(FeatureKeys.Meetings);

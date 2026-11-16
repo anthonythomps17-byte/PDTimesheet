@@ -12,6 +12,9 @@ public record CarriedRow(
     int SourceMeetingId, string SourceMeetingTitle, DateTime SourceMeetingDate,
     string? LatestComment, bool NoMyTasks, bool Overdue);
 
+// A row on the Actions page: the action and its project (null for a general meeting's action)
+public record BoardRow(int? ProjectId, CarriedRow Row, DateTime? CompletedAt);
+
 public static class CarryForwardData
 {
     // The newest note people wrote on each task (status/owner changes the app records don't count)
@@ -24,6 +27,27 @@ public static class CarryForwardData
             .ToDictionary(g => g.Key, g => g.OrderByDescending(c => c.CreatedAt).ThenByDescending(c => c.Id).First().Text);
     }
 
+    // Rows for tasks, each with the meeting it came from (null: a task added outside a meeting, which gets
+    // SourceMeetingId 0 and the local time it was added), its owner's name and its newest comment
+    static async Task<List<CarriedRow>> Build(AppDbContext db, FeatureService features, List<(TaskItem T, Meeting? M)> rows)
+    {
+        var ownerIds = rows.Where(r => r.T.AssigneeId != null).Select(r => r.T.AssigneeId!.Value).Distinct().ToList();
+        var names = await db.Users.AsNoTracking().Where(u => ownerIds.Contains(u.UserId)).ToDictionaryAsync(u => u.UserId, u => u.FullName);
+        var withTasks = await features.UsersWithAsync(FeatureKeys.MyTasks, ownerIds);
+        var comments = await LatestComments(db, rows.Select(r => r.T.Id).ToList());
+        var today = DateTime.Today;
+
+        return rows.Select(r => new CarriedRow(
+            r.T.Id, r.T.Title, r.T.AssigneeId, r.T.ExternalOwnerName,
+            r.T.AssigneeId != null ? names.GetValueOrDefault(r.T.AssigneeId.Value, "Unknown") : r.T.ExternalOwnerName ?? "No owner",
+            r.T.DueDate, r.T.Status, r.T.BlockedReason,
+            r.M?.Id ?? 0, r.M?.Title ?? "", r.M?.MeetingDate ?? DateTime.SpecifyKind(r.T.CreatedAt, DateTimeKind.Utc).ToLocalTime(),
+            comments.GetValueOrDefault(r.T.Id) ?? r.T.BlockedReason,
+            r.T.AssigneeId != null && !withTasks.Contains(r.T.AssigneeId.Value),
+            TaskBuckets.IsOverdue(r.T.Status, r.T.DueDate, today)))
+            .ToList();
+    }
+
     // Meeting actions on a project with their meetings and owners, for carry-forward and the Actions tab.
     // With no project and an owner: that person's actions from every meeting (Claude's morning brief).
     public static async Task<List<CarriedRow>> ProjectActions(AppDbContext db, FeatureService features, int? projectId, bool includeDrafts = false, int? ownerId = null)
@@ -33,20 +57,7 @@ public static class CarryForwardData
             .Where(t => ownerId == null || t.AssigneeId == ownerId)
             .Join(db.Meetings.AsNoTracking().Where(m => projectId == null || m.ProjectId == projectId), t => t.MeetingId, m => m.Id, (t, m) => new { t, m })
             .ToListAsync();
-        var ownerIds = rows.Where(r => r.t.AssigneeId != null).Select(r => r.t.AssigneeId!.Value).Distinct().ToList();
-        var names = await db.Users.AsNoTracking().Where(u => ownerIds.Contains(u.UserId)).ToDictionaryAsync(u => u.UserId, u => u.FullName);
-        var withTasks = await features.UsersWithAsync(FeatureKeys.MyTasks, ownerIds);
-        var comments = await LatestComments(db, rows.Select(r => r.t.Id).ToList());
-        var today = DateTime.Today;
-
-        return rows.Select(r => new CarriedRow(
-            r.t.Id, r.t.Title, r.t.AssigneeId, r.t.ExternalOwnerName,
-            r.t.AssigneeId != null ? names.GetValueOrDefault(r.t.AssigneeId.Value, "Unknown") : r.t.ExternalOwnerName ?? "No owner",
-            r.t.DueDate, r.t.Status, r.t.BlockedReason,
-            r.m.Id, r.m.Title, r.m.MeetingDate,
-            comments.GetValueOrDefault(r.t.Id) ?? r.t.BlockedReason,
-            r.t.AssigneeId != null && !withTasks.Contains(r.t.AssigneeId.Value),
-            TaskBuckets.IsOverdue(r.t.Status, r.t.DueDate, today)))
+        return (await Build(db, features, rows.Select(r => (r.t, (Meeting?)r.m)).ToList()))
             .OrderBy(r => r.SourceMeetingDate).ThenBy(r => r.SourceMeetingId).ThenBy(r => r.TaskId)
             .ToList();
     }
@@ -59,22 +70,28 @@ public static class CarryForwardData
         var tasks = await db.Tasks.AsNoTracking()
             .Where(t => t.ProjectId == projectId && t.MeetingId == null && !t.IsDraft && t.Status != TaskCodes.Cancelled)
             .ToListAsync();
-        var ownerIds = tasks.Where(t => t.AssigneeId != null).Select(t => t.AssigneeId!.Value).Distinct().ToList();
-        var names = await db.Users.AsNoTracking().Where(u => ownerIds.Contains(u.UserId)).ToDictionaryAsync(u => u.UserId, u => u.FullName);
-        var withTasks = await features.UsersWithAsync(FeatureKeys.MyTasks, ownerIds);
-        var comments = await LatestComments(db, tasks.Select(t => t.Id).ToList());
-        var today = DateTime.Today;
-
-        return tasks.Select(t => new CarriedRow(
-            t.Id, t.Title, t.AssigneeId, t.ExternalOwnerName,
-            t.AssigneeId != null ? names.GetValueOrDefault(t.AssigneeId.Value, "Unknown") : t.ExternalOwnerName ?? "No owner",
-            t.DueDate, t.Status, t.BlockedReason,
-            0, "", DateTime.SpecifyKind(t.CreatedAt, DateTimeKind.Utc).ToLocalTime(),
-            comments.GetValueOrDefault(t.Id) ?? t.BlockedReason,
-            t.AssigneeId != null && !withTasks.Contains(t.AssigneeId.Value),
-            TaskBuckets.IsOverdue(t.Status, t.DueDate, today)))
+        return (await Build(db, features, tasks.Select(t => (t, (Meeting?)null)).ToList()))
             .OrderBy(r => r.SourceMeetingDate).ThenBy(r => r.TaskId)
             .ToList();
+    }
+
+    // The Actions page: every published meeting action (from project and general meetings) and every
+    // project task outside a meeting, across all projects, each with its project (null: a general
+    // meeting's action). Done ones only with includeDone; just one task with taskId.
+    public static async Task<List<BoardRow>> Board(AppDbContext db, FeatureService features, bool includeDone, int? taskId = null)
+    {
+        var fromMeetings = await db.Tasks.AsNoTracking()
+            .Where(t => t.MeetingId != null && !t.IsDraft && t.Status != TaskCodes.Cancelled && (includeDone || t.Status != TaskCodes.Done))
+            .Where(t => taskId == null || t.Id == taskId)
+            .Join(db.Meetings.AsNoTracking(), t => t.MeetingId, m => m.Id, (t, m) => new { t, m })
+            .ToListAsync();
+        var others = await db.Tasks.AsNoTracking()
+            .Where(t => t.MeetingId == null && t.ProjectId != null && !t.IsDraft && t.Status != TaskCodes.Cancelled && (includeDone || t.Status != TaskCodes.Done))
+            .Where(t => taskId == null || t.Id == taskId)
+            .ToListAsync();
+        var all = fromMeetings.Select(r => (r.t, (Meeting?)r.m)).Concat(others.Select(t => (t, (Meeting?)null))).ToList();
+        var rows = await Build(db, features, all);
+        return all.Zip(rows, (x, row) => new BoardRow(x.Item2 != null ? x.Item2.ProjectId : x.t.ProjectId, row, x.t.CompletedAt)).ToList();
     }
 
     // Everything on a project's Actions tab: meeting actions, then its other tasks

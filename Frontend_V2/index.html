@@ -23,6 +23,7 @@
   <link rel="stylesheet" href="css/my-day.css?v=20261102b" />
   <link rel="stylesheet" href="css/planner.css?v=20261111" />
   <link rel="stylesheet" href="css/meetings.css?v=20261102" />
+  <link rel="stylesheet" href="css/actions.css?v=20261116" />
 </head>
 
 <body>
@@ -86,6 +87,7 @@
       <nav class="side-nav" aria-label="Main navigation">
         <button class="nav-btn hidden" data-page="myDay" data-feature="MyTasks">My Work</button>
         <button class="nav-btn hidden" data-page="meetings" data-feature="Meetings">Meetings</button>
+        <button class="nav-btn hidden" data-page="actions" data-feature="Meetings">Actions</button>
         <button class="nav-btn active" data-page="dashboard">Dashboard</button>
         <button class="nav-btn" data-page="me">My Dashboard</button>
         <button class="nav-btn" data-page="teamOverview">Team Overview</button>
@@ -169,6 +171,10 @@
         <div id="meetingsContent"></div>
       </section>
 
+      <section id="actionsPage" class="page">
+        <div id="actionsContent"></div>
+      </section>
+
       <section id="mePage" class="page">
         <div id="meContent" class="placeholder-panel"></div>
         <div id="claudeAccessHost"></div>
@@ -190,8 +196,8 @@
 
   <script src="js/api.js"></script>
   <script src="js/auth.js"></script>
-  <script src="js/navigation.js?v=20261102"></script>
-  <script src="js/features.js?v=20261028b"></script>
+  <script src="js/navigation.js?v=20261116"></script>
+  <script src="js/features.js?v=20261116"></script>
   <script src="js/dashboard.js"></script>
   <script src="js/timesheet.js?v=20261028"></script>
   <script src="js/holidays.js"></script>
@@ -203,9 +209,10 @@
   <script src="js/team-overview.js?v=20261103"></script>
   <script src="js/my-day.js?v=20261111"></script>
   <script src="js/planner.js?v=20261111"></script>
-  <script src="js/meetings.js?v=20261102"></script>
+  <script src="js/meetings.js?v=20261116"></script>
+  <script src="js/actions.js?v=20261116"></script>
   <script src="js/feature-admin.js?v=20261028"></script>
   <script src="js/claude-access.js?v=20261029"></script>
-  <script src="js/app.js?v=20261028d"></script>
+  <script src="js/app.js?v=20261116"></script>
 </body>
 </html>

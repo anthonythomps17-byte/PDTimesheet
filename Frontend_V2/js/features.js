@@ -44,6 +44,7 @@ document.addEventListener("pd:login", async () => {
   const active = document.querySelector(".nav-btn.active")?.dataset.page || "dashboard";
   if (active === "myDay" || (active === "dashboard" && hasFeature("MyTasks"))) navigateTo("myDay");
   else if (active === "meetings" && !meetingsModule.shown) navigateTo("meetings");   // it said "not enabled" before sign-in
+  else if (active === "actions" && !actionsModule.shown) navigateTo("actions");
 });
 
 document.addEventListener("pd:logout", () => {

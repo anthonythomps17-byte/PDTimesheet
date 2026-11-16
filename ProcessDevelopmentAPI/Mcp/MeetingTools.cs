@@ -33,8 +33,8 @@ public static class MeetingTools
     [McpServerTool(Name = "pd_get_project_actions", ReadOnly = true, Title = "Project actions")]
     [Description(McpText.Intro + "Lists a project's open actions, as on its Actions tab: its meeting actions and its other tasks. " +
                  "#id | action | owner | due | status | the meeting it came from (or when the task was added). " +
-                 "Leave the project out for the caller's own actions from every meeting. " + McpText.Scope)]
-    public static Task<string> GetProjectActions(IHttpContextAccessor http, AppDbContext db, FeatureService features, ILoggerFactory logs,
+                 "Leave the project out for the caller's own actions from every meeting. The reply ends with a link to the Actions page in the app, filtered the same way: give it to the user. " + McpText.Scope)]
+    public static Task<string> GetProjectActions(IHttpContextAccessor http, AppDbContext db, FeatureService features, ILoggerFactory logs, IConfiguration config,
         [Description("Project name or part of it. Leave out for your own actions across all meetings.")] string? project = null,
         [Description("Only actions not done yet (default true)")] bool openOnly = true) =>
         McpAccess.Run(http, db, features, Log(logs), "pd_get_project_actions", FeatureKeys.Meetings, async c =>
@@ -51,13 +51,14 @@ public static class MeetingTools
             var rows = (projectId != null ? await CarryForwardData.ProjectActionsAndTasks(db, features, projectId.Value)
                     : await CarryForwardData.ProjectActions(db, features, null, ownerId: c.UserId))
                 .Where(r => !openOnly || TaskCodes.IsOpen(r.Status)).ToList();
-            if (rows.Count == 0) return new McpReply($"{projectName}: no {(openOnly ? "open " : "")}actions.");
+            var link = $"Open on the Actions page: {(config["Meetings:AppUrl"] ?? "http://192.168.3.240:8080/").TrimEnd('/')}/#actions/{(projectId != null ? projectId.Value.ToString() : "mine")}";
+            if (rows.Count == 0) return new McpReply($"{projectName}: no {(openOnly ? "open " : "")}actions.\n{link}");
             var lines = rows.Select(r => string.Join(" | ",
                 $"#{r.TaskId}", r.Text, r.OwnerName + (r.NoMyTasks ? " (no My Tasks: chase manually)" : ""),
                 McpText.DueText(r.DueDate, r.Status, today),
                 r.Status == TaskCodes.Blocked && r.BlockedReason != null ? $"Blocked: {r.BlockedReason}" : r.Status,
                 r.SourceMeetingId == 0 ? $"task added {r.SourceMeetingDate:dd/MM/yyyy}" : $"from {r.SourceMeetingTitle} {r.SourceMeetingDate:dd/MM/yyyy}"));
-            return new McpReply($"{projectName} ({rows.Count}):\n{string.Join("\n", lines)}");
+            return new McpReply($"{projectName} ({rows.Count}):\n{string.Join("\n", lines)}\n{link}");
         });
 
     [McpServerTool(Name = "pd_create_meeting_draft", Title = "Draft a meeting")]

@@ -1026,6 +1026,7 @@ async function meetingsProjectActionsTab(content, projectId) {
           ? `<option value="task" ${f.meeting === "task" ? "selected" : ""}>Not from a meeting</option>` : ""}${meetings.map(m =>
           `<option value="${m.sourceMeetingId}" ${String(m.sourceMeetingId) === f.meeting ? "selected" : ""}>${mtUkDate(m.sourceMeetingDate)} · ${mtEsc(m.sourceMeetingTitle)}</option>`).join("")}</select></label>
         <label class="mt-pa-check"><input type="checkbox" data-pa="overdue" ${f.overdue ? "checked" : ""} /> Overdue only</label>
+        <button type="button" class="secondary-btn" data-pa-page style="margin-left:auto;" title="Open these on the Actions page, with print and history">Open on Actions page ↗</button>
       </div>
       <div class="mt-muted" style="margin:6px 0 10px;">${c.open} open · ${c.overdue} overdue · ${all.length} in total${mtPaHoursText(data.hours)}</div>`;
   };
@@ -1140,6 +1141,7 @@ async function meetingsProjectActionsTab(content, projectId) {
     }
   };
   content.onclick = e => {
+    if (e.target.closest("[data-pa-page]")) { actionsOpenProject(projectId); return; }
     const open = e.target.closest("[data-pa-open]");
     if (open) {
       e.preventDefault();
