@@ -8,8 +8,8 @@
 const tk = { data: null, tab: "open", detail: null, openId: null, loadedAt: 0, saving: null, lookups: null };
 
 const TK_SECTIONS = [
-  ["overdue", "Overdue"], ["today", "Today"], ["blocked", "Blocked"],
-  ["week", "This week"], ["later", "Later"], ["noDate", "No date"]
+  ["chase", "Chases due"], ["overdue", "Overdue"], ["today", "Today"], ["blocked", "Blocked"],
+  ["week", "This week"], ["later", "Later"], ["noDate", "No date"], ["withOthers", "With others"]
 ];
 const TK_STATUSES = [["ToDo", "To do"], ["InProgress", "In progress"], ["Blocked", "Blocked"], ["Done", "Done"]];
 
@@ -179,6 +179,8 @@ function tkRow(t) {
     forText ? `<span class="tk-for">${tkEsc(forText)}</span>` : "",
     t.status === "InProgress" ? `<span class="tk-pill prog">In progress</span>` : "",
     t.status === "Blocked" ? `<span class="tk-pill blocked">Blocked</span>` : "",
+    t.status === "WithOthers" ? `<span class="tk-pill${t.chaseDue ? " blocked" : ""}">With ${tkEsc(t.withName || "others")} · ${tkEsc(t.chaseText || "")}</span>` : "",
+    t.priority === "High" ? `<span class="tk-pill blocked">High</span>` : "",
     t.awaitingAnswer ? `<span class="tk-pill new">New${t.assignedByName ? ` from ${tkEsc(t.assignedByName)}` : ""}</span>` : "",
     t.repeat ? `<span title="${tkEsc(t.repeat.text)}">↻</span>` : "",
     t.commentCount ? `<span title="Comments">💬 ${t.commentCount}</span>` : ""
@@ -379,6 +381,8 @@ function tkRenderSheet() {
         ${TK_STATUSES.map(([key, name]) => `<button data-tk-status="${key}" class="s-${key}${t.status === key ? " on" : ""}">${name}</button>`).join("")}
       </div>
       ${t.status === "Blocked" && t.blockedReason ? `<p class="tk-blocked-why">Blocked: ${tkEsc(t.blockedReason)}</p>` : ""}
+      ${t.status === "WithOthers" ? `<p class="tk-blocked-why">With ${tkEsc(t.withName || "others")} · ${tkEsc(t.chaseText || "")}${t.chaseCount ? ` · chased ${t.chaseCount}×` : ""}</p>
+        ${t.canEdit ? `<div class="tk-row"><button class="secondary-btn" data-tk-chased>Chased: still with them</button></div>` : ""}` : ""}
       <form id="tkBlockForm" class="tk-inline-form hidden">
         <input name="reason" maxlength="500" placeholder="What's it waiting on?" required />
         <button class="primary-btn" type="submit">Block</button>
@@ -513,7 +517,7 @@ async function tkPatch(body, message, redraw = false) {
 }
 
 document.getElementById("tkSheet").addEventListener("click", async e => {
-  const el = e.target.closest("[data-tk-close], [data-tk-sheet-check], [data-tk-status], [data-tk-due], [data-tk-start], [data-tk-work], [data-tk-accept], [data-tk-pushback-show], [data-tk-cancel]");
+  const el = e.target.closest("[data-tk-close], [data-tk-sheet-check], [data-tk-status], [data-tk-due], [data-tk-start], [data-tk-work], [data-tk-accept], [data-tk-pushback-show], [data-tk-cancel], [data-tk-chased]");
   if (!el || !tk.detail) return;
   const t = tk.detail.task;
 
@@ -522,6 +526,16 @@ document.getElementById("tkSheet").addEventListener("click", async e => {
   if (el.hasAttribute("data-tk-sheet-check")) {
     const to = t.status === "Done" ? "ToDo" : "Done";
     if (await tkSetStatus(t.id, to)) tkToast(to === "Done" ? "Done." : "Reopened.", "success");
+    return;
+  }
+
+  if (el.hasAttribute("data-tk-chased")) {
+    try {
+      const r = await tkReq(`/api/tasks/${t.id}/chase`, { method: "POST", body: JSON.stringify({ outcome: "still" }) });
+      tkToast(r.message, "success");
+      await tkLoad();
+      if (tk.openId === t.id) await tkLoadDetail(t.id);
+    } catch (err) { tkFail(err); }
     return;
   }
 

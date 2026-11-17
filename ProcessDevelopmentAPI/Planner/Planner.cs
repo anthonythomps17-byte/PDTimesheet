@@ -266,8 +266,9 @@ public static partial class PlannerOps
         var remove = replan ? existing.Where(b => !b.Pinned && b.Status == PlannerCodes.Planned && b.Start >= PlannerRules.CeilSlot(now)).ToList() : new();
         var taken = existing.Except(remove).Select(b => (b.Start, b.End)).Concat(await Busy(db, me, monday, monday.AddDays(7))).ToList();
 
+        // A task with others is someone else's work: it's chased from My Work, never planned
         var tasks = await db.Tasks.AsNoTracking()
-            .Where(t => t.AssigneeId == me && !t.IsDraft && t.Status != TaskCodes.Done && t.Status != TaskCodes.Cancelled).ToListAsync();
+            .Where(t => t.AssigneeId == me && !t.IsDraft && t.Status != TaskCodes.Done && t.Status != TaskCodes.Cancelled && t.Status != TaskCodes.WithOthers).ToListAsync();
         var views = (await TaskEndpoints.Views(db, tasks, me, manager)).ToDictionary(v => v.Id);
         var planned = await FuturePlanned(db, tasks.Select(t => t.Id).ToList(), now);
         foreach (var b in remove) planned[b.TaskId] = planned.GetValueOrDefault(b.TaskId) - PlannerRules.Hours(b.Start, b.End);
@@ -324,7 +325,7 @@ public static partial class PlannerOps
             .GroupBy(b => b.TaskId).ToDictionary(g => g.Key, g => g.ToList());
 
         string? For(TaskView v) => v.ProjectName ?? (v.DepartmentName != null ? $"Dept: {v.DepartmentName}" : v.WorkType);
-        var tray = tasks.Where(t => t.AssigneeId == me && TaskCodes.IsOpen(t.Status))
+        var tray = tasks.Where(t => t.AssigneeId == me && TaskCodes.IsOpen(t.Status) && t.Status != TaskCodes.WithOthers)
             .Select(t =>
             {
                 var v = views[t.Id];

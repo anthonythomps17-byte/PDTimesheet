@@ -26,14 +26,24 @@ public static class TaskTools
     static async Task<string> Line(AppDbContext db, TaskItem t, McpCaller c)
     {
         var v = (await TaskEndpoints.Views(db, new List<TaskItem> { t }, c.UserId, c.Manager))[0];
-        return McpText.TaskLine(t.Id, t.Title, ProjectOrDept(v), t.DueDate, t.EstHours, v.LoggedHours, t.Status, DateTime.Today, t.BlockedReason, v.RemainingHours, v.EstimateText);
+        return McpText.TaskLine(t.Id, t.Title, ProjectOrDept(v), t.DueDate, t.EstHours, v.LoggedHours, t.Status, DateTime.Today, t.BlockedReason, v.RemainingHours, v.EstimateText)
+            + HandOffSuffix(v);
     }
 
+    // " | High | with Dave (Acme), next chase Mon 24/11, chased 2×" (priority only when not Normal)
+    static string HandOffSuffix(TaskView v) =>
+        (v.Priority != HandOffRules.Normal ? $" | {v.Priority} priority" : "") +
+        (v.Status == TaskCodes.WithOthers
+            ? $" | with {v.WithName}{(v.HandedOffAt != null ? $" since {McpText.Day(DateTime.ParseExact(v.HandedOffAt, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture))}" : "")}, {v.ChaseText}{(v.ChaseCount > 0 ? $", chased {v.ChaseCount}×" : "")}"
+            : "");
+
     [McpServerTool(Name = "pd_get_my_tasks", ReadOnly = true, Title = "My tasks")]
-    [Description(McpText.Intro + "Lists the caller's open tasks from My Day in the PD platform, grouped as Overdue, Today, This week, Later, No date and Blocked. " +
-                 "Each line: #id | title | project | due | estimate | status. " + McpText.Scope)]
+    [Description(McpText.Intro + "Lists the caller's open tasks from My Day in the PD platform, grouped as Chases due, Overdue, Today, This week, Later, No date, Blocked and With others. " +
+                 "Each line: #id | title | project | due | estimate | status, then the priority when it isn't Normal. " +
+                 "A task With others is still the caller's (they're accountable) but someone else is doing it: the line says who has it, the next chase and how many chases. " +
+                 "Chases due are those whose chase date has come or that are overdue. " + McpText.Scope)]
     public static Task<string> GetMyTasks(IHttpContextAccessor http, AppDbContext db, FeatureService features, ILoggerFactory logs,
-        [Description("overdue, today, week (today and the rest of this week) or all. Leave out for overdue, today and this week.")] string? scope = null) =>
+        [Description("overdue, today, week (today and the rest of this week), chase (chases due), withothers (everything handed off) or all. Leave out for chases due, overdue, today and this week.")] string? scope = null) =>
         McpAccess.Run(http, db, features, Log(logs), "pd_get_my_tasks", FeatureKeys.MyTasks, async c =>
         {
             var today = DateTime.Today;
@@ -47,25 +57,29 @@ public static class TaskTools
                 "overdue" => new[] { TaskBuckets.Overdue },
                 "today"   => new[] { TaskBuckets.Today },
                 "week"    => new[] { TaskBuckets.Today, TaskBuckets.Week },
+                "chase"   => new[] { TaskBuckets.Chase },
+                "withothers" or "with others" or "others" => new[] { TaskBuckets.Chase, TaskBuckets.WithOthersBucket },
                 "all"     => TaskBuckets.All,
-                ""        => new[] { TaskBuckets.Overdue, TaskBuckets.Today, TaskBuckets.Week },
+                ""        => new[] { TaskBuckets.Chase, TaskBuckets.Overdue, TaskBuckets.Today, TaskBuckets.Week },
                 _         => null
             };
-            if (wanted == null) return McpReply.Fail("Scope must be overdue, today, week or all.");
+            if (wanted == null) return McpReply.Fail("Scope must be overdue, today, week, chase, withothers or all.");
 
             var titles = new Dictionary<string, string>
             {
-                [TaskBuckets.Overdue] = "Overdue", [TaskBuckets.Today] = "Today", [TaskBuckets.Week] = "This week",
-                [TaskBuckets.Later] = "Later", [TaskBuckets.NoDate] = "No date", [TaskBuckets.BlockedBucket] = "Blocked"
+                [TaskBuckets.Chase] = "Chases due", [TaskBuckets.Overdue] = "Overdue", [TaskBuckets.Today] = "Today", [TaskBuckets.Week] = "This week",
+                [TaskBuckets.Later] = "Later", [TaskBuckets.NoDate] = "No date", [TaskBuckets.BlockedBucket] = "Blocked",
+                [TaskBuckets.WithOthersBucket] = "With others"
             };
-            var byBucket = tasks.GroupBy(t => TaskBuckets.For(t.Status, t.DueDate, today)).ToDictionary(g => g.Key, g => g.ToList());
+            var byBucket = tasks.GroupBy(t => TaskBuckets.For(t.Status, t.DueDate, today, t.NextChaseDate)).ToDictionary(g => g.Key, g => g.ToList());
             var lines = new List<string>();
             foreach (var b in wanted)
             {
                 if (!byBucket.TryGetValue(b, out var list) || list.Count == 0) continue;
                 lines.Add($"{titles[b]} ({list.Count}):");
-                lines.AddRange(list.OrderBy(t => t.DueDate ?? DateTime.MaxValue).ThenBy(t => t.Id).Select(t =>
-                    McpText.TaskLine(t.Id, t.Title, ProjectOrDept(views[t.Id]), t.DueDate, t.EstHours, views[t.Id].LoggedHours, t.Status, today, t.BlockedReason, views[t.Id].RemainingHours, views[t.Id].EstimateText)));
+                lines.AddRange(list.OrderBy(t => t.DueDate ?? DateTime.MaxValue).ThenBy(t => HandOffRules.Rank(t.Priority)).ThenBy(t => t.Id).Select(t =>
+                    McpText.TaskLine(t.Id, t.Title, ProjectOrDept(views[t.Id]), t.DueDate, t.EstHours, views[t.Id].LoggedHours, t.Status, today, t.BlockedReason, views[t.Id].RemainingHours, views[t.Id].EstimateText)
+                    + HandOffSuffix(views[t.Id])));
             }
             var others = TaskBuckets.All.Except(wanted).Where(b => byBucket.ContainsKey(b))
                 .Select(b => $"{byBucket[b].Count} {titles[b].ToLowerInvariant()}").ToList();
@@ -137,6 +151,58 @@ public static class TaskTools
                 fromResearch ? TaskCodes.Research : TaskCodes.Mcp, departmentId: departmentId, workType: workType, start: startDate);
             if (error != null) return McpReply.Fail(error);
             return new McpReply($"Added {await Line(db, task!, c)}");
+        });
+
+    [McpServerTool(Name = "pd_hand_off_task", Title = "Hand a task off")]
+    [Description(McpText.Intro + "Marks one of the caller's tasks as With others: they stay accountable for it, but someone else (a contractor, supplier or colleague) is doing the work " +
+                 "and the caller chases it. Says who has it, when they were contacted and when to chase next (by default from the priority: High every 2 days, Normal weekly, Low fortnightly). " +
+                 "Its planned time in the week planner is freed. Also changes who has it or the chase plan on a task already with others. Returns the task's line. " + McpText.Scope)]
+    public static Task<string> HandOffTask(IHttpContextAccessor http, AppDbContext db, FeatureService features, ILoggerFactory logs,
+        [Description("The task number, e.g. 142 for #142")] int taskId,
+        [Description("Who has it: a PD person's name, or someone outside PD with their company, e.g. 'Dave (Acme Cranes)'")] string withWho,
+        [Description("When they were contacted: 2026-11-17, 17/11/2026, today, mon. Leave out for today.")] string? contactedOn = null,
+        [Description("Chase every this many days (1-90). Leave out to go by the priority.")] int? chaseEveryDays = null,
+        [Description("Set the priority at the same time: High, Normal or Low")] string? priority = null,
+        [Description("A note for the history, e.g. what was agreed")] string? note = null) =>
+        McpAccess.Run(http, db, features, Log(logs), "pd_hand_off_task", FeatureKeys.MyTasks, async c =>
+        {
+            var (task, why, _) = await TaskOps.Find(db, taskId, c.UserId, c.Manager);
+            if (task == null) return McpReply.Fail(why!);
+            DateTime? contacted = null;
+            if (!string.IsNullOrWhiteSpace(contactedOn) && !McpText.TryDue(contactedOn, DateTime.Today, out contacted))
+                return McpReply.Fail($"Couldn't read the date \"{contactedOn}\". Nothing was changed.");
+            if (!string.IsNullOrWhiteSpace(priority) && TaskOps.SetPriority(task, priority) is { } priorityError)
+                return McpReply.Fail(priorityError + " Nothing was changed.");
+            // A PD person by name (exactly one active match), otherwise the name as written
+            var who = withWho.Trim();
+            var people = await db.Users.AsNoTracking().Where(u => u.IsActive && u.FullName.Contains(who)).Select(u => new { u.UserId, u.FullName }).Take(2).ToListAsync();
+            var person = people.Count == 1 && people[0].FullName.Equals(who, StringComparison.OrdinalIgnoreCase) ? people[0].UserId : (int?)null;
+            var (error, message) = await TaskOps.HandOff(db, task, c.UserId, new TaskHandOffRequest
+            {
+                WithUserId = person, WithName = person == null ? who : null, ContactedOn = contacted, ChaseEveryDays = chaseEveryDays, Note = note
+            });
+            if (error != null) return McpReply.Fail(error + " Nothing was changed.");
+            return new McpReply($"{message}\n{await Line(db, task, c)}");
+        });
+
+    [McpServerTool(Name = "pd_chase_task", Title = "Record a chase")]
+    [Description(McpText.Intro + "Records chasing a task that's With others. outcome 'still': still with them, the chase is counted and the next chase moves on " +
+                 "(by its interval, or nextChase). 'back': it's back with the caller and goes to In progress. 'done': it's finished and closed. The note goes in the task's history. " + McpText.Scope)]
+    public static Task<string> ChaseTask(IHttpContextAccessor http, AppDbContext db, FeatureService features, ILoggerFactory logs,
+        [Description("The task number, e.g. 142 for #142")] int taskId,
+        [Description("still, back or done")] string outcome,
+        [Description("What was said, e.g. 'rang Dave, delivery Thursday'")] string? note = null,
+        [Description("still only: when to chase next: 2026-11-24, 24/11/2026, mon, fri. Leave out for the usual interval.")] string? nextChase = null) =>
+        McpAccess.Run(http, db, features, Log(logs), "pd_chase_task", FeatureKeys.MyTasks, async c =>
+        {
+            var (task, why, _) = await TaskOps.Find(db, taskId, c.UserId, c.Manager);
+            if (task == null) return McpReply.Fail(why!);
+            DateTime? next = null;
+            if (!string.IsNullOrWhiteSpace(nextChase) && !McpText.TryDue(nextChase, DateTime.Today, out next))
+                return McpReply.Fail($"Couldn't read the date \"{nextChase}\". Nothing was changed.");
+            var (error, message) = await TaskOps.Chase(db, task, c.UserId, outcome, note, next);
+            if (error != null) return McpReply.Fail(error + " Nothing was changed.");
+            return new McpReply($"{message}\n{await Line(db, task, c)}");
         });
 
     [McpServerTool(Name = "pd_update_task", Title = "Update a task")]

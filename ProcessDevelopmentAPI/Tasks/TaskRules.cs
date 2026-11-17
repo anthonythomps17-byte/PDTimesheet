@@ -9,8 +9,9 @@ using System.Text.RegularExpressions;
 
 public static class TaskCodes
 {
-    public const string ToDo = "ToDo", InProgress = "InProgress", Blocked = "Blocked", Done = "Done", Cancelled = "Cancelled";
-    public static readonly string[] Statuses = { ToDo, InProgress, Blocked, Done, Cancelled };
+    public const string ToDo = "ToDo", InProgress = "InProgress", Blocked = "Blocked", WithOthers = "WithOthers", Done = "Done", Cancelled = "Cancelled";
+    // WithOthers is set by handing a task off (HandOffRules), never as a plain status change
+    public static readonly string[] Statuses = { ToDo, InProgress, Blocked, WithOthers, Done, Cancelled };
 
     public const string Manual = "Manual", Email = "Email", Assigned = "Assigned", Meeting = "Meeting", Mcp = "Mcp", Repeat = "Repeat", Research = "Research";
 
@@ -20,6 +21,7 @@ public static class TaskCodes
     {
         ToDo       => "To do",
         InProgress => "In progress",
+        WithOthers => "With others",
         _          => status
     };
 
@@ -208,13 +210,16 @@ public static class ProjectMatcher
 
 public static class TaskBuckets
 {
-    public const string Overdue = "overdue", Today = "today", Week = "week", Later = "later", NoDate = "noDate", BlockedBucket = "blocked";
-    public static readonly string[] All = { Overdue, Today, Week, Later, NoDate, BlockedBucket };
+    public const string Overdue = "overdue", Today = "today", Week = "week", Later = "later", NoDate = "noDate", BlockedBucket = "blocked",
+        Chase = "chase", WithOthersBucket = "withOthers";
+    public static readonly string[] All = { Chase, Overdue, Today, Week, Later, NoDate, BlockedBucket, WithOthersBucket };
 
     // Open tasks only. Blocked tasks sit in Blocked whatever their date; "this week" runs to Sunday.
-    public static string For(string status, DateTime? due, DateTime today)
+    // A task with others is in Chase when it's due a chase (HandOffRules.ChaseDue), otherwise in With others.
+    public static string For(string status, DateTime? due, DateTime today, DateTime? nextChase = null)
     {
         today = today.Date;
+        if (status == TaskCodes.WithOthers) return HandOffRules.ChaseDue(status, nextChase, due, today) ? Chase : WithOthersBucket;
         if (status == TaskCodes.Blocked) return BlockedBucket;
         if (due == null) return NoDate;
         var d = due.Value.Date;
@@ -226,6 +231,61 @@ public static class TaskBuckets
 
     public static bool IsOverdue(string status, DateTime? due, DateTime today) =>
         due != null && due.Value.Date < today.Date && TaskCodes.IsOpen(status);
+}
+
+// ── Handing off and chasing, and priority ────────────────────────────────────
+// A task you stay accountable for but someone else is doing: status WithOthers, who has it, when you
+// contacted them and when to chase next. How often to chase comes from the priority unless it's set.
+
+public static class HandOffRules
+{
+    public const string High = "High", Normal = "Normal", Low = "Low";
+    public static readonly string[] Priorities = { High, Normal, Low };
+    public const int MaxChaseDays = 90;
+
+    // Chase outcomes
+    public const string Still = "still", Back = "back", Done = "done";
+
+    public static string? PriorityOf(string? text) =>
+        Priorities.FirstOrDefault(p => p.Equals((text ?? "").Trim(), StringComparison.OrdinalIgnoreCase));
+
+    // High first
+    public static int Rank(string? priority) => priority == High ? 0 : priority == Low ? 2 : 1;
+
+    public static int DefaultChaseDays(string? priority) => priority == High ? 2 : priority == Low ? 14 : 7;
+    public static int ChaseDays(int? every, string? priority) => every ?? DefaultChaseDays(priority);
+
+    // A weekend date moves on to the Monday
+    public static DateTime Weekday(DateTime d) =>
+        d.DayOfWeek == DayOfWeek.Saturday ? d.Date.AddDays(2) : d.DayOfWeek == DayOfWeek.Sunday ? d.Date.AddDays(1) : d.Date;
+
+    // `days` after `from`, on a weekday
+    public static DateTime NextChase(DateTime from, int days) => Weekday(from.Date.AddDays(days));
+
+    // Due a chase: it's with others, and the chase date has come or the task itself is overdue
+    public static bool ChaseDue(string status, DateTime? nextChase, DateTime? due, DateTime today) =>
+        status == TaskCodes.WithOthers &&
+        ((nextChase != null && nextChase.Value.Date <= today.Date) || (due != null && due.Value.Date < today.Date));
+
+    public static string? CheckHandOff(int? withUserId, string? withName, DateTime? contacted, int? every, DateTime? nextChase, DateTime today)
+    {
+        if (withUserId == null && string.IsNullOrWhiteSpace(withName)) return "Say who has it.";
+        if (contacted != null && contacted.Value.Date > today.Date) return "The date you contacted them can't be in the future.";
+        if (every != null && (every < 1 || every > MaxChaseDays)) return $"Chase every 1 to {MaxChaseDays} days.";
+        if (nextChase != null && nextChase.Value.Date < today.Date) return "The next chase can't be in the past.";
+        return null;
+    }
+
+    // "Next chase Mon 24/11" / "chase today" / "chase overdue (Fri 21/11)"
+    public static string ChaseText(DateTime? nextChase, DateTime today)
+    {
+        if (nextChase == null) return "no chase date";
+        var d = nextChase.Value.Date;
+        var uk = CultureInfo.GetCultureInfo("en-GB");
+        return d < today.Date ? $"chase overdue ({d.ToString("ddd dd/MM", uk)})"
+             : d == today.Date ? "chase today"
+             : $"next chase {d.ToString("ddd dd/MM", uk)}";
+    }
 }
 
 // ── Logging hours from a task ────────────────────────────────────────────────

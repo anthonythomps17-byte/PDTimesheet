@@ -62,13 +62,161 @@ const MD_STATUSES = [
 ];
 
 const MD_SECTIONS = [
+  { key: "chase",   label: "Chases due", tone: "red" },
   { key: "overdue", label: "Overdue",   tone: "red" },
   { key: "today",   label: "Today",     tone: "blue" },
   { key: "week",    label: "This week", tone: "slate" },
   { key: "later",   label: "Later",     tone: "slate" },
   { key: "noDate",  label: "No date",   tone: "slate" },
-  { key: "blocked", label: "Blocked",   tone: "amber" }
+  { key: "blocked", label: "Blocked",   tone: "amber" },
+  { key: "withOthers", label: "With others", tone: "violet" }
 ];
+
+// ── Priority, handing off and chasing ────────────────────────────────────────
+// A task handed off stays yours (you're accountable) but someone else does the work: status
+// WithOthers, who has it, and when to chase next (from the priority unless set). Chasing records
+// the chase and moves the next one on, brings it back to you, or closes it.
+
+const MD_PRIORITIES = [["High", "High"], ["Normal", "Normal"], ["Low", "Low"]];
+const MD_CHASE_DAYS = { High: 2, Normal: 7, Low: 14 };
+
+function mdPriorityChip(t) {
+  return t.priority === "High" ? `<span class="md-chip md-chip-high" title="High priority">High</span>`
+    : t.priority === "Low" ? `<span class="md-chip md-chip-low" title="Low priority">Low</span>` : "";
+}
+function mdPriorityOptions(selected) {
+  return MD_PRIORITIES.map(([v, t]) => `<option value="${v}" ${v === (selected || "Normal") ? "selected" : ""}>${t}</option>`).join("");
+}
+// `days` after a date, moved off the weekend (same as HandOffRules.NextChase)
+function mdChaseFrom(ymd, days) {
+  const d = mdDate(ymd);
+  d.setDate(d.getDate() + days);
+  if (d.getDay() === 6) d.setDate(d.getDate() + 2);
+  if (d.getDay() === 0) d.setDate(d.getDate() + 1);
+  return mdYmd(d);
+}
+function mdShortDay(ymd) {
+  return ymd ? mdDate(ymd).toLocaleDateString("en-GB", { weekday: "short", day: "2-digit", month: "2-digit" }) : "";
+}
+// "With Dave (Acme) since 03/11 · next chase Mon 24/11 · chased 2×"
+function mdWithLine(t) {
+  if (t.status !== "WithOthers") return "";
+  return `<div class="md-with ${t.chaseDue ? "md-with-due" : ""}">
+    <span>With <strong>${mdEsc(t.withName || "someone")}</strong>${t.handedOffAt ? ` since ${mdDate(t.handedOffAt).toLocaleDateString("en-GB", { day: "2-digit", month: "2-digit" })}` : ""}</span>
+    <span>${mdEsc(t.chaseText || "")}</span>${t.chaseCount ? `<span>chased ${t.chaseCount}×</span>` : ""}</div>`;
+}
+// The chase buttons on a task with others
+function mdChaseBtns(t) {
+  if (t.status !== "WithOthers" || !t.canEdit) return "";
+  return `<div class="md-status-btns md-chase-btns" role="group" aria-label="Chase">
+    <button type="button" class="md-status-btn ${t.chaseDue ? "md-chase-now" : ""}" data-md-chase="still" data-id="${t.id}" title="You chased them and it's still with them">Chased…</button>
+    <button type="button" class="md-status-btn" data-md-chase="back" data-id="${t.id}" title="It's back with you to do">Back with me</button>
+    <button type="button" class="md-status-btn" data-md-chase="done" data-id="${t.id}">Done</button>
+    <button type="button" class="md-status-btn" data-md-handoff="${t.id}" title="Change who has it or when to chase">Change…</button></div>`;
+}
+
+// The people to pick from: everyone for managers, else whatever the Meetings lookups know (names typed freely either way)
+function mdPeopleNames() {
+  const list = mdState.lookups?.people || (typeof mtState !== "undefined" ? mtState.lookups?.users : null) || [];
+  return list.map(p => ({ userId: p.userId, name: p.name }));
+}
+
+function mdAskHandOff(id) {
+  const t = mdFindTask(id) || mdState.detail?.task;
+  if (!t) return;
+  const today = mdState.data?.today || mdYmd(new Date());
+  const already = t.status === "WithOthers";
+  const people = mdPeopleNames().filter(p => p.userId !== getCurrentUserId());
+  const every = t.chaseEveryDays || "";
+  const m = mdModal(`
+    <h3>${already ? "Change the hand-off" : "Hand this off"}</h3>
+    <p class="md-muted">${mdEsc(t.title)}. It stays on your list as yours: someone else does the work and you chase it. Its planned time is freed.</p>
+    <form id="mdHandForm" class="form-stack" autocomplete="off">
+      <label>Who has it?<input name="who" list="mdHandPeople" maxlength="200" required value="${mdEsc(already ? t.withName || "" : "")}"
+        placeholder="A colleague, or name and company, e.g. Dave (Acme Cranes)" /></label>
+      <datalist id="mdHandPeople">${people.map(p => `<option value="${mdEsc(p.name)}"></option>`).join("")}</datalist>
+      <div class="md-hand-grid">
+        <label>Contacted on<input type="date" name="contacted" max="${today}" value="${already && t.handedOffAt ? t.handedOffAt : today}" /></label>
+        <label>Priority<select name="priority">${mdPriorityOptions(t.priority)}</select></label>
+        <label>Chase every<select name="every">
+          <option value="">Usual for the priority</option>
+          ${[1, 2, 3, 5, 7, 10, 14, 21, 28].map(n => `<option value="${n}" ${String(n) === String(every) ? "selected" : ""}>${n} day${n === 1 ? "" : "s"}</option>`).join("")}
+        </select></label>
+        <label>Next chase<input type="date" name="next" min="${today}" value="${already ? t.nextChaseDate || "" : ""}" /></label>
+      </div>
+      <div class="md-muted" data-md-hand-hint></div>
+      <label>Note (optional)<textarea name="note" rows="2" maxlength="2000" placeholder="e.g. Sent the spec, quote promised by Friday"></textarea></label>
+      <div class="md-actions"><button type="submit" class="primary-btn">${already ? "Save" : "Hand off"}</button><button type="button" class="secondary-btn" data-md-modal-close>Cancel</button></div>
+    </form>`);
+  const form = m.querySelector("#mdHandForm");
+  const hint = () => {
+    const f = form.elements;
+    const days = Number(f.every.value) || MD_CHASE_DAYS[f.priority.value] || 7;
+    let next = f.next.value || mdChaseFrom(f.contacted.value || today, days);
+    if (next < today) next = mdChaseFrom(today, 0);
+    form.querySelector("[data-md-hand-hint]").textContent = `${f.next.value ? "Next chase" : `Chased every ${days} day${days === 1 ? "" : "s"}: the first chase is`} ${mdShortDay(next)}.`;
+  };
+  form.addEventListener("input", hint);
+  form.addEventListener("change", hint);
+  hint();
+  m.querySelector("[data-md-modal-close]").addEventListener("click", mdCloseModal);
+  form.addEventListener("submit", async e => {
+    e.preventDefault();
+    const f = form.elements;
+    const who = f.who.value.trim();
+    if (!who) return;
+    const person = people.find(p => p.name.toLowerCase() === who.toLowerCase());
+    const btn = form.querySelector("[type=submit]");
+    btn.disabled = true;
+    try {
+      if (f.priority.value !== (t.priority || "Normal"))
+        await apiRequest(`/api/tasks/${id}`, { method: "PATCH", body: JSON.stringify({ priority: f.priority.value }) });
+      const res = await apiRequest(`/api/tasks/${id}/hand-off`, { method: "POST", body: JSON.stringify({
+        withUserId: person ? person.userId : null, withName: person ? null : who,
+        contactedOn: f.contacted.value || null, chaseEveryDays: Number(f.every.value) || null,
+        nextChase: f.next.value || null, note: f.note.value.trim() || null
+      }) });
+      mdCloseModal();
+      showToast(res.message, "success");
+      await mdRefresh();
+    } catch (err) {
+      showToast(err.message, "error");
+      btn.disabled = false;
+    }
+  });
+}
+
+// A chase: still with them (with a note and when to chase next), back with me, or done
+function mdAskChase(id, outcome) {
+  const t = mdFindTask(id) || mdState.detail?.task;
+  if (!t) return;
+  const today = mdState.data?.today || mdYmd(new Date());
+  const usual = mdChaseFrom(today, t.chaseDays || MD_CHASE_DAYS[t.priority] || 7);
+  const title = { still: `Chased ${t.withName || "them"}`, back: "Back with you", done: "Done" }[outcome];
+  const m = mdModal(`
+    <h3>${mdEsc(title)}</h3>
+    <p class="md-muted">${mdEsc(t.title)}${outcome === "still" ? ` · chased ${t.chaseCount || 0}× so far` : ""}</p>
+    <form id="mdChaseForm" class="form-stack">
+      <label>What did they say? (optional)<textarea name="note" rows="3" maxlength="1800" placeholder="${outcome === "still" ? "e.g. Rang Dave: delivery now Thursday" : outcome === "back" ? "e.g. Quote received, I'll review it" : "e.g. Installed and signed off"}"></textarea></label>
+      ${outcome === "still" ? `<label>Chase again<input type="date" name="next" min="${today}" value="${usual}" /></label>` : ""}
+      <div class="md-actions"><button type="submit" class="primary-btn">${outcome === "still" ? "Save chase" : outcome === "back" ? "Bring it back" : "Mark done"}</button>
+        <button type="button" class="secondary-btn" data-md-modal-close>Cancel</button></div>
+    </form>`);
+  m.querySelector("[data-md-modal-close]").addEventListener("click", mdCloseModal);
+  m.querySelector("#mdChaseForm").addEventListener("submit", async e => {
+    e.preventDefault();
+    const f = e.target.elements;
+    try {
+      const res = await apiRequest(`/api/tasks/${id}/chase`, { method: "POST", body: JSON.stringify({
+        outcome, note: f.note.value.trim() || null, nextChase: f.next?.value || null
+      }) });
+      mdCloseModal();
+      await mdRefresh();
+      if (outcome === "done") mdAskLogTime(res.task, true);
+      else showToast(res.message, "success");
+    } catch (err) { showToast(err.message, "error"); }
+  });
+}
 
 function mdEsc(v) {
   return String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -286,9 +434,11 @@ function mdRow(t) {
   const pushed = t.accepted === false && isOpen
     ? `<span class="md-chip md-chip-pushed" title="${mine ? "You pushed this back" : "Pushed back"}">Pushed back</span>` : "";
 
-  const buttons = isOpen && t.canEdit
+  const buttons = t.status === "WithOthers" ? mdChaseBtns(t)
+    : isOpen && t.canEdit
     ? `<div class="md-status-btns" role="group" aria-label="Status">${MD_STATUSES.map(s =>
-        `<button type="button" class="md-status-btn ${t.status === s.key ? "active md-s-" + s.key : ""}" data-md-status="${s.key}" data-id="${t.id}">${s.label}</button>`).join("")}</div>`
+        `<button type="button" class="md-status-btn ${t.status === s.key ? "active md-s-" + s.key : ""}" data-md-status="${s.key}" data-id="${t.id}">${s.label}</button>`).join("")}
+        <button type="button" class="md-status-btn" data-md-handoff="${t.id}" title="Someone else is doing it; you chase it">Hand off…</button></div>`
     : t.status === "Done"
       ? `<div class="md-status-btns"><span class="md-done-when">Done ${t.completedAt ? mdWhen(t.completedAt) : ""}</span>${t.canEdit ? `<button type="button" class="md-status-btn" data-md-status="ToDo" data-id="${t.id}">Reopen</button>` : ""}</div>`
       : "";
@@ -299,7 +449,8 @@ function mdRow(t) {
     <div class="md-row ${t.overdue ? "md-row-overdue" : ""} ${answer ? "md-row-ask" : ""} md-row-${t.status}" data-md-row="${t.id}">
       <div class="md-row-main">
         <button type="button" class="md-title" data-md-open="${t.id}" aria-haspopup="dialog">${mdEsc(t.title)}</button>
-        <div class="md-meta">${project}${due}${hours}${mdRepeatChip(t)}${t.sourceLabel === "repeats" ? "" : source}${pushed}${comments}</div>
+        <div class="md-meta">${mdPriorityChip(t)}${project}${due}${hours}${mdRepeatChip(t)}${t.sourceLabel === "repeats" ? "" : source}${pushed}${comments}</div>
+        ${mdWithLine(t)}
         ${t.status === "Blocked" && t.blockedReason ? `<div class="md-blocked-reason">Blocked: ${mdEsc(t.blockedReason)}</div>`
           : note ? `<div class="md-note-line" title="${mdEsc(t.notes)}">${mdEsc(note)}</div>` : ""}
         ${answer}
@@ -313,7 +464,8 @@ function mdRow(t) {
 
 const MD_LAYOUT_KEY = "pd_myday_layout";
 const MD_GROUPS = [["status", "Progress"], ["due", "Due date"], ["project", "Project"]];
-const MD_SORTS = [["due", "Due date"], ["title", "Title"], ["for", "Project"], ["newest", "Newest first"], ["est", "Biggest estimate"]];
+const MD_SORTS = [["due", "Due date"], ["priority", "Priority"], ["title", "Title"], ["for", "Project"], ["newest", "Newest first"], ["est", "Biggest estimate"]];
+const MD_PRIORITY_RANK = { High: 0, Normal: 1, Low: 2 };
 const MD_DONE_GROUP = { key: "done", label: "Done (last 7 days)", tone: "green" };
 
 function mdLoadLayout() {
@@ -349,7 +501,8 @@ function mdMatches(t, q) {
 function mdSorter(sort) {
   const due = t => t.dueDate || "9999";
   const by = {
-    due:    (a, b) => due(a).localeCompare(due(b)),
+    due:    (a, b) => due(a).localeCompare(due(b)) || (MD_PRIORITY_RANK[a.priority] ?? 1) - (MD_PRIORITY_RANK[b.priority] ?? 1),
+    priority: (a, b) => (MD_PRIORITY_RANK[a.priority] ?? 1) - (MD_PRIORITY_RANK[b.priority] ?? 1),
     title:  (a, b) => a.title.localeCompare(b.title),
     for:    (a, b) => (mdForText(a) || "~").localeCompare(mdForText(b) || "~"),
     newest: (a, b) => String(b.createdAt).localeCompare(String(a.createdAt)),
@@ -366,8 +519,8 @@ function mdGroups(tasks, group) {
   if (group === "status") {
     groups = [
       { key: "ToDo", label: "To do", tone: "slate" }, { key: "InProgress", label: "In progress", tone: "blue" },
-      { key: "Blocked", label: "Blocked", tone: "amber" }
-    ].map(g => ({ ...g, fixed: true, tasks: open.filter(t => t.status === g.key) }));
+      { key: "Blocked", label: "Blocked", tone: "amber" }, { key: "WithOthers", label: "With others", tone: "violet" }
+    ].map(g => ({ ...g, fixed: g.key !== "WithOthers", tasks: open.filter(t => t.status === g.key) }));
   } else if (group === "due") {
     groups = MD_SECTIONS.map(s => ({ ...s, fixed: ["today", "week", "noDate"].includes(s.key), tasks: open.filter(t => t._due === s.key) }));
   } else {
@@ -389,9 +542,10 @@ function mdRepeatChip(t) {
 }
 
 function mdStatusSelect(t) {
-  if (!t.canEdit) return `<span class="md-chip">${mdEsc(MD_STATUSES.find(s => s.key === t.status)?.label || t.status)}</span>`;
+  if (!t.canEdit) return `<span class="md-chip">${mdEsc(MD_STATUSES.find(s => s.key === t.status)?.label || (t.status === "WithOthers" ? "With others" : t.status))}</span>`;
   return `<select class="md-status-select md-ss-${t.status}" data-md-status-select="${t.id}" aria-label="Status">${MD_STATUSES.map(s =>
-    `<option value="${s.key}" ${s.key === t.status ? "selected" : ""}>${s.label}</option>`).join("")}</select>`;
+    `<option value="${s.key}" ${s.key === t.status ? "selected" : ""}>${s.label}</option>`).join("")}
+    <option value="WithOthers" ${t.status === "WithOthers" ? "selected" : ""}>${t.status === "WithOthers" ? "With others" : "Hand off…"}</option></select>`;
 }
 
 // A board card: what it's for, title, first line of notes, then due, hours, comments and status
@@ -413,8 +567,9 @@ function mdCard(t) {
   return `
     <article class="md-card md-card-${t.status} ${t.overdue ? "md-card-overdue" : ""} ${t.awaitingAnswer && mine ? "md-card-ask" : ""}"
       data-md-card="${t.id}" ${t.canEdit ? `draggable="true"` : ""}>
-      <div class="md-card-tags">${where}${mdRepeatChip(t)}${t.accepted === false && isOpen ? `<span class="md-chip md-chip-pushed">Pushed back</span>` : ""}</div>
+      <div class="md-card-tags">${mdPriorityChip(t)}${where}${mdRepeatChip(t)}${t.accepted === false && isOpen ? `<span class="md-chip md-chip-pushed">Pushed back</span>` : ""}</div>
       <button type="button" class="md-card-title" data-md-open="${t.id}" aria-haspopup="dialog">${mdEsc(t.title)}</button>
+      ${mdWithLine(t)}${mdChaseBtns(t)}
       ${t.status === "Blocked" && t.blockedReason ? `<div class="md-blocked-reason">Blocked: ${mdEsc(t.blockedReason)}</div>`
         : note ? `<div class="md-card-note">${mdEsc(note)}</div>` : ""}
       ${t.sourceLabel && t.sourceLabel !== "repeats" ? `<div class="md-card-source">${mdEsc(t.sourceLabel)}</div>` : ""}
@@ -467,8 +622,8 @@ function mdTable(tasks, th) {
     <thead><tr>${th("title", "Task")}${th("for", "For")}${th("due", "Due")}${th("", "Status")}${th("est", "Hours")}${th("", "From")}</tr></thead>
     <tbody>${tasks.map(t => `
       <tr class="${t.overdue ? "md-tr-overdue" : ""} md-tr-${t.status}">
-        <td><button type="button" class="md-title" data-md-open="${t.id}" aria-haspopup="dialog">${mdEsc(t.title)}</button>
-          ${t.status === "Blocked" && t.blockedReason ? `<div class="md-blocked-reason">Blocked: ${mdEsc(t.blockedReason)}</div>` : ""}</td>
+        <td>${mdPriorityChip(t)}<button type="button" class="md-title" data-md-open="${t.id}" aria-haspopup="dialog">${mdEsc(t.title)}</button>
+          ${t.status === "Blocked" && t.blockedReason ? `<div class="md-blocked-reason">Blocked: ${mdEsc(t.blockedReason)}</div>` : ""}${mdWithLine(t)}</td>
         <td>${mdEsc(mdForText(t)) || `<span class="md-muted">–</span>`}</td>
         <td class="${t.overdue ? "md-over" : ""}">${t.dueDate ? `${t.overdue ? "Overdue · " : ""}${mdDueText(t)}` : `<span class="md-muted">No date</span>`}</td>
         <td>${t.status === "Done" ? `Done${t.canEdit ? ` <button type="button" class="md-status-btn" data-md-status="ToDo" data-id="${t.id}">Reopen</button>` : ""}` : mdStatusSelect(t)}</td>
@@ -511,10 +666,12 @@ function mdRender() {
   const done = mdState.data.done || [];
   document.getElementById("myDaySummary").innerHTML = `
     ${mdState.data.toRespond ? `<span class="md-sum md-sum-violet"><strong>${mdState.data.toRespond}</strong> to accept or push back</span>` : ""}
+    ${sec.chase?.length ? `<span class="md-sum md-sum-red" title="Handed off: the chase date has come, or they're overdue"><strong>${sec.chase.length}</strong> to chase</span>` : ""}
     <span class="md-sum ${sec.overdue?.length ? "md-sum-red" : ""}"><strong>${sec.overdue?.length || 0}</strong> overdue</span>
     <span class="md-sum"><strong>${sec.today?.length || 0}</strong> due today</span>
     <span class="md-sum"><strong>${sec.week?.length || 0}</strong> later this week</span>
     <span class="md-sum ${sec.blocked?.length ? "md-sum-amber" : ""}"><strong>${sec.blocked?.length || 0}</strong> blocked</span>
+    ${(sec.chase?.length || 0) + (sec.withOthers?.length || 0) ? `<span class="md-sum md-sum-violet" title="Yours, but someone else is doing them"><strong>${(sec.chase?.length || 0) + (sec.withOthers?.length || 0)}</strong> with others</span>` : ""}
     <span class="md-sum"><strong>${done.length}</strong> done in the last 7 days</span>
     ${(() => {
       const over = Object.values(sec).flat().filter(t => t.estimateState === "Overrunning").length;
@@ -549,6 +706,11 @@ async function mdDropOn(id, colKey) {
   if (!t) return;
   const group = mdState.layout.group;
   if (colKey === "done") { if (t.status !== "Done") await mdSetStatus(id, "Done"); return; }
+  if (colKey === "WithOthers" || colKey === "withOthers" || colKey === "chase") {
+    if (t.status === "Done") { showToast("Reopen it first.", "info"); return; }
+    if (t.status !== "WithOthers") mdAskHandOff(id);
+    return;
+  }
   if (group === "status" || (group === "due" && colKey === "blocked")) {
     const status = colKey === "blocked" ? "Blocked" : colKey;
     if (t.status === status) return;
@@ -688,9 +850,12 @@ function mdTaskHtml() {
     : t.meetingId && hasFeature("Meetings")
       ? `<a class="md-chip md-chip-source" href="#meetings/${t.meetingId}" data-md-close>${mdEsc(t.sourceLabel)}</a>`
       : `<span class="md-chip md-chip-source">${mdEsc(t.sourceLabel)}</span>`;
-  const statusBtns = isOpen && t.canEdit
+  const statusBtns = t.status === "WithOthers" && t.canEdit ? mdChaseBtns(t)
+    : isOpen && t.canEdit
     ? `<div class="md-status-btns" role="group" aria-label="Status">${MD_STATUSES.map(s =>
-        `<button type="button" class="md-status-btn ${t.status === s.key ? "active md-s-" + s.key : ""}" data-md-status="${s.key}" data-id="${t.id}">${s.label}</button>`).join("")}</div>`
+        `<button type="button" class="md-status-btn ${t.status === s.key ? "active md-s-" + s.key : ""}" data-md-status="${s.key}" data-id="${t.id}">${s.label}</button>`).join("")}
+        <button type="button" class="md-status-btn" data-md-handoff="${t.id}" title="Someone else is doing it; you chase it">Hand off…</button></div>`
+    : isOpen ? ""
     : `<div class="md-status-btns"><span class="md-done-when">${t.status === "Done" ? `Done ${t.completedAt ? mdWhen(t.completedAt) : ""}` : "Cancelled"}</span>
         ${t.canEdit ? `<button type="button" class="md-status-btn" data-md-status="ToDo" data-id="${t.id}">Reopen</button>` : ""}</div>`;
 
@@ -710,6 +875,7 @@ function mdTaskHtml() {
       <label>Phase<select name="phaseId" ${ro || (t.projectId ? "" : "disabled")}>${mdPhaseOptions(t.projectId, t.phaseId)}</select></label>
       <label>Start<input type="date" name="startDate" value="${t.startDate || ""}" ${ro} /></label>
       <label>Due<input type="date" name="dueDate" value="${t.dueDate || ""}" ${ro} /></label>
+      <label>Priority<select name="priority" ${ro}>${mdPriorityOptions(t.priority)}</select></label>
       <label>Estimated hours<input type="number" name="estHours" min="0.25" max="999" step="0.25" value="${t.estHours ?? ""}" ${ro || (t.estLocked && !mdIsManager() ? "disabled" : "")}
         ${t.estLocked ? `title="Fixed once time is logged${mdIsManager() ? ": give a reason to change it" : ". Change the hours left on the Time tab instead."}"` : ""} /></label>
       ${t.estLocked && mdIsManager() && t.canEdit ? `<label class="md-wide md-est-reason hidden">Why is the estimate changing?<input name="estReason" maxlength="400" placeholder="Time is logged against this task, so the change is noted on it" /></label>` : ""}
@@ -773,12 +939,13 @@ function mdTaskHtml() {
     <header class="md-tm-head">
       <div class="md-tm-titles">
         <h3 id="mdTaskTitle">${mdEsc(t.title)}</h3>
-        <div class="md-meta">${where}${due}${mdRepeatChip(t)}${t.sourceLabel === "repeats" ? "" : source}</div>
+        <div class="md-meta">${mdPriorityChip(t)}${where}${due}${mdRepeatChip(t)}${t.sourceLabel === "repeats" ? "" : source}</div>
       </div>
       <button type="button" class="md-tm-x" data-md-close aria-label="Close">×</button>
     </header>
     <div class="md-tm-bar">${statusBtns}</div>
     ${t.status === "Blocked" && t.blockedReason ? `<div class="md-blocked-reason">Blocked: ${mdEsc(t.blockedReason)}</div>` : ""}
+    ${mdWithLine(t)}
     ${assignBox}
     <nav class="md-tm-tabs" role="tablist">${tabs.map(x =>
       `<button type="button" role="tab" class="md-tm-tab ${mdState.tab === x.key ? "active" : ""}" aria-selected="${mdState.tab === x.key}" data-md-tab="${x.key}">${x.label(d)}</button>`).join("")}</nav>
@@ -1148,6 +1315,7 @@ function mdBind() {
             dueDate: form.dueDate.value || null,
             estHours: form.estHours.value ? Number(form.estHours.value) : null,
             assigneeId: form.assigneeId && !form.assigneeId.disabled ? Number(form.assigneeId.value) : null,
+            priority: form.elements.priority?.value || null,
             notes: form.notes.value,
             repeat: mdRepeatValue(form)
           })
@@ -1174,6 +1342,7 @@ function mdBind() {
         estHours: form.estHours.value ? Number(form.estHours.value) : null,
         notes: form.notes.value
       };
+      if (form.elements.priority) body.priority = form.elements.priority.value;
       if (form.estReason) body.estReason = form.estReason.value.trim() || null;
       if (form.assigneeId && !form.assigneeId.disabled) body.assigneeId = Number(form.assigneeId.value);
       // The schedule saves with the rest, but only when it changed
@@ -1288,6 +1457,8 @@ function mdBind() {
       document.getElementById("mdFullForm").classList.add("hidden");
       return;
     }
+    if (el.dataset.mdHandoff) { mdAskHandOff(Number(el.dataset.mdHandoff)); return; }
+    if (el.dataset.mdChase) { mdAskChase(Number(el.dataset.id), el.dataset.mdChase); return; }
     if (el.dataset.mdStatus) {
       const id = Number(el.dataset.id);
       const status = el.dataset.mdStatus;
@@ -1345,7 +1516,9 @@ function mdBind() {
     }
     if (el.dataset.mdStatusSelect) {
       const id = Number(el.dataset.mdStatusSelect);
-      if (el.value === "Blocked") { mdAskBlocked(id); mdRender(); }   // the prompt saves it; until then it shows as it was
+      // The prompts save it; until then it shows as it was
+      if (el.value === "Blocked") { mdAskBlocked(id); mdRender(); }
+      else if (el.value === "WithOthers") { mdAskHandOff(id); mdRender(); }
       else await mdSetStatus(id, el.value);
     }
   });
@@ -1437,6 +1610,7 @@ const myDayModule = {
             <label>Phase<select name="phaseId" disabled></select></label>
             <label>Start<input type="date" name="startDate" title="Plan my week won't plan it before this" /></label>
             <label>Due<input type="date" name="dueDate" required title="When it's needed by: Plan my week plans it between the start and due dates" /></label>
+            <label>Priority<select name="priority">${mdPriorityOptions("Normal")}</select></label>
             <label>Estimated hours<input type="number" name="estHours" min="0.25" max="999" step="0.25" /></label>
             ${mdRepeatHtml(null, null)}
             <label class="md-wide hidden" id="mdAssignLabel">Assign to<select name="assigneeId" disabled></select></label>

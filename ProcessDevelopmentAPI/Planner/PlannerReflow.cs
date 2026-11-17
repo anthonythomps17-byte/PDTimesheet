@@ -79,7 +79,7 @@ public static partial class PlannerOps
 
         var ids = extra.Keys.Concat(remove.Select(b => b.TaskId)).Distinct().ToList();
         var tasks = await db.Tasks.AsNoTracking()
-            .Where(t => ids.Contains(t.Id) && !t.IsDraft && t.Status != TaskCodes.Done && t.Status != TaskCodes.Cancelled).ToListAsync();
+            .Where(t => ids.Contains(t.Id) && !t.IsDraft && t.Status != TaskCodes.Done && t.Status != TaskCodes.Cancelled && t.Status != TaskCodes.WithOthers).ToListAsync();
         var views = (await TaskEndpoints.Views(db, tasks, me, false)).ToDictionary(v => v.Id);
         var planned = await FuturePlanned(db, ids, now);
         foreach (var b in remove) planned[b.TaskId] = planned.GetValueOrDefault(b.TaskId) - PlannerRules.Hours(b.Start, b.End);
@@ -139,8 +139,8 @@ public static partial class PlannerOps
             {
                 b.Status = PlannerCodes.Missed;
                 b.UpdatedAt = DateTime.UtcNow;
-                // A blocked task can't be worked on: its hours wait in To plan
-                if (open[b.TaskId] != TaskCodes.Blocked) extra[b.TaskId] = extra.GetValueOrDefault(b.TaskId) + PlannerRules.Hours(b.Start, b.End);
+                // A blocked task can't be worked on: its hours wait in To plan. One with others isn't yours to do.
+                if (open[b.TaskId] != TaskCodes.Blocked && open[b.TaskId] != TaskCodes.WithOthers) extra[b.TaskId] = extra.GetValueOrDefault(b.TaskId) + PlannerRules.Hours(b.Start, b.End);
             }
             await db.SaveChangesAsync();
         }

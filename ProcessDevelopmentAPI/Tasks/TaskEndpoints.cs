@@ -56,6 +56,18 @@ public class TaskView
     public DateTime  UpdatedAt     { get; set; }
     public bool      CanEdit       { get; set; }
     public TaskRepeatView? Repeat  { get; set; }   // set while the task's schedule is running
+    public string    Priority      { get; set; } = HandOffRules.Normal;
+    // Handed off (Status WithOthers, and kept on a task done while with others)
+    public int?      WithUserId    { get; set; }
+    public string?   WithName      { get; set; }   // who has it: the PD person's name or the outside name
+    public string?   HandedOffAt   { get; set; }   // yyyy-MM-dd
+    public string?   NextChaseDate { get; set; }   // yyyy-MM-dd
+    public int?      ChaseEveryDays { get; set; }  // set by hand; null = from the priority
+    public int?      ChaseDays     { get; set; }   // the interval in use, while with others
+    public int       ChaseCount    { get; set; }
+    public DateTime? LastChasedAt  { get; set; }
+    public bool      ChaseDue      { get; set; }
+    public string?   ChaseText     { get; set; }   // "next chase Mon 24/11"
 }
 
 public record TaskRepeatView(int Id, string Unit, int Every, int[] Days, int? MonthDay, string? EndDate, string? NextDate, string Text);
@@ -87,7 +99,7 @@ public static class TaskEndpoints
         var ids        = tasks.Select(t => t.Id).ToList();
         var projectIds = tasks.Where(t => t.ProjectId != null).Select(t => t.ProjectId!.Value).Distinct().ToList();
         var phaseIds   = tasks.Where(t => t.PhaseId != null).Select(t => t.PhaseId!.Value).Distinct().ToList();
-        var userIds    = tasks.SelectMany(t => new[] { t.AssigneeId ?? 0, t.CreatedById, t.AssignedById ?? 0 }).Where(i => i > 0).Distinct().ToList();
+        var userIds    = tasks.SelectMany(t => new[] { t.AssigneeId ?? 0, t.CreatedById, t.AssignedById ?? 0, t.WithUserId ?? 0 }).Where(i => i > 0).Distinct().ToList();
 
         var projects = await db.Projects.AsNoTracking().Where(p => projectIds.Contains(p.ProjectId))
             .ToDictionaryAsync(p => p.ProjectId, p => p.ProjectName);
@@ -163,7 +175,18 @@ public static class TaskEndpoints
             UpdatedAt     = t.UpdatedAt,
             CanEdit       = CanEdit(t, me, manager),
             Repeat        = t.RepeatId != null && repeats.TryGetValue(t.RepeatId.Value, out var rp) ? RepeatView(rp) : null,
-            EstLocked     = t.EstLockedAt != null
+            EstLocked     = t.EstLockedAt != null,
+            Priority      = t.Priority,
+            WithUserId    = t.WithUserId,
+            WithName      = t.WithUserId != null ? users.GetValueOrDefault(t.WithUserId.Value) : t.WithName,
+            HandedOffAt   = t.HandedOffAt != null ? Ymd(t.HandedOffAt.Value) : null,
+            NextChaseDate = t.NextChaseDate != null ? Ymd(t.NextChaseDate.Value) : null,
+            ChaseEveryDays = t.ChaseEveryDays,
+            ChaseDays     = t.Status == TaskCodes.WithOthers ? HandOffRules.ChaseDays(t.ChaseEveryDays, t.Priority) : null,
+            ChaseCount    = t.ChaseCount,
+            LastChasedAt  = t.LastChasedAt,
+            ChaseDue      = HandOffRules.ChaseDue(t.Status, t.NextChaseDate, t.DueDate, today),
+            ChaseText     = t.Status == TaskCodes.WithOthers ? HandOffRules.ChaseText(t.NextChaseDate, today) : null
         }).ToList();
         foreach (var (v, t) in views.Zip(tasks))
         {
@@ -208,14 +231,13 @@ public static class TaskEndpoints
             var openViews = views.Where(v => TaskCodes.IsOpen(v.Status)).ToList();
 
             var sections = TaskBuckets.All.ToDictionary(b => b, _ => new List<TaskView>());
+            DateTime? Day(string? ymd) => ymd != null ? DateTime.ParseExact(ymd, "yyyy-MM-dd", CultureInfo.InvariantCulture) : null;
             foreach (var v in openViews
                 .OrderBy(v => v.DueDate ?? "9999-99-99")
+                .ThenBy(v => HandOffRules.Rank(v.Priority))
                 .ThenBy(v => v.Status == TaskCodes.InProgress ? 0 : 1)
                 .ThenBy(v => v.CreatedAt))
-            {
-                var due = v.DueDate != null ? DateTime.ParseExact(v.DueDate, "yyyy-MM-dd", CultureInfo.InvariantCulture) : (DateTime?)null;
-                sections[TaskBuckets.For(v.Status, due, today)].Add(v);
-            }
+                sections[TaskBuckets.For(v.Status, Day(v.DueDate), today, Day(v.NextChaseDate))].Add(v);
 
             var (ratio, rated) = await TaskOps.Accuracy(db, me);
             return Results.Ok(new
@@ -439,8 +461,11 @@ public static class TaskEndpoints
                 if (aerror != null) return Bad(aerror);
                 assignee = (aid, name);
             }
+            var priority = string.IsNullOrWhiteSpace(r.Priority) ? HandOffRules.Normal : HandOffRules.PriorityOf(r.Priority);
+            if (priority == null) return Bad("Priority is High, Normal or Low.");
             var (task, error) = await TaskOps.Create(db, me, r.Title, r.Notes,
-                r.ProjectId, r.PhaseId, r.DueDate, r.EstHours, TaskCodes.Manual, assignee, departmentId: r.DepartmentId, workType: r.WorkType, start: r.StartDate);
+                r.ProjectId, r.PhaseId, r.DueDate, r.EstHours, TaskCodes.Manual, assignee, t => t.Priority = priority,
+                departmentId: r.DepartmentId, workType: r.WorkType, start: r.StartDate);
             if (error != null) return Bad(error);
             if (!string.IsNullOrWhiteSpace(r.Repeat?.Unit))
             {
@@ -486,6 +511,8 @@ public static class TaskEndpoints
                     task.Title = title;
                 }
                 if (Has("notes")) task.Notes = IsNull("notes") ? null : Clean(f["notes"].GetString(), 20000);
+                if (Has("priority") && TaskOps.SetPriority(task, IsNull("priority") ? null : f["priority"].GetString()) is { } priorityError)
+                    return Bad(priorityError);
 
                 var projectId = Has("projectId") ? Int("projectId") : task.ProjectId;
                 var phaseId   = Has("phaseId") ? Int("phaseId") : task.PhaseId;
@@ -632,6 +659,28 @@ public static class TaskEndpoints
             if (error != null) return Bad(error);
             var freed = !wasDone && task.Status == TaskCodes.Done ? future.Select(b => new { start = PlannerOps.Local(b.Start), end = PlannerOps.Local(b.End) }).ToList() : null;
             return Results.Ok(new { success = true, message, task = await View(db, task, user), freedBlocks = freed });
+        });
+
+        // Hand it off (it stays yours; someone else does the work), or change who has it and when to chase
+        tasks.MapPost("/{id:int}/hand-off", async (int id, TaskHandOffRequest r, ClaimsPrincipal user, AppDbContext db) =>
+        {
+            var me = FeatureAuth.UserId(user)!.Value;
+            var (task, why, notFound) = await TaskOps.Find(db, id, me, FeatureAuth.IsManagerOrAdmin(user));
+            if (task == null) return Failed(why!, notFound);
+            var (error, message) = await TaskOps.HandOff(db, task, me, r);
+            if (error != null) return Bad(error);
+            return Results.Ok(new { success = true, message, task = await View(db, task, user) });
+        });
+
+        // A chase: still with them, back with me, or done
+        tasks.MapPost("/{id:int}/chase", async (int id, TaskChaseRequest r, ClaimsPrincipal user, AppDbContext db) =>
+        {
+            var me = FeatureAuth.UserId(user)!.Value;
+            var (task, why, notFound) = await TaskOps.Find(db, id, me, FeatureAuth.IsManagerOrAdmin(user));
+            if (task == null) return Failed(why!, notFound);
+            var (error, message) = await TaskOps.Chase(db, task, me, r.Outcome, r.Note, r.NextChase);
+            if (error != null) return Bad(error);
+            return Results.Ok(new { success = true, message, task = await View(db, task, user) });
         });
 
         tasks.MapPost("/{id:int}/comments", async (int id, TaskCommentRequest r, ClaimsPrincipal user, AppDbContext db) =>

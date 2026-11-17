@@ -225,6 +225,7 @@ public static class TaskOps
     {
         var status = TaskCodes.Statuses.FirstOrDefault(s => s.Equals(statusText ?? "", StringComparison.OrdinalIgnoreCase));
         if (status == null) return ("Status must be ToDo, InProgress, Blocked, Done or Cancelled.", "");
+        if (status == TaskCodes.WithOthers && task.Status != TaskCodes.WithOthers) return ("Use Hand off to say who has it.", "");
         var reason = Clean(reasonText, 500);
         if (status == TaskCodes.Blocked && reason == null) return ("Say what it's blocked by.", "");
 
@@ -240,6 +241,7 @@ public static class TaskOps
         task.BlockedReason = status == TaskCodes.Blocked ? reason : null;
         task.CompletedAt   = status == TaskCodes.Done ? (was == TaskCodes.Done ? task.CompletedAt : DateTime.UtcNow) : null;
         task.UpdatedAt     = DateTime.UtcNow;
+        LeaveHandOff(task, was, status);
         var freed = status == TaskCodes.Done ? PlannerOps.FreeFuture(db, task.Id).Count : 0;
         if (status == TaskCodes.Done) NothingLeft(task);
         // A repeating task: done makes the next copy now; undoing that takes the untouched copy back
@@ -260,6 +262,118 @@ public static class TaskOps
         return (null, $"Marked {TaskCodes.StatusText(status).ToLowerInvariant()}." +
             (freed > 0 ? $" {freed} planned block{(freed == 1 ? " was" : "s were")} freed." : "") +
             (nextDue != null ? $" The next one is on your list, due {DayText(nextDue.Value)}." : ""));
+    }
+
+    // ── Handing off and chasing ──────────────────────────────────────────────
+
+    // Leaving With others: done keeps who had it (the history reads well) but stops the chasing;
+    // anything else clears the hand-off. The caller has set the new status.
+    public static void LeaveHandOff(TaskItem task, string was, string status)
+    {
+        if (status == TaskCodes.WithOthers) return;
+        if (status == TaskCodes.Done && was == TaskCodes.WithOthers) { task.NextChaseDate = null; return; }
+        task.WithUserId = null;
+        task.WithName = null;
+        task.HandedOffAt = null;
+        task.NextChaseDate = null;
+        task.ChaseEveryDays = null;
+        task.ChaseCount = 0;
+        task.LastChasedAt = null;
+    }
+
+    // Who has it: the PD person's name, or the outside name
+    public static async Task<string> WithWho(AppDbContext db, TaskItem task) =>
+        task.WithUserId != null
+            ? await db.Users.AsNoTracking().Where(u => u.UserId == task.WithUserId).Select(u => u.FullName).FirstOrDefaultAsync() ?? "someone"
+            : task.WithName ?? "someone";
+
+    // Hand the task off (it stays yours), or change who has it and when to chase. Its future
+    // planner blocks are freed: someone else is doing the work. Saves.
+    public static async Task<(string? Error, string Message)> HandOff(AppDbContext db, TaskItem task, int me, TaskHandOffRequest r)
+    {
+        if (!TaskCodes.IsOpen(task.Status)) return ("It's closed: reopen it first.", "");
+        var today = DateTime.Today;
+        var name = Clean(r.WithName, 200);
+        string? userName = null;
+        if (r.WithUserId != null)
+        {
+            userName = await db.Users.AsNoTracking().Where(u => u.UserId == r.WithUserId && u.IsActive).Select(u => u.FullName).FirstOrDefaultAsync();
+            if (userName == null) return ("That person wasn't found.", "");
+            name = null;
+        }
+        var error = HandOffRules.CheckHandOff(r.WithUserId, name, r.ContactedOn, r.ChaseEveryDays, r.NextChase, today);
+        if (error != null) return (error, "");
+
+        var contacted = (r.ContactedOn ?? today).Date;
+        var next = r.NextChase?.Date ?? HandOffRules.NextChase(contacted, HandOffRules.ChaseDays(r.ChaseEveryDays, task.Priority));
+        if (next < today) next = HandOffRules.Weekday(today);   // contacted a while ago: chase now
+        var was = task.Status;
+        var who = userName ?? name!;
+
+        task.Status = TaskCodes.WithOthers;
+        task.BlockedReason = null;
+        task.WithUserId = r.WithUserId;
+        task.WithName = name;
+        task.HandedOffAt = contacted;
+        task.ChaseEveryDays = r.ChaseEveryDays;
+        task.NextChaseDate = next;
+        if (was != TaskCodes.WithOthers) { task.ChaseCount = 0; task.LastChasedAt = null; }
+        task.UpdatedAt = DateTime.UtcNow;
+        var freed = PlannerOps.FreeFuture(db, task.Id).Count;
+
+        db.TaskComments.Add(new TaskComment
+        {
+            TaskId = task.Id, UserId = me, IsSystem = true, CreatedAt = DateTime.UtcNow,
+            Text = was == TaskCodes.WithOthers
+                ? $"Hand-off changed: with {who}, next chase {DayText(next)}"
+                : $"Status: {TaskCodes.StatusText(was)} → With others ({who}, contacted {contacted.ToString("dd/MM/yyyy", Uk)}); next chase {DayText(next)}"
+        });
+        var note = Clean(r.Note, 2000);
+        if (note != null) db.TaskComments.Add(new TaskComment { TaskId = task.Id, UserId = me, Text = note, CreatedAt = DateTime.UtcNow });
+        await db.SaveChangesAsync();
+        return (null, $"With {who}. Next chase {DayText(next)}." + (freed > 0 ? $" {freed} planned block{(freed == 1 ? " was" : "s were")} freed." : ""));
+    }
+
+    // Record a chase. Still with them: counted, noted, and the next chase moves on. Back with me: In progress.
+    // Done: closed. A note goes in the history as a comment either way. Saves.
+    public static async Task<(string? Error, string Message)> Chase(AppDbContext db, TaskItem task, int me, string? outcome, string? noteText, DateTime? nextChase)
+    {
+        if (task.Status != TaskCodes.WithOthers) return ("It isn't with anyone else.", "");
+        var today = DateTime.Today;
+        var who = await WithWho(db, task);
+        var note = Clean(noteText, 1800);
+        var said = $"Chased {who}" + (note != null ? $": {note}" : "");
+        switch ((outcome ?? "").Trim().ToLowerInvariant())
+        {
+            case HandOffRules.Still:
+                if (nextChase != null && nextChase.Value.Date < today) return ("The next chase can't be in the past.", "");
+                var next = nextChase?.Date ?? HandOffRules.NextChase(today, HandOffRules.ChaseDays(task.ChaseEveryDays, task.Priority));
+                task.ChaseCount++;
+                task.LastChasedAt = DateTime.UtcNow;
+                task.NextChaseDate = next;
+                task.UpdatedAt = DateTime.UtcNow;
+                db.TaskComments.Add(new TaskComment { TaskId = task.Id, UserId = me, Text = said, CreatedAt = DateTime.UtcNow });
+                await db.SaveChangesAsync();
+                return (null, $"Chase noted. Next chase {DayText(next)}.");
+            case HandOffRules.Back:
+                db.TaskComments.Add(new TaskComment { TaskId = task.Id, UserId = me, Text = said + " — it's back with me", CreatedAt = DateTime.UtcNow });
+                var (backError, _) = await SetStatus(db, task, me, TaskCodes.InProgress, null, null);
+                return backError != null ? (backError, "") : (null, "Back with you: it's in progress.");
+            case HandOffRules.Done:
+                db.TaskComments.Add(new TaskComment { TaskId = task.Id, UserId = me, Text = said + " — done", CreatedAt = DateTime.UtcNow });
+                return await SetStatus(db, task, me, TaskCodes.Done, null, null);
+            default:
+                return ("Say how the chase went: still with them, back with you, or done.", "");
+        }
+    }
+
+    public static string? SetPriority(TaskItem task, string? text)
+    {
+        var p = HandOffRules.PriorityOf(text);
+        if (p == null) return "Priority is High, Normal or Low.";
+        task.Priority = p;
+        task.UpdatedAt = DateTime.UtcNow;
+        return null;
     }
 
     public static async Task<string?> AddComment(AppDbContext db, TaskItem task, int me, string? text)

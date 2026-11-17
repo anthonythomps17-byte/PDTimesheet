@@ -36,6 +36,7 @@ public static class MinutesOutput
 
         var userIds = attendees.Where(a => a.UserId != null).Select(a => a.UserId!.Value)
             .Concat(actions.Where(t => t.AssigneeId != null).Select(t => t.AssigneeId!.Value))
+            .Concat(actions.Where(t => t.WithUserId != null).Select(t => t.WithUserId!.Value))
             .Append(m.IssuedById ?? 0).Distinct().ToList();
         var names = await db.Users.AsNoTracking().Where(u => userIds.Contains(u.UserId)).ToDictionaryAsync(u => u.UserId, u => u.FullName);
         var withTasks = await features.UsersWithAsync(FeatureKeys.MyTasks, actions.Where(t => t.AssigneeId != null).Select(t => t.AssigneeId!.Value));
@@ -52,13 +53,15 @@ public static class MinutesOutput
             m.Minutes, decisions,
             actions.Select(t => new MinutesAction(
                 t.Title,
-                t.AssigneeId != null ? names.GetValueOrDefault(t.AssigneeId.Value, "Unknown") : t.ExternalOwnerName ?? "No owner",
+                CarryForwardData.WithOwner(
+                    t.AssigneeId != null ? names.GetValueOrDefault(t.AssigneeId.Value, "Unknown") : t.ExternalOwnerName ?? "No owner",
+                    t.Status, t.WithUserId != null ? names.GetValueOrDefault(t.WithUserId.Value) : t.WithName),
                 t.DueDate?.ToString("dd/MM/yyyy", Uk),
                 TaskCodes.StatusText(t.Status),
                 t.AssigneeId != null && !withTasks.Contains(t.AssigneeId.Value))).ToList(),
             AppLink(config, m.Id),
             (await CarryForwardData.For(db, features, m)).Select(c => new MinutesCarried(
-                c.Text, c.OwnerName, c.DueDate?.ToString("dd/MM/yyyy", Uk), TaskCodes.StatusText(c.Status),
+                c.Text, CarryForwardData.WithOwner(c.OwnerName, c.Status, c.WithName), c.DueDate?.ToString("dd/MM/yyyy", Uk), TaskCodes.StatusText(c.Status),
                 $"{c.SourceMeetingTitle} ({c.SourceMeetingDate.ToString("dd/MM/yyyy", Uk)})", c.LatestComment)).ToList(),
             m.Background);
     }

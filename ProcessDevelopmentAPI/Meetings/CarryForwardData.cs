@@ -10,7 +10,10 @@ public record CarriedRow(
     int TaskId, string Text, int? OwnerUserId, string? ExternalOwnerName, string OwnerName,
     DateTime? DueDate, string Status, string? BlockedReason,
     int SourceMeetingId, string SourceMeetingTitle, DateTime SourceMeetingDate,
-    string? LatestComment, bool NoMyTasks, bool Overdue);
+    string? LatestComment, bool NoMyTasks, bool Overdue,
+    // Priority, and the hand-off while it's with someone else (WithName: who has it)
+    string Priority = HandOffRules.Normal, string? WithName = null, DateTime? HandedOffAt = null,
+    DateTime? NextChaseDate = null, int ChaseCount = 0, bool ChaseDue = false);
 
 // A row on the Actions page: the action and its project (null for a general meeting's action)
 public record BoardRow(int? ProjectId, CarriedRow Row, DateTime? CompletedAt);
@@ -29,10 +32,17 @@ public static class CarryForwardData
 
     // Rows for tasks, each with the meeting it came from (null: a task added outside a meeting, which gets
     // SourceMeetingId 0 and the local time it was added), its owner's name and its newest comment
+    static string Clip(string s, int max) => s.Length > max ? s[..max] : s;
+
+    // "Anthony Thompson (with Acme Cranes)": the owner stays accountable while someone else does it
+    public static string WithOwner(string owner, string status, string? withName) =>
+        status == TaskCodes.WithOthers && !string.IsNullOrWhiteSpace(withName) ? $"{owner} (with {withName})" : owner;
+
     static async Task<List<CarriedRow>> Build(AppDbContext db, FeatureService features, List<(TaskItem T, Meeting? M)> rows)
     {
         var ownerIds = rows.Where(r => r.T.AssigneeId != null).Select(r => r.T.AssigneeId!.Value).Distinct().ToList();
-        var names = await db.Users.AsNoTracking().Where(u => ownerIds.Contains(u.UserId)).ToDictionaryAsync(u => u.UserId, u => u.FullName);
+        var nameIds = ownerIds.Concat(rows.Where(r => r.T.WithUserId != null).Select(r => r.T.WithUserId!.Value)).Distinct().ToList();
+        var names = await db.Users.AsNoTracking().Where(u => nameIds.Contains(u.UserId)).ToDictionaryAsync(u => u.UserId, u => u.FullName);
         var withTasks = await features.UsersWithAsync(FeatureKeys.MyTasks, ownerIds);
         var comments = await LatestComments(db, rows.Select(r => r.T.Id).ToList());
         var today = DateTime.Today;
@@ -44,7 +54,11 @@ public static class CarryForwardData
             r.M?.Id ?? 0, r.M?.Title ?? "", r.M?.MeetingDate ?? DateTime.SpecifyKind(r.T.CreatedAt, DateTimeKind.Utc).ToLocalTime(),
             comments.GetValueOrDefault(r.T.Id) ?? r.T.BlockedReason,
             r.T.AssigneeId != null && !withTasks.Contains(r.T.AssigneeId.Value),
-            TaskBuckets.IsOverdue(r.T.Status, r.T.DueDate, today)))
+            TaskBuckets.IsOverdue(r.T.Status, r.T.DueDate, today),
+            r.T.Priority,
+            r.T.WithUserId != null ? names.GetValueOrDefault(r.T.WithUserId.Value) : r.T.WithName,
+            r.T.HandedOffAt, r.T.NextChaseDate, r.T.ChaseCount,
+            HandOffRules.ChaseDue(r.T.Status, r.T.NextChaseDate, r.T.DueDate, today)))
             .ToList();
     }
 
@@ -128,7 +142,7 @@ public static class CarryForwardData
         db.MeetingCarriedActions.RemoveRange(db.MeetingCarriedActions.Where(c => c.MeetingId == m.Id));
         db.MeetingCarriedActions.AddRange(live.Select((r, i) => new MeetingCarriedAction
         {
-            MeetingId = m.Id, TaskId = r.TaskId, Text = r.Text, OwnerName = r.OwnerName,
+            MeetingId = m.Id, TaskId = r.TaskId, Text = r.Text, OwnerName = Clip(WithOwner(r.OwnerName, r.Status, r.WithName), 200),
             DueDate = r.DueDate, Status = r.Status,
             SourceMeetingId = r.SourceMeetingId, SourceMeetingTitle = r.SourceMeetingTitle, SourceMeetingDate = r.SourceMeetingDate,
             LatestComment = r.LatestComment is { Length: > 2000 } lc ? lc[..2000] : r.LatestComment,

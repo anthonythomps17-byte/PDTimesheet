@@ -55,6 +55,15 @@ public class TaskItem
     public DateTime? EmailDate     { get; set; }   // Phase 5
     public string?   SourceFile    { get; set; }   // Phase 5
     public int?      RepeatId      { get; set; }   // a copy made by projects.TaskRepeats
+    public string    Priority      { get; set; } = HandOffRules.Normal;   // High / Normal / Low
+    // Handed off (Status WithOthers): you stay accountable, someone else does the work, you chase it
+    public int?      WithUserId    { get; set; }   // a PD person doing it
+    public string?   WithName      { get; set; }   // or someone outside PD ("Dave (Acme Cranes)")
+    public DateTime? HandedOffAt   { get; set; }   // when you contacted them
+    public DateTime? NextChaseDate { get; set; }
+    public int?      ChaseEveryDays { get; set; }  // null: from the priority (HandOffRules.DefaultChaseDays)
+    public int       ChaseCount    { get; set; }
+    public DateTime? LastChasedAt  { get; set; }   // UTC
 }
 
 // A task that repeats: its details (copied onto each new copy) and its schedule (RepeatRules)
@@ -132,6 +141,10 @@ public static class TaskModel
             e.Property(x => x.ExternalOwnerName).HasMaxLength(200);
             e.Property(x => x.EmailFrom).HasMaxLength(300);
             e.Property(x => x.SourceFile).HasMaxLength(500);
+            e.Property(x => x.Priority).HasMaxLength(10).IsRequired();
+            e.Property(x => x.WithName).HasMaxLength(200);
+            e.Property(x => x.HandedOffAt).HasColumnType("date");
+            e.Property(x => x.NextChaseDate).HasColumnType("date");
             e.HasIndex(x => new { x.AssigneeId, x.Status, x.DueDate });
             e.HasIndex(x => x.ProjectId);
             e.HasIndex(x => x.MeetingId);
@@ -179,6 +192,7 @@ public class TaskCreateRequest
     public DateTime? DueDate  { get; set; }
     public decimal?  EstHours { get; set; }
     public int?      AssigneeId { get; set; }      // Phase 5: managers can give it to someone else
+    public string?   Priority { get; set; }        // High / Normal / Low (default Normal)
     public TaskRepeatRequest? Repeat { get; set; } // makes it repeat from its due date
 }
 
@@ -196,6 +210,25 @@ public class TaskQuickRequest   { public string? Text { get; set; } }
 public class TaskAnswerRequest  { public string? Comment { get; set; } }
 public class TaskStatusRequest  { public string? Status { get; set; } public string? Reason { get; set; } public string? Comment { get; set; } }
 public class TaskCommentRequest { public string? Text { get; set; } }
+
+// Hand a task off (or change who has it and when to chase): POST /api/tasks/{id}/hand-off
+public class TaskHandOffRequest
+{
+    public int?      WithUserId     { get; set; }   // a PD person…
+    public string?   WithName       { get; set; }   // …or someone outside PD
+    public DateTime? ContactedOn    { get; set; }   // default today
+    public int?      ChaseEveryDays { get; set; }   // null: from the priority
+    public DateTime? NextChase      { get; set; }   // null: contacted + every
+    public string?   Note           { get; set; }
+}
+
+// A chase: still with them (the next chase moves on), back with me, or done
+public class TaskChaseRequest
+{
+    public string?   Outcome   { get; set; }   // still / back / done
+    public string?   Note      { get; set; }
+    public DateTime? NextChase { get; set; }   // still: null = today + every
+}
 
 public class TaskLogTimeRequest
 {

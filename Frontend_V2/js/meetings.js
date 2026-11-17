@@ -267,7 +267,8 @@ function mtActionRow(a, issued, canEdit) {
     a.isDraft ? "" : a.status === "Done" ? `<span class="mt-tag mt-tag-ok">Done</span>` : "",
     a.overdue ? `<span class="mt-tag mt-tag-bad">Overdue</span>` : "",
     a.noMyTasks ? `<span class="mt-tag mt-tag-warn" title="This owner doesn't have My Tasks, so it won't reach their My Day">no My Tasks access — chase manually</span>` : "",
-    ext ? `<span class="mt-tag">outside PD — chase manually</span>` : ""
+    ext ? `<span class="mt-tag">outside PD — chase manually</span>` : "",
+    a.status === "WithOthers" ? `<span class="mt-tag" title="The owner stays accountable and chases it">with ${mtEsc(a.withName || "someone")}</span>` : ""
   ].join("");
   const dis = canEdit ? "" : "disabled";
   return `<tr data-action="${a.id}">
@@ -280,7 +281,8 @@ function mtActionRow(a, issued, canEdit) {
     <td><input type="number" data-af="est" min="0.25" step="0.25" value="${a.estHours ?? ""}" ${dis} /></td>
     ${issued ? `<td><select data-af="status" ${dis}>${["ToDo", "InProgress", "Done"].map(s =>
       `<option value="${s}" ${a.status === s ? "selected" : ""}>${s === "ToDo" ? "To do" : s === "InProgress" ? "In progress" : s}</option>`).join("")}
-      ${a.status === "Blocked" ? `<option value="Blocked" selected disabled>Blocked</option>` : ""}</select></td>` : ""}
+      ${a.status === "Blocked" ? `<option value="Blocked" selected disabled>Blocked</option>` : ""}
+      ${a.status === "WithOthers" ? `<option value="WithOthers" selected>With others</option>` : ""}</select></td>` : ""}
     <td>${canEdit ? `<button type="button" class="mt-x" data-action-remove="${a.id}" title="Remove action">×</button>` : ""}</td>
   </tr>`;
 }
@@ -297,7 +299,8 @@ function mtCarriedHtml() {
       c.noMyTasks ? `<span class="mt-tag mt-tag-warn">no My Tasks access — chase manually</span>` : "",
       ext && !carriedFrozen ? `<span class="mt-tag">outside PD — chase manually</span>` : ""
     ].join("");
-    const status = c.status === "ToDo" ? "To do" : c.status === "InProgress" ? "In progress" : c.status;
+    const status = c.status === "ToDo" ? "To do" : c.status === "InProgress" ? "In progress"
+      : c.status === "WithOthers" ? `With ${c.withName || "others"}` : c.status;
     return `<tr data-cf-row="${c.taskId}" class="${c.overdue ? "mt-row-overdue" : ""}">
       <td><strong>${mtEsc(c.text)}</strong>
         <span class="mt-sub">From <a href="#meetings/${c.sourceMeetingId}">${mtEsc(c.sourceMeetingTitle)}</a> · ${mtUkDate(c.sourceMeetingDate)}</span>
@@ -1042,8 +1045,9 @@ async function meetingsProjectActionsTab(content, projectId) {
       : `<span>${a.dueDate ? mtUkDate(a.dueDate) : "No due date"}</span>`;
     const status = a.canEdit
       ? `<select data-pa-status class="mt-pa-status mt-pa-s-${a.status}" aria-label="Status">${MT_ACTION_STATUSES.map(([v, t]) =>
-          `<option value="${v}" ${v === a.status ? "selected" : ""}>${t}</option>`).join("")}</select>`
-      : `<span class="mt-tag">${label(a.status)}</span>`;
+          `<option value="${v}" ${v === a.status ? "selected" : ""}>${t}</option>`).join("")}
+          ${a.status === "WithOthers" ? `<option value="WithOthers" selected>With others</option>` : ""}</select>`
+      : `<span class="mt-tag">${a.status === "WithOthers" ? "With others" : label(a.status)}</span>`;
     return `
       <div class="mt-pa-card ${a.overdue ? "mt-pa-overdue" : ""} ${a.status === "Done" ? "mt-pa-done" : ""}" data-pa-task="${a.taskId}">
         <div class="mt-pa-top">
@@ -1053,6 +1057,7 @@ async function meetingsProjectActionsTab(content, projectId) {
           ${status}
         </div>
         ${a.status === "Blocked" && a.blockedReason ? `<div class="mt-pa-blocked">Blocked: ${mtEsc(a.blockedReason)}</div>` : ""}
+        ${a.status === "WithOthers" ? `<div class="mt-pa-blocked" style="color:#5b21b6;">With ${mtEsc(a.withName || "someone")}${a.nextChaseDate ? ` · next chase ${mtUkDate(a.nextChaseDate)}` : ""}${a.chaseCount ? ` · chased ${a.chaseCount}×` : ""} (hand-offs and chases are on the Actions page)</div>` : ""}
         <div class="mt-pa-fields">
           <label>Owner ${owner}</label>
           <label>Due ${due}</label>

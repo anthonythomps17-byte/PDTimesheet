@@ -72,6 +72,7 @@ public static class PdPrompts
                "Reply as a short brief with these sections, leaving out any that are empty:\n" +
                "- Overdue: oldest first, with how late each is.\n" +
                "- Today: what's due today, with estimates.\n" +
+               "- Chases due: tasks I've handed off whose chase date has come or that are overdue, with who has them and how many times I've chased.\n" +
                (meetings ? "- Meeting actions: my open ones that are overdue or due this week, with the meeting each came from.\n" : "") +
                "- Blocked: each blocked task and its reason.\n" +
                $"- Hours logged {lastDay:dddd}: per project and the total.\n" +

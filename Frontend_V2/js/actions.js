@@ -8,7 +8,10 @@
 // ============================================================
 
 const AC_STATUS = [["ToDo", "To do"], ["InProgress", "In progress"], ["Blocked", "Blocked"], ["Done", "Done"]];
-const AC_STATUS_FILTERS = [["open", "Open"], ["ToDo", "To do"], ["InProgress", "In progress"], ["Blocked", "Blocked"], ["Done", "Done"], ["all", "All, including done"]];
+const AC_STATUS_FILTERS = [["open", "Open"], ["ToDo", "To do"], ["InProgress", "In progress"], ["Blocked", "Blocked"], ["WithOthers", "With others"],
+  ["chase", "Chases due"], ["Done", "Done"], ["all", "All, including done"]];
+const AC_PRIORITY_RANK = { High: 0, Normal: 1, Low: 2 };
+const AC_CHASE_DAYS = { High: 2, Normal: 7, Low: 14 };
 const AC_DUE_FILTERS = [["", "Any time"], ["overdue", "Overdue"], ["today", "Due by today"], ["week", "Due by Sunday"], ["next14", "Due in the next 14 days"], ["nodate", "No due date"]];
 const AC_DUE_GROUPS = ["Overdue", "Today", "This week", "Next week", "Later", "No due date", "Done"];
 
@@ -105,7 +108,7 @@ function acBase() {
 }
 function acMatches(a, d) {
   const f = acState.f;
-  if (f.status === "open" ? a.status === "Done" : f.status !== "all" && a.status !== f.status) return false;
+  if (f.status === "chase" ? !a.chaseDue : f.status === "open" ? a.status === "Done" : f.status !== "all" && a.status !== f.status) return false;
   switch (f.due) {
     case "overdue": return a.overdue;
     case "today":   return !!a.dueDate && a.dueDate <= d.today && a.status !== "Done";
@@ -116,7 +119,8 @@ function acMatches(a, d) {
   }
 }
 function acSort(a, b) {
-  return (b.overdue - a.overdue) || ((a.dueDate || "9999") < (b.dueDate || "9999") ? -1 : (a.dueDate || "9999") > (b.dueDate || "9999") ? 1 : 0) || a.taskId - b.taskId;
+  return (b.overdue - a.overdue) || ((a.dueDate || "9999") < (b.dueDate || "9999") ? -1 : (a.dueDate || "9999") > (b.dueDate || "9999") ? 1 : 0)
+    || (AC_PRIORITY_RANK[a.priority] ?? 1) - (AC_PRIORITY_RANK[b.priority] ?? 1) || a.taskId - b.taskId;
 }
 
 // Groups in order, each { key, title, sub, projectId, rows }
@@ -128,6 +132,11 @@ function acGroups(rows, d) {
     if (by === "owner") {
       key = acOwnerKey(a); title = a.ownerName;
       sub = !a.ownerUserId ? "outside PD" : a.noMyTasks ? "no My Tasks" : "";
+    } else if (by === "with") {
+      const w = a.status === "WithOthers" ? a.withName || "Someone" : null;
+      key = w ? `w:${w}` : "~none"; title = w ? `With ${w}` : "Not handed off";
+    } else if (by === "priority") {
+      key = a.priority || "Normal"; title = `${key} priority`;
     } else if (by === "due") {
       key = title = acDueGroup(a, d);
     } else {
@@ -143,6 +152,8 @@ function acGroups(rows, d) {
   const groups = [...map.values()];
   groups.forEach(g => g.rows.sort(acSort));
   if (by === "due") groups.sort((a, b) => AC_DUE_GROUPS.indexOf(a.key) - AC_DUE_GROUPS.indexOf(b.key));
+  else if (by === "priority") groups.sort((a, b) => AC_PRIORITY_RANK[a.key] - AC_PRIORITY_RANK[b.key]);
+  else if (by === "with") groups.sort((a, b) => (a.key === "~none") - (b.key === "~none") || a.key.localeCompare(b.key));
   else groups.sort((a, b) => (a.key === "general") - (b.key === "general") || a.title.localeCompare(b.title));
   return groups;
 }
@@ -163,12 +174,12 @@ function acToolbarHtml() {
           ${opt("", "All projects", f.project)}${data.actions.some(a => a.projectId == null) ? opt("general", "General / team meetings", f.project) : ""}
           ${projects.map(p => opt(p.projectId, p.name + (p.isOpen ? "" : " (closed)"), f.project)).join("")}</select></label>
         <label>Owner<select data-ac="owner">
-          ${opt("", "Everyone", f.owner)}${opt("me", "Me", f.owner)}${opt("chase", "To chase by hand", f.owner)}
+          ${opt("", "Everyone", f.owner)}${opt("me", "Me", f.owner)}${opt("chase", "Not on anyone's My Day", f.owner)}
           ${owners.map(([k, n]) => opt(k, n, f.owner)).join("")}</select></label>
         <label>Status<select data-ac="status">${AC_STATUS_FILTERS.map(([v, t]) => opt(v, t, f.status)).join("")}</select></label>
         <label>Due<select data-ac="due">${AC_DUE_FILTERS.map(([v, t]) => opt(v, t, f.due)).join("")}</select></label>
         <label>From<select data-ac="from">${opt("", "Meetings and tasks", f.from)}${opt("meeting", "Meeting actions", f.from)}${opt("task", "Other project tasks", f.from)}</select></label>
-        <label>Group by<select data-ac="group">${opt("project", "Project", f.group)}${opt("owner", "Owner", f.group)}${opt("due", "Due date", f.group)}</select></label>
+        <label>Group by<select data-ac="group">${opt("project", "Project", f.group)}${opt("owner", "Owner", f.group)}${opt("due", "Due date", f.group)}${opt("priority", "Priority", f.group)}${opt("with", "Who has it", f.group)}</select></label>
       </div>
       <div class="ac-buttons">
         <label class="ac-check"><input type="checkbox" data-ac="closed" ${f.closed ? "checked" : ""} /> Closed projects too</label>
@@ -189,7 +200,9 @@ function acSummaryHtml(base, d) {
     ["overdue", "Overdue", open.filter(a => a.overdue).length, f.due === "overdue"],
     ["week", "Due by Sunday", open.filter(a => a.dueDate && a.dueDate <= d.sunday).length, f.due === "week"],
     ["blocked", "Blocked", open.filter(a => a.status === "Blocked").length, f.status === "Blocked"],
-    ["chase", "To chase by hand", open.filter(acChase).length, f.owner === "chase"]
+    ["with", "With others", open.filter(a => a.status === "WithOthers").length, f.status === "WithOthers"],
+    ["chasedue", "Chases due", open.filter(a => a.chaseDue).length, f.status === "chase"],
+    ["chase", "Not on anyone's My Day", open.filter(acChase).length, f.owner === "chase"]
   ];
   return tiles.map(([k, t, n, on]) => `
     <button type="button" class="ac-tile ac-tile-${k} ${on ? "ac-tile-on" : ""}" data-ac-tile="${k}">
@@ -217,8 +230,9 @@ function acRowHtml(a, showProject) {
   const label = AC_STATUS.find(s => s[0] === a.status)?.[1] || a.status;
   const status = a.canEdit
     ? `<select data-ac-status class="mt-pa-status mt-pa-s-${a.status}" aria-label="Status">${AC_STATUS.map(([v, t]) =>
-        `<option value="${v}" ${v === a.status ? "selected" : ""}>${t}</option>`).join("")}</select>`
-    : `<span class="mt-tag">${label}</span>`;
+        `<option value="${v}" ${v === a.status ? "selected" : ""}>${t}</option>`).join("")}
+        ${a.status !== "Done" && a.ownerUserId ? `<option value="WithOthers" ${a.status === "WithOthers" ? "selected" : ""}>${a.status === "WithOthers" ? "With others" : "Hand off…"}</option>` : ""}</select>`
+    : `<span class="mt-tag">${a.status === "WithOthers" ? "With others" : label}</span>`;
   const due = a.canEdit
     ? `<input type="date" data-ac-due value="${a.dueDate || ""}" aria-label="Due date" />`
     : `<span class="ac-ro">${a.dueDate ? mtUkDate(a.dueDate) : "No date"}</span>`;
@@ -234,8 +248,11 @@ function acRowHtml(a, showProject) {
       <div class="ac-main">
         <div class="ac-text"><span class="ac-id">#${a.taskId}</span> ${mtEsc(a.text)}
           ${a.overdue ? `<span class="mt-tag mt-tag-bad">Overdue</span>` : ""}
-          ${acChase(a) ? `<span class="mt-tag mt-tag-warn" title="Not on anyone's My Day">chase by hand</span>` : ""}</div>
+          ${acChase(a) ? `<span class="mt-tag mt-tag-warn" title="Owned outside PD or without My Tasks, so it's on nobody's My Day">not on My Day</span>` : ""}
+          ${a.priority === "High" ? `<span class="mt-tag mt-tag-bad">High</span>` : a.priority === "Low" ? `<span class="mt-tag">Low</span>` : ""}</div>
         ${a.status === "Blocked" && a.blockedReason ? `<div class="mt-pa-blocked">Blocked: ${mtEsc(a.blockedReason)}</div>` : ""}
+        ${a.status === "WithOthers" ? `<div class="ac-with ${a.chaseDue ? "ac-with-due" : ""}">With <b>${mtEsc(a.withName || "someone")}</b>${a.handedOffAt ? ` since ${mtUkDate(a.handedOffAt)}` : ""}
+          · ${a.chaseDue ? "chase due" : a.nextChaseDate ? `next chase ${mtUkDate(a.nextChaseDate)}` : "no chase date"}${a.chaseCount ? ` · chased ${a.chaseCount}×` : ""}</div>` : ""}
         <div class="ac-sub">${showProject && p ? `<b>${mtEsc(p.name)}</b> · ` : showProject && a.projectId == null ? `<b>General</b> · ` : ""}${from}${hours ? ` · ${hours}` : ""}
           ${a.status === "Done" && a.completedAt ? ` · done ${mtUkDate(a.completedAt)}` : ""}</div>
         ${a.latestComment && a.latestComment !== a.blockedReason ? `<div class="ac-sub mt-latest">Latest: ${mtEsc(a.latestComment)}</div>` : ""}
@@ -244,6 +261,12 @@ function acRowHtml(a, showProject) {
       <div class="ac-cell ac-due"><span class="ac-label">Due</span>${due}</div>
       <div class="ac-cell ac-status"><span class="ac-label">Status</span>${status}</div>
       <div class="ac-tools">
+        ${a.canEdit && a.status === "WithOthers" ? `<button type="button" class="secondary-btn ${a.chaseDue ? "ac-chase-now" : ""}" data-ac-chase="still" title="You chased them and it's still with them">Chased…</button>
+          <button type="button" class="secondary-btn" data-ac-chase="back" title="It's back with the owner to do">Back</button>
+          <button type="button" class="secondary-btn" data-ac-handoff title="Change who has it or when to chase">Change…</button>` : ""}
+        ${a.canEdit && a.status !== "Done" && a.status !== "WithOthers" && a.ownerUserId ? `<button type="button" class="secondary-btn" data-ac-handoff title="Someone else does it; the owner chases it">Hand off…</button>` : ""}
+        ${a.canEdit && a.status !== "Done" ? `<select data-ac-priority class="ac-priority" aria-label="Priority" title="Priority">${["High", "Normal", "Low"].map(p =>
+          `<option value="${p}" ${p === (a.priority || "Normal") ? "selected" : ""}>${p}</option>`).join("")}</select>` : ""}
         ${a.canEdit && a.status !== "Done" ? `<button type="button" class="secondary-btn ac-done-btn" data-ac-close title="Mark it done">✓ Done</button>` : ""}
         ${a.canEdit ? `<button type="button" class="secondary-btn" data-ac-comment>Comment</button>` : ""}
         <button type="button" class="secondary-btn" data-ac-history aria-expanded="${open}">${open ? "Hide history" : "History"}</button>
@@ -351,6 +374,80 @@ function acAsk(a, title, placeholder, button, send) {
   });
 }
 
+// `days` after a date, off the weekend (as HandOffRules.NextChase)
+function acChaseFrom(ymd, days) {
+  const [y, m, dd] = ymd.split("-").map(Number);
+  const d = new Date(y, m - 1, dd + days);
+  if (d.getDay() === 6) d.setDate(d.getDate() + 2);
+  if (d.getDay() === 0) d.setDate(d.getDate() + 1);
+  return mtYmd(d);
+}
+
+// Hand an action off: its owner stays accountable, someone else does it, and the owner chases it
+function acAskHandOff(a) {
+  const today = acDates().today;
+  const already = a.status === "WithOthers";
+  const people = (mtState.lookups?.users || []).filter(u => u.userId !== a.ownerUserId);
+  const modal = mdModal(`
+    <h3>${already ? "Change the hand-off" : "Hand this off"}</h3>
+    <p class="mt-muted">#${a.taskId} ${mtEsc(a.text)}. ${mtEsc(a.ownerName)} stays accountable and chases it; someone else does the work.</p>
+    <form class="form-stack" data-ac-hand autocomplete="off">
+      <label>Who has it?<input name="who" list="acHandPeople" maxlength="200" required value="${mtEsc(already ? a.withName || "" : "")}"
+        placeholder="A colleague, or name and company, e.g. Dave (Acme Cranes)" /></label>
+      <datalist id="acHandPeople">${people.map(p => `<option value="${mtEsc(p.name)}"></option>`).join("")}</datalist>
+      <div class="ac-hand-grid">
+        <label>Contacted on<input type="date" name="contacted" max="${today}" value="${already && a.handedOffAt ? a.handedOffAt : today}" /></label>
+        <label>Chase every<select name="every"><option value="">Usual for ${mtEsc((a.priority || "Normal").toLowerCase())} priority (${AC_CHASE_DAYS[a.priority] || 7} days)</option>
+          ${[1, 2, 3, 5, 7, 10, 14, 21, 28].map(n => `<option value="${n}">${n} day${n === 1 ? "" : "s"}</option>`).join("")}</select></label>
+      </div>
+      <div class="mt-muted" data-ac-hint></div>
+      <label>Note (optional)<textarea name="note" rows="2" maxlength="2000" placeholder="e.g. Sent the spec, quote promised by Friday"></textarea></label>
+      <div class="md-actions"><button type="submit" class="primary-btn">${already ? "Save" : "Hand off"}</button><button type="button" class="secondary-btn" data-no>Cancel</button></div>
+    </form>`);
+  const form = modal.querySelector("[data-ac-hand]");
+  const hint = () => {
+    const days = Number(form.elements.every.value) || AC_CHASE_DAYS[a.priority] || 7;
+    let next = acChaseFrom(form.elements.contacted.value || today, days);
+    if (next < today) next = acChaseFrom(today, 0);
+    form.querySelector("[data-ac-hint]").textContent = `First chase ${mtUkDate(next)}.`;
+  };
+  form.addEventListener("change", hint);
+  hint();
+  modal.querySelector("[data-no]").addEventListener("click", () => { mdCloseModal(); acDrawBody(); });
+  form.addEventListener("submit", async ev => {
+    ev.preventDefault();
+    const f = form.elements;
+    const who = f.who.value.trim();
+    if (!who) return;
+    const person = people.find(p => p.name.toLowerCase() === who.toLowerCase());
+    const ok = await acChange(a.taskId, {
+      do: "handoff", withUserId: person ? person.userId : null, withName: person ? null : who,
+      contactedOn: f.contacted.value || null, chaseEveryDays: Number(f.every.value) || null, text: f.note.value.trim() || null
+    });
+    if (ok) mdCloseModal();
+  });
+}
+
+// A chase: still with them (note, and when to chase next), or back with the owner
+function acAskChase(a, outcome) {
+  const today = acDates().today;
+  const usual = acChaseFrom(today, AC_CHASE_DAYS[a.priority] || 7);
+  const modal = mdModal(`
+    <h3>${outcome === "still" ? `Chased ${mtEsc(a.withName || "them")}` : `Back with ${mtEsc(a.ownerName)}`}</h3>
+    <p class="mt-muted">#${a.taskId} ${mtEsc(a.text)}${outcome === "still" ? ` · chased ${a.chaseCount || 0}× so far` : ""}</p>
+    <form class="form-stack" data-ac-chaseform>
+      <label>What did they say? (optional)<textarea name="note" rows="3" maxlength="1800" placeholder="${outcome === "still" ? "e.g. Rang Dave: delivery now Thursday" : "e.g. Quote received, reviewing it"}"></textarea></label>
+      ${outcome === "still" ? `<label>Chase again<input type="date" name="next" min="${today}" value="${usual}" /></label>` : ""}
+      <div class="md-actions"><button type="submit" class="primary-btn">${outcome === "still" ? "Save chase" : "Bring it back"}</button><button type="button" class="secondary-btn" data-no>Cancel</button></div>
+    </form>`);
+  modal.querySelector("[data-no]").addEventListener("click", mdCloseModal);
+  modal.querySelector("[data-ac-chaseform]").addEventListener("submit", async ev => {
+    ev.preventDefault();
+    const f = ev.target.elements;
+    if (await acChange(a.taskId, { do: "chase", outcome, text: f.note.value.trim() || null, nextChase: f.next?.value || null })) mdCloseModal();
+  });
+}
+
 function acAddAction(projectId) {
   const lk = mtState.lookups || { users: [], projects: [] };
   const me = acState.data.me;
@@ -364,6 +461,7 @@ function acAddAction(projectId) {
       <label>Owner<select name="ownerUserId">${lk.users.filter(u => u.hasMyTasks || u.userId === me).map(u =>
         `<option value="${u.userId}" ${u.userId === me ? "selected" : ""}>${mtEsc(u.name)}${u.userId === me ? " (me)" : ""}</option>`).join("")}</select></label>
       <label>Due<input type="date" name="dueDate" /></label>
+      <label>Priority<select name="priority"><option>High</option><option selected>Normal</option><option>Low</option></select></label>
       <label>Notes<textarea name="notes" rows="2" maxlength="20000" placeholder="Optional"></textarea></label>
       <p class="mt-muted">It goes on the owner's My Day. Giving it to someone else needs a manager or the project's manager; they can accept it or push it back.</p>
       <div class="md-actions"><button type="submit" class="primary-btn">Add action</button><button type="button" class="secondary-btn" data-no>Cancel</button></div>
@@ -377,7 +475,7 @@ function acAddAction(projectId) {
     try {
       const r = await apiRequest("/api/actions", { method: "POST", body: JSON.stringify({
         projectId: Number(el.projectId.value) || null, text: el.text.value, notes: el.notes.value || null,
-        ownerUserId: Number(el.ownerUserId.value) || null, dueDate: el.dueDate.value || null
+        ownerUserId: Number(el.ownerUserId.value) || null, dueDate: el.dueDate.value || null, priority: el.priority.value
       }) });
       acState.data.actions.push(r.action);
       if (!acProject(r.action.projectId)) {
@@ -411,7 +509,7 @@ function acPrint() {
   ].filter(Boolean).join(" · ");
   const w = window.open("", "_blank");
   if (!w) { showToast("Allow pop-ups for this site to print.", "error"); return; }
-  const label = s => AC_STATUS.find(x => x[0] === s)?.[1] || s;
+  const label = s => s === "WithOthers" ? "With others" : AC_STATUS.find(x => x[0] === s)?.[1] || s;
   w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Actions · ${mtEsc(bits)}</title>
     <style>
       body { font: 12px/1.4 "Segoe UI", Arial, sans-serif; color: #0f172a; margin: 24px; }
@@ -429,7 +527,7 @@ function acPrint() {
       ${g.rows.map(a => `<tr class="${a.status === "Done" ? "done" : ""}"><td>${a.taskId}</td>
         <td>${mtEsc(a.text)}${a.status === "Blocked" && a.blockedReason ? `<div class="note">Blocked: ${mtEsc(a.blockedReason)}</div>` : a.latestComment ? `<div class="note">${mtEsc(a.latestComment)}</div>` : ""}</td>
         ${showProject ? `<td>${mtEsc(a.projectId != null ? acProject(a.projectId)?.name : "General")}</td>` : ""}
-        <td>${mtEsc(a.ownerName)}</td><td class="${a.overdue ? "late" : ""}">${a.dueDate ? mtUkDate(a.dueDate) : "–"}${a.overdue ? " (overdue)" : ""}</td>
+        <td>${mtEsc(a.ownerName)}${a.status === "WithOthers" ? `<div class="note">with ${mtEsc(a.withName || "someone")}${a.nextChaseDate ? `, chase ${mtUkDate(a.nextChaseDate)}` : ""}${a.chaseCount ? `, chased ${a.chaseCount}×` : ""}</div>` : ""}${a.priority === "High" ? `<div class="late">High priority</div>` : ""}</td><td class="${a.overdue ? "late" : ""}">${a.dueDate ? mtUkDate(a.dueDate) : "–"}${a.overdue ? " (overdue)" : ""}</td>
         <td>${label(a.status)}</td><td>${a.sourceMeetingId ? `${mtEsc(a.sourceMeetingTitle)}, ${mtUkDate(a.sourceMeetingDate)}` : `Task, ${mtUkDate(a.sourceMeetingDate)}`}</td></tr>`).join("")}
       </tbody></table>`).join("") || "<p>No actions match.</p>"}
     <script>window.onload = () => window.print();<\/script></body></html>`);
@@ -463,9 +561,12 @@ function acBind(host) {
     if (!rowEl) return;
     const id = Number(rowEl.dataset.acTask);
     const a = acFind(id);
-    if (el.matches("[data-ac-status]")) {
+    if (el.matches("[data-ac-priority]")) {
+      await acChange(id, { do: "priority", priority: el.value });
+    } else if (el.matches("[data-ac-status]")) {
       if (el.value === "Blocked") acAsk(a, "What's it blocked by?", "e.g. Waiting for parts from the supplier", "Mark blocked",
         text => acChange(id, { do: "status", status: "Blocked", text }));
+      else if (el.value === "WithOthers") { acAskHandOff(a); acDrawBody(); }
       else await acChange(id, { do: "status", status: el.value });
     } else if (el.matches("[data-ac-due]")) {
       if (el.value && el.value < acDates().today && !confirm("That date is in the past, so the action will show as overdue. Keep it?")) { el.value = a.dueDate || ""; return; }
@@ -491,6 +592,8 @@ function acBind(host) {
       if (k === "overdue") Object.assign(f, { status: "open", due: f.due === "overdue" ? "" : "overdue" });
       if (k === "week")    Object.assign(f, { status: "open", due: f.due === "week" ? "" : "week" });
       if (k === "blocked") Object.assign(f, { status: f.status === "Blocked" ? "open" : "Blocked", due: "" });
+      if (k === "with")    Object.assign(f, { status: f.status === "WithOthers" ? "open" : "WithOthers", due: "" });
+      if (k === "chasedue") Object.assign(f, { status: f.status === "chase" ? "open" : "chase", due: "" });
       if (k === "chase")   Object.assign(f, { owner: f.owner === "chase" ? "" : "chase", status: "open", due: "" });
       acDraw();
       return;
@@ -523,7 +626,9 @@ function acBind(host) {
     if (!rowEl) return;
     const id = Number(rowEl.dataset.acTask);
     const a = acFind(id);
-    if (t.closest("[data-ac-close]")) acChange(id, { do: "close" });
+    if (t.closest("[data-ac-handoff]")) acAskHandOff(a);
+    else if (t.closest("[data-ac-chase]")) acAskChase(a, t.closest("[data-ac-chase]").dataset.acChase);
+    else if (t.closest("[data-ac-close]")) acChange(id, { do: "close" });
     else if (t.closest("[data-ac-comment]"))
       acAsk(a, "Comment on this action", "e.g. Supplier has confirmed delivery for next week", "Add comment", text => acChange(id, { do: "comment", text }));
     else if (t.closest("[data-ac-history]")) {

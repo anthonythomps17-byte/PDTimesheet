@@ -180,11 +180,19 @@ public class ActionAddRequest
     public string?   Notes       { get; set; }
     public int?      OwnerUserId { get; set; }   // null: the caller
     public DateTime? DueDate     { get; set; }
+    public string?   Priority    { get; set; }   // High / Normal / Low (default Normal)
 }
 
 public class CarriedActionRequest
 {
-    public string?   Do                { get; set; }   // close / status / redate / reassign / comment
+    public string?   Do                { get; set; }   // close / status / redate / reassign / comment / handoff / chase / priority
+    public int?      WithUserId        { get; set; }   // handoff: who has it, a PD person…
+    public string?   WithName          { get; set; }   // …or someone outside PD
+    public DateTime? ContactedOn       { get; set; }   // handoff: default today
+    public int?      ChaseEveryDays    { get; set; }   // handoff: null = from the priority
+    public DateTime? NextChase         { get; set; }   // handoff / chase
+    public string?   Outcome           { get; set; }   // chase: still / back / done
+    public string?   Priority          { get; set; }   // priority: High / Normal / Low
     public string?   Status            { get; set; }   // for status: ToDo / InProgress / Blocked (Text is the reason) / Done
     public DateTime? DueDate           { get; set; }   // for redate: null clears it
     public int?      OwnerUserId       { get; set; }

@@ -103,6 +103,7 @@ public static class MeetingEndpoints
 
         var userIds = attendees.Where(a => a.UserId != null).Select(a => a.UserId!.Value)
             .Concat(actions.Where(t => t.AssigneeId != null).Select(t => t.AssigneeId!.Value))
+            .Concat(actions.Where(t => t.WithUserId != null).Select(t => t.WithUserId!.Value))
             .Concat(revisions.Select(r => r.ChangedById))
             .Concat(new[] { m.CreatedById, m.IssuedById ?? 0, m.EmailDraftGeneratedById ?? 0 })
             .Where(i => i > 0).Distinct().ToList();
@@ -142,6 +143,7 @@ public static class MeetingEndpoints
             actions = actions.Select(t => new
             {
                 t.Id, text = t.Title, ownerUserId = t.AssigneeId, ownerName = t.AssigneeId != null ? Name(t.AssigneeId) : t.ExternalOwnerName,
+                withName = t.Status == TaskCodes.WithOthers ? (t.WithUserId != null ? Name(t.WithUserId) : t.WithName) : null,
                 t.ExternalOwnerName, dueDate = t.DueDate != null ? Ymd(t.DueDate.Value) : null, t.EstHours, t.Status, t.BlockedReason,
                 overdue = TaskBuckets.IsOverdue(t.Status, t.DueDate, today), t.IsDraft,
                 // An owner without My Tasks never sees it on My Day: someone has to chase it
@@ -161,6 +163,9 @@ public static class MeetingEndpoints
         sourceMeetingTitle = c.SourceMeetingId == 0 ? null : c.SourceMeetingTitle,
         sourceMeetingDate = Local(c.SourceMeetingDate),
         c.LatestComment, c.NoMyTasks, c.Overdue, canEdit,
+        c.Priority, c.WithName, c.ChaseCount, c.ChaseDue,
+        handedOffAt = c.HandedOffAt != null ? Ymd(c.HandedOffAt.Value) : null,
+        nextChaseDate = c.NextChaseDate != null ? Ymd(c.NextChaseDate.Value) : null,
         estHours = h?.Est, loggedHours = h?.Logged ?? 0, remainingHours = h?.Remaining, forecastHours = h?.Forecast,
         varianceHours = h?.Variance, variancePct = h?.VariancePct, estimateState = h?.State
     };
@@ -212,14 +217,17 @@ public static class MeetingEndpoints
             case "status":
                 var status = TaskCodes.Statuses.FirstOrDefault(s => s.Equals(r.Status ?? "", StringComparison.OrdinalIgnoreCase) && s != TaskCodes.Cancelled);
                 if (status == null) return ("Pick To do, In progress, Blocked or Done.", "");
+                if (status == TaskCodes.WithOthers && task.Status != TaskCodes.WithOthers) return ("Use Hand off to say who has it.", "");
                 var reason = Clean(r.Text, 500);
                 if (status == TaskCodes.Blocked && reason == null) return ("Say what it's blocked by.", "");
                 if (status == task.Status && status != TaskCodes.Blocked) return (null, "No change.");
                 Note($"Status: {TaskCodes.StatusText(task.Status)} → {TaskCodes.StatusText(status)}{(status == TaskCodes.Blocked ? $" ({reason})" : "")}{at}", true);
                 task.CompletedAt = status == TaskCodes.Done ? (task.Status == TaskCodes.Done ? task.CompletedAt : DateTime.UtcNow) : null;
                 if (status == TaskCodes.Done) { TaskOps.NothingLeft(task); PlannerOps.FreeFuture(db, task.Id); }
+                var wasStatus = task.Status;
                 task.Status = status;
                 task.BlockedReason = status == TaskCodes.Blocked ? reason : null;
+                TaskOps.LeaveHandOff(task, wasStatus, status);
                 message = status == TaskCodes.Done ? "Action closed." : $"Action is now {TaskCodes.StatusText(status).ToLowerInvariant()}.";
                 break;
             case "redate":
@@ -245,8 +253,24 @@ public static class MeetingEndpoints
                 Note(text, false);
                 message = "Comment added.";
                 break;
+            // The owner stays accountable; someone else does the work and the owner chases it
+            case "handoff":
+                if (task.AssigneeId == null) return ("Give it a PD owner first: they're the one who chases it.", "");
+                var (handError, handMessage) = await TaskOps.HandOff(db, task, me, new TaskHandOffRequest
+                {
+                    WithUserId = r.WithUserId, WithName = r.WithName, ContactedOn = r.ContactedOn,
+                    ChaseEveryDays = r.ChaseEveryDays, NextChase = r.NextChase, Note = r.Text
+                });
+                return (handError, handMessage);
+            case "chase":
+                return await TaskOps.Chase(db, task, me, r.Outcome, r.Text, r.NextChase);
+            case "priority":
+                if (TaskOps.SetPriority(task, r.Priority) is { } priorityError) return (priorityError, "");
+                Note($"Priority: {task.Priority}{at}", true);
+                message = $"Priority set to {task.Priority.ToLowerInvariant()}.";
+                break;
             default:
-                return ("Choose close, status, redate, reassign or comment.", "");
+                return ("Choose close, status, redate, reassign, comment, handoff, chase or priority.", "");
         }
         task.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync();
@@ -360,7 +384,9 @@ public static class MeetingEndpoints
                 if (error != null) return Bad(error);
                 owner = (id, name);
             }
-            var (task, createError) = await TaskOps.Create(db, me, r.Text, r.Notes, r.ProjectId, null, r.DueDate, null, TaskCodes.Manual, owner);
+            var priority = string.IsNullOrWhiteSpace(r.Priority) ? HandOffRules.Normal : HandOffRules.PriorityOf(r.Priority);
+            if (priority == null) return Bad("Priority is High, Normal or Low.");
+            var (task, createError) = await TaskOps.Create(db, me, r.Text, r.Notes, r.ProjectId, null, r.DueDate, null, TaskCodes.Manual, owner, t => t.Priority = priority);
             if (createError != null) return Bad(createError);
             var row = (await CarryForwardData.Board(db, features, includeDone: true, task!.Id)).First();
             return Results.Ok(new
@@ -519,7 +545,8 @@ public static class MeetingEndpoints
             if (r.Status != null)
             {
                 status = TaskCodes.Statuses.FirstOrDefault(s => s.Equals(r.Status, StringComparison.OrdinalIgnoreCase));
-                if (status == null || status == TaskCodes.Blocked) return Bad("Status must be ToDo, InProgress, Done or Cancelled.");
+                if (status == null || status == TaskCodes.Blocked || (status == TaskCodes.WithOthers && task.Status != TaskCodes.WithOthers))
+                    return Bad("Status must be ToDo, InProgress, Done or Cancelled.");
             }
 
             // Owner and status changes go in the task's history
@@ -537,6 +564,7 @@ public static class MeetingEndpoints
                 task.CompletedAt = status == TaskCodes.Done ? (task.Status == TaskCodes.Done ? task.CompletedAt : DateTime.UtcNow) : null;
                 if (status == TaskCodes.Done) { TaskOps.NothingLeft(task); PlannerOps.FreeFuture(db, task.Id); }
                 task.BlockedReason = null;
+                TaskOps.LeaveHandOff(task, task.Status, status);
                 task.Status = status;
             }
 

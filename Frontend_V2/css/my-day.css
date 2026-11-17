@@ -396,3 +396,16 @@ a.md-chip:hover { text-decoration: underline; }
 .ca-table .secondary-btn { min-height: 28px; padding: 2px 10px; font-size: 12px; }
 .ca-revoked td { color: var(--muted); }
 .ca-form { display: flex; gap: 8px; max-width: 520px; }
+
+/* Priority, handing off and chasing */
+.md-chip-high { color: #b91c1c; background: #fef2f2; border-color: #fecaca; font-weight: 800; }
+.md-chip-low  { color: #64748b; background: #f8fafc; border-color: #e2e8f0; }
+.md-with { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 4px; font-size: 12px; color: #5b21b6; }
+.md-with strong { font-weight: 800; }
+.md-with-due { color: #b91c1c; font-weight: 700; }
+.md-chase-btns { flex-wrap: wrap; }
+.md-card .md-chase-btns { margin-top: 6px; gap: 4px; }
+.md-card .md-chase-btns .md-status-btn { min-height: 26px; padding: 2px 8px; font-size: 11px; }
+.md-chase-now { border-color: #b91c1c; color: #b91c1c; font-weight: 800; }
+.md-hand-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+@media (max-width: 520px) { .md-hand-grid { grid-template-columns: 1fr; } }

@@ -56,7 +56,9 @@ public static class MeetingTools
             var lines = rows.Select(r => string.Join(" | ",
                 $"#{r.TaskId}", r.Text, r.OwnerName + (r.NoMyTasks ? " (no My Tasks: chase manually)" : ""),
                 McpText.DueText(r.DueDate, r.Status, today),
-                r.Status == TaskCodes.Blocked && r.BlockedReason != null ? $"Blocked: {r.BlockedReason}" : r.Status,
+                r.Status == TaskCodes.Blocked && r.BlockedReason != null ? $"Blocked: {r.BlockedReason}"
+                    : r.Status == TaskCodes.WithOthers ? $"With {r.WithName}, {HandOffRules.ChaseText(r.NextChaseDate, today)}{(r.ChaseCount > 0 ? $", chased {r.ChaseCount}×" : "")}"
+                    : r.Status,
                 r.SourceMeetingId == 0 ? $"task added {r.SourceMeetingDate:dd/MM/yyyy}" : $"from {r.SourceMeetingTitle} {r.SourceMeetingDate:dd/MM/yyyy}"));
             return new McpReply($"{projectName} ({rows.Count}):\n{string.Join("\n", lines)}\n{link}");
         });
