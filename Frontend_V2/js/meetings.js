@@ -524,12 +524,13 @@ function mtMerge(detail) {
 }
 
 // One of the carried-forward rows: close, redate, reassign or comment
-async function mtCarried(taskId, body) {
+// quiet: no "done" message (an Undo toast already said it)
+async function mtCarried(taskId, body, quiet = false) {
   try {
     const res = await apiRequest(`/api/meetings/${mtState.d.meeting.id}/carried/${taskId}`, { method: "POST", body: JSON.stringify(body) });
     mtMerge(res.detail);
     mtRenderMeeting();
-    showToast(res.message, "success");
+    if (!quiet) showToast(res.message, "success");
     return true;
   } catch (e) {
     showToast(e.message, "error");
@@ -672,16 +673,31 @@ function mtBind() {
       mtState.dirty = true;
       mtRenderMeeting();
     } else if (ds.actionRemove !== undefined) {
-      if (!confirm("Remove this action? It's kept in the history as cancelled.")) return;
+      // Gone at once with Undo for 5 s, then saved as cancelled (kept in the history)
       const tr = el.closest("tr");
-      tr.querySelector("[data-af=status]")?.remove();
-      const status = document.createElement("input");
-      status.type = "hidden"; status.dataset.af = "status"; status.value = "Cancelled";
-      tr.appendChild(status);
-      await mtSaveAction(tr);
+      const text = tr.querySelector("[data-af=text]")?.value?.trim() || "the action";
+      pdUndoable({
+        message: `Removed “${text.length > 40 ? text.slice(0, 38) + "…" : text}”`,
+        apply: () => { tr.hidden = true; },
+        revert: () => { tr.hidden = false; },
+        commit: async () => {
+          tr.querySelector("[data-af=status]")?.remove();
+          const status = document.createElement("input");
+          status.type = "hidden"; status.dataset.af = "status"; status.value = "Cancelled";
+          tr.appendChild(status);
+          await mtSaveAction(tr);
+        }
+      });
     } else if (ds.cfClose) {
-      if (!confirm("Close this action as done?")) return;
-      await mtCarried(Number(ds.cfClose), { do: "close" });
+      // Closed at once with Undo for 5 s; it's saved when the Undo goes
+      const id = Number(ds.cfClose);
+      const tr = el.closest("tr");
+      pdUndoable({
+        message: "Action closed as done",
+        apply: () => { if (tr) tr.hidden = true; },
+        revert: () => { if (tr) tr.hidden = false; },
+        commit: async () => { if (!(await mtCarried(id, { do: "close" }, true)) && tr) tr.hidden = false; }
+      });
     } else if (ds.cfComment) {
       const id = Number(ds.cfComment);
       const c = mtState.d.carried.find(x => x.taskId === id);

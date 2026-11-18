@@ -24,8 +24,15 @@ const acState = {
   collapsed: new Set(),     // group keys folded away
   open: new Set(),          // task ids showing their history
   history: new Map(),       // task id → history rows
-  shown: false
+  shown: false,
+  view: "list",             // list | board (remembered in this browser)
+  sel: new Set(),           // picked task ids
+  selLast: null,
+  shownIds: [],             // what's on screen, in order (for Shift-click runs)
+  panelId: null             // the action open in the side panel
 };
+const AC_VIEW_KEY = "pd_actions_view";
+try { if (localStorage.getItem(AC_VIEW_KEY) === "board") acState.view = "board"; } catch { /* list */ }
 
 // ── The address ─────────────────────────────────────────────────────────────
 
@@ -187,9 +194,11 @@ function acToolbarHtml() {
         <label>Status<select data-ac="status">${AC_STATUS_FILTERS.map(([v, t]) => opt(v, t, f.status)).join("")}</select></label>
         <label>Due<select data-ac="due">${AC_DUE_FILTERS.map(([v, t]) => opt(v, t, f.due)).join("")}</select></label>
         <label>From<select data-ac="from">${opt("", "Meetings and tasks", f.from)}${opt("meeting", "Meeting actions", f.from)}${opt("task", "Other project tasks", f.from)}</select></label>
-        <label>Group by<select data-ac="group">${opt("project", "Project", f.group)}${opt("owner", "Owner", f.group)}${opt("due", "Due date", f.group)}${opt("priority", "Priority", f.group)}${opt("with", "Who has it", f.group)}</select></label>
+        <label class="${acState.view === "board" ? "ac-off" : ""}" title="${acState.view === "board" ? "The board is always by status" : ""}">Group by<select data-ac="group" ${acState.view === "board" ? "disabled" : ""}>${opt("project", "Project", f.group)}${opt("owner", "Owner", f.group)}${opt("due", "Due date", f.group)}${opt("priority", "Priority", f.group)}${opt("with", "Who has it", f.group)}</select></label>
       </div>
       <div class="ac-buttons">
+        <div class="md-seg ac-seg" role="group" aria-label="Show as">${[["list", "List"], ["board", "Board"]].map(([v, t]) =>
+          `<button type="button" class="${acState.view === v ? "active" : ""}" data-ac-view="${v}" aria-pressed="${acState.view === v}">${t}</button>`).join("")}</div>
         <label class="ac-check"><input type="checkbox" data-ac="closed" ${f.closed ? "checked" : ""} /> Closed projects too</label>
         <button type="button" class="ac-ghost ${acFiltered() ? "" : "hidden"}" data-ac-reset>Clear filters</button>
         <button type="button" class="ac-ghost" data-ac-print title="What's showing, to print or save as PDF">Print / PDF</button>
@@ -242,17 +251,35 @@ function acPriorityTag(a) {
     : `<span class="${cls}">${a.priority}</span>`;
 }
 
-function acRowHtml(a, showProject) {
-  const p = a.projectId != null ? acProject(a.projectId) : null;
+// The status and due-date boxes (a row and the side panel share them)
+function acStatusCell(a) {
   const label = AC_STATUS.find(s => s[0] === a.status)?.[1] || a.status;
-  const status = a.canEdit
+  return a.canEdit
     ? `<select data-ac-status class="mt-pa-status mt-pa-s-${a.status}" aria-label="Status">${AC_STATUS.map(([v, t]) =>
         `<option value="${v}" ${v === a.status ? "selected" : ""}>${t}</option>`).join("")}
         ${a.status !== "Done" && a.ownerUserId ? `<option value="WithOthers" ${a.status === "WithOthers" ? "selected" : ""}>${a.status === "WithOthers" ? "With others" : "Hand off…"}</option>` : ""}</select>`
     : `<span class="mt-tag">${a.status === "WithOthers" ? "With others" : label}</span>`;
-  const due = a.canEdit
+}
+function acDueCell(a) {
+  return a.canEdit
     ? `<input type="date" data-ac-due value="${a.dueDate || ""}" aria-label="Due date" />`
     : `<span class="ac-ro">${a.dueDate ? mtUkDate(a.dueDate) : "No date"}</span>`;
+}
+function acSelBox(a) {
+  return a.canEdit ? `<input type="checkbox" class="pd-sel" data-ac-sel="${a.taskId}" ${acState.sel.has(a.taskId) ? "checked" : ""} aria-label="Pick #${a.taskId}" />` : "";
+}
+function acToolsHtml(a, chase = true) {
+  return `${chase && a.canEdit && a.status === "WithOthers" && a.chaseDue ? `<button type="button" class="secondary-btn ac-chase-now" data-ac-chase="still" title="The chase date has come: record the chase">Chase…</button>` : ""}
+    <span class="pd-hover-tools">
+      ${a.canEdit && a.status !== "Done" ? `<button type="button" class="pd-icon-btn pd-done" data-ac-close title="Mark done" aria-label="Mark done">✓</button>` : ""}
+      <button type="button" class="pd-icon-btn" data-ac-menu aria-haspopup="menu" aria-expanded="false" title="Comment, history, hand off, priority… (or right-click)" aria-label="More actions">⋯</button>
+    </span>`;
+}
+
+function acRowHtml(a, showProject) {
+  const p = a.projectId != null ? acProject(a.projectId) : null;
+  const status = acStatusCell(a);
+  const due = acDueCell(a);
   const hours = a.estHours != null || a.loggedHours > 0
     ? `<span title="Logged / estimate">${a.loggedHours > 0 ? `${mtH(a.loggedHours)} / ` : ""}${a.estHours != null ? `${mtH(a.estHours)} est` : "no estimate"}</span>${a.estimateState === "Overrunning" ? ` <span class="mt-tag mt-tag-warn">overrunning</span>` : ""}`
     : "";
@@ -261,9 +288,9 @@ function acRowHtml(a, showProject) {
     : `Task added ${mtUkDate(a.sourceMeetingDate)}`;
   const open = acState.open.has(a.taskId);
   return `
-    <div class="ac-row pd-row-host ${a.overdue ? "ac-overdue" : ""} ${a.status === "Done" ? "ac-done" : ""}" data-ac-task="${a.taskId}">
+    <div class="ac-row pd-row-host ${a.overdue ? "ac-overdue" : ""} ${a.status === "Done" ? "ac-done" : ""} ${acState.sel.has(a.taskId) ? "pd-selected" : ""} ${acState.panelId === a.taskId ? "pd-row-open" : ""}" data-ac-task="${a.taskId}">
       <div class="ac-main">
-        <div class="ac-text"><span class="ac-id">#${a.taskId}</span> ${mtEsc(a.text)}
+        <div class="ac-text">${acSelBox(a)}<span class="ac-id">#${a.taskId}</span> <button type="button" class="ac-open" data-ac-open aria-haspopup="dialog">${mtEsc(a.text)}</button>
           ${a.overdue ? `<span class="mt-tag mt-tag-bad">Overdue</span>` : ""}
           ${acChase(a) ? `<span class="mt-tag mt-tag-warn" title="Owned outside PD or without My Tasks, so it's on nobody's My Day">not on My Day</span>` : ""}
           ${acPriorityTag(a)}</div>
@@ -277,13 +304,7 @@ function acRowHtml(a, showProject) {
       <div class="ac-cell ac-owner"><span class="ac-label">Owner</span>${acOwnerCell(a)}</div>
       <div class="ac-cell ac-due"><span class="ac-label">Due</span>${due}</div>
       <div class="ac-cell ac-status"><span class="ac-label">Status</span>${status}</div>
-      <div class="ac-tools">
-        ${a.canEdit && a.status === "WithOthers" && a.chaseDue ? `<button type="button" class="secondary-btn ac-chase-now" data-ac-chase="still" title="The chase date has come: record the chase">Chase…</button>` : ""}
-        <span class="pd-hover-tools">
-          ${a.canEdit && a.status !== "Done" ? `<button type="button" class="pd-icon-btn pd-done" data-ac-close title="Mark done" aria-label="Mark done">✓</button>` : ""}
-          <button type="button" class="pd-icon-btn" data-ac-menu aria-haspopup="menu" aria-expanded="false" title="Comment, history, hand off, priority… (or right-click the row)" aria-label="More actions">⋯</button>
-        </span>
-      </div>
+      <div class="ac-tools">${acToolsHtml(a)}</div>
       ${open ? acHistoryHtml(a.taskId) : ""}
     </div>`;
 }
@@ -297,6 +318,14 @@ function acDrawBody() {
   const base = acBase();
   const rows = base.filter(a => acMatches(a, d));
   sum.innerHTML = acSummaryHtml(base, d);
+  acDrawList(list, rows, d);
+  acState.shownIds = [...list.querySelectorAll("[data-ac-task]")].map(r => Number(r.dataset.acTask));
+  acSelSync();
+  acRenderPanel();
+}
+
+function acDrawList(list, rows, d) {
+  if (acState.view === "board") { list.innerHTML = acBoardHtml(rows); return; }
   const groups = acGroups(rows, d);
   const showProject = acState.f.group !== "project";
   if (!groups.length) {
@@ -414,6 +443,7 @@ async function acRedate(a, dueDate) {
 function acMenu(at, a) {
   const edit = a.canEdit, isOpen = a.status !== "Done";
   return pdMenu(at, [
+    { label: "Open", hint: "click the text", run: () => acOpenPanel(a.taskId) },
     edit && { label: "Comment…", run: () => acAsk(a, "Comment on this action", "e.g. Supplier has confirmed delivery for next week", "Add comment", text => acChange(a.taskId, { do: "comment", text })) },
     { label: acState.open.has(a.taskId) ? "Hide history" : "Show history", run: () => acToggleHistory(a.taskId) },
     a.sourceMeetingId && { label: "Open the meeting", hint: mtUkDate(a.sourceMeetingDate), run: () => acOpenMeeting(a.sourceMeetingId) },
@@ -439,8 +469,9 @@ function acMenu(at, a) {
 
 function acToggleHistory(id) {
   const a = acFind(id);
-  const rowEl = document.querySelector(`#acList [data-ac-task="${id}"]`);
+  const rowEl = document.querySelector(`#acList .ac-row[data-ac-task="${id}"]`);
   if (!a) return;
+  if (!rowEl) { acOpenPanel(id); return; }   // the board has no room for it: the panel shows it
   if (acState.open.has(id)) acState.open.delete(id);
   else { acState.open.add(id); acLoadHistory(id); }
   if (rowEl) rowEl.outerHTML = acRowHtml(a, acState.f.group !== "project");
@@ -458,9 +489,10 @@ async function acLoadHistory(id) {
   } catch (e) {
     acState.history.set(id, [{ text: e.message, userName: "", createdAt: null, isSystem: true }]);
   }
-  const row = document.querySelector(`#acList [data-ac-task="${id}"]`);
+  const row = document.querySelector(`#acList .ac-row[data-ac-task="${id}"]`);
   const a = acFind(id);
   if (row && a && acState.open.has(id)) row.outerHTML = acRowHtml(a, acState.f.group !== "project");
+  if (acState.panelId === id) acRenderPanel(true);
 }
 
 // A small prompt for a comment or a blocked reason
@@ -640,6 +672,323 @@ function acPrint() {
   w.document.close();
 }
 
+// ── Board (Phase 2): one column per status; drag a card to change it ────────
+
+const AC_BOARD = [
+  { key: "ToDo", label: "To do", tone: "slate" }, { key: "InProgress", label: "In progress", tone: "blue" },
+  { key: "Blocked", label: "Blocked", tone: "amber" }, { key: "WithOthers", label: "With others", tone: "violet" },
+  { key: "Done", label: "Done", tone: "green" }
+];
+
+function acCardHtml(a) {
+  const p = a.projectId != null ? acProject(a.projectId) : null;
+  return `
+    <article class="ac-card pd-row-host ${a.overdue ? "ac-card-late" : ""} ${acState.sel.has(a.taskId) ? "pd-selected" : ""} ${acState.panelId === a.taskId ? "pd-row-open" : ""}"
+      data-ac-task="${a.taskId}" data-ac-card ${a.canEdit ? `draggable="true"` : ""}>
+      <div class="ac-card-top">${acSelBox(a)}<span class="ac-id">#${a.taskId}</span>${acPriorityTag(a)}
+        ${a.overdue ? `<span class="mt-tag mt-tag-bad">Overdue</span>` : ""}<span class="ac-card-tools">${acToolsHtml(a, false)}</span></div>
+      <button type="button" class="ac-open ac-card-title" data-ac-open aria-haspopup="dialog">${mtEsc(a.text)}</button>
+      ${a.status === "WithOthers" ? `<div class="ac-with ${a.chaseDue ? "ac-with-due" : ""}">With <b>${mtEsc(a.withName || "someone")}</b>${a.chaseDue ? " · chase due" : ""}</div>` : ""}
+      ${a.canEdit && a.status === "WithOthers" && a.chaseDue ? `<div><button type="button" class="secondary-btn ac-chase-now ac-card-chase" data-ac-chase="still">Chase…</button></div>` : ""}
+      ${a.status === "Blocked" && a.blockedReason ? `<div class="mt-pa-blocked">${mtEsc(a.blockedReason)}</div>` : ""}
+      <div class="ac-card-foot"><span>${mtEsc(p ? p.name : a.projectId == null ? "General" : "")}</span>
+        <span>${mtEsc(a.ownerName)}</span>
+        <span class="${a.overdue ? "ac-late" : ""}">${a.dueDate ? mtUkDate(a.dueDate) : "No date"}</span></div>
+    </article>`;
+}
+
+function acBoardHtml(rows) {
+  const done = acState.f.status === "all" || acState.f.status === "Done";
+  return `<div class="ac-board">${AC_BOARD.map(c => {
+    const cards = rows.filter(a => a.status === c.key).sort(acSort);
+    const hint = c.key === "Done" && !done ? "Drop here to mark done" : c.key === "WithOthers" ? "Drop here to hand off" : "Nothing here.";
+    return `<section class="ac-col md-tone-${c.tone}" data-ac-col="${c.key}">
+      <header class="ac-col-head"><span>${c.label}</span><span class="md-count">${cards.length}</span></header>
+      <div class="ac-col-body">${cards.map(acCardHtml).join("") || `<div class="ac-col-empty">${hint}</div>`}</div>
+    </section>`;
+  }).join("")}</div>`;
+}
+
+// A card dropped on a column: Blocked asks why, With others asks who has it, Done closes it
+function acMoveTo(a, status) {
+  if (a.status === status) return;
+  if (!a.canEdit) { showToast("You can't change this one.", "info"); return; }
+  if (status === "WithOthers") {
+    if (!a.ownerUserId) { showToast("Only an action owned by someone in PD can be handed off.", "info"); return; }
+    acAskHandOff(a);
+    return;
+  }
+  acSetStatus(a, status);
+}
+
+// ── Picking several (Phase 2) ───────────────────────────────────────────────
+
+function acSelToggle(id, shift) {
+  if (shift && acState.selLast != null) {
+    const on = !acState.sel.has(id) || acState.sel.has(acState.selLast);
+    pdRange(acState.shownIds, acState.selLast, id).forEach(x => { if (acFind(x)?.canEdit) on ? acState.sel.add(x) : acState.sel.delete(x); });
+  } else if (acState.sel.has(id)) acState.sel.delete(id);
+  else acState.sel.add(id);
+  acState.selLast = id;
+  acSelSync();
+}
+function acSelClear() {
+  acState.sel.clear();
+  acState.selLast = null;
+  acSelSync();
+}
+function acSelected() {
+  return [...acState.sel].map(acFind).filter(a => a && a.canEdit);
+}
+
+function acSelSync() {
+  const shown = new Set(acState.shownIds);
+  const page = document.getElementById("actionsContent");
+  [...acState.sel].forEach(id => { if (!shown.has(id) || !acFind(id)?.canEdit) acState.sel.delete(id); });
+  document.querySelectorAll("#acList [data-ac-sel]").forEach(b => {
+    const on = acState.sel.has(Number(b.dataset.acSel));
+    b.checked = on;
+    b.closest("[data-ac-task]")?.classList.toggle("pd-selected", on);
+  });
+  const users = (mtState.lookups?.users || []).filter(u => u.hasMyTasks || u.userId === acState.data?.me);
+  pdSelectionBar(page && page.offsetParent !== null ? acState.sel.size : 0, [
+    { label: "Status ▾", run: b => pdMenu(b, AC_STATUS.map(([v, t]) => ({ label: v === "Blocked" ? "Blocked…" : t, run: () => v === "Blocked" ? acAskBulkBlocked() : acBulkStatus(v) }))) },
+    { label: "Priority ▾", run: b => pdMenu(b, ["High", "Normal", "Low"].map(p => ({ label: p, run: () => acBulkField("priority", p) }))) },
+    { label: "Due date ▾", run: b => pdDatePick(b, null, v => acBulkField("dueDate", v)) },
+    { label: "Owner ▾", run: b => pdMenu(b, [{ heading: "Give them to" }, ...users.map(u => ({ label: u.userId === acState.data.me ? `${u.name} (me)` : u.name, run: () => acBulkOwner(u.userId, u.name) }))]) },
+    { label: "✓ Done", run: () => acBulkStatus("Done") }
+  ], acSelClear);
+}
+
+// Run the same kind of change on several actions: items [{ id, body, local }]; undoOf(okIds, was) gives
+// the items that put them back, for the Undo on the toast. Without `local` an item waits for the server.
+function acBulkRun(items, message, undoOf = null) {
+  if (!items.length) { showToast("Nothing to change: those are already like that.", "info"); return; }
+  const byId = new Map(items.map(i => [i.id, i]));
+  const was = new Map();
+  const idx = id => acState.data.actions.findIndex(a => a.taskId === id);
+  const p = pdBulk({
+    ids: items.map(i => i.id),
+    apply: id => {
+      const a = acFind(id), it = byId.get(id);
+      if (!a) return;
+      was.set(id, { ...a });
+      if (it.local) { Object.assign(a, it.local); a.overdue = a.status !== "Done" && !!a.dueDate && a.dueDate < acDates().today; }
+    },
+    revert: id => { const i = idx(id); if (i >= 0 && was.has(id)) acState.data.actions[i] = was.get(id); },
+    save: id => apiRequest(`/api/actions/${id}`, { method: "POST", body: JSON.stringify(byId.get(id).body) }).then(r => {
+      const i = idx(id);
+      if (i >= 0 && r?.action) acState.data.actions[i] = r.action;
+      acState.history.delete(id);
+      return r;
+    }),
+    done: () => acDrawBody(),
+    message,
+    undo: undoOf ? ok => { const back = undoOf(ok, was); if (back.length) acBulkRun(back, n => `Put ${n} back`); } : null
+  });
+  acDrawBody();
+  return p;
+}
+
+const acPlural = n => `${n} action${n === 1 ? "" : "s"}`;
+
+// Undo puts each status back, except hand-offs (only a hand-off sets that)
+function acBulkStatus(status, text = null) {
+  const list = acSelected().filter(a => a.status !== status);
+  const now = new Date().toISOString().slice(0, 19);
+  const item = (a, s, t) => s === "Done"
+    ? { id: a.taskId, body: { do: "close" }, local: { status: "Done", completedAt: now } }
+    : { id: a.taskId, body: { do: "status", status: s, text: t }, local: { status: s, blockedReason: s === "Blocked" ? t : null, completedAt: null } };
+  return acBulkRun(list.map(a => item(a, status, text)),
+    n => `${acPlural(n)} ${status === "Done" ? "done" : `now ${(AC_STATUS.find(s => s[0] === status)?.[1] || status).toLowerCase()}`}`,
+    (ok, was) => ok.map(id => was.get(id)).filter(w => w && w.status !== "WithOthers")
+      .map(w => item(w, w.status, w.status === "Blocked" ? w.blockedReason : null)));
+}
+function acAskBulkBlocked() {
+  const n = acSelected().length;
+  const modal = mdModal(`
+    <h3>What are ${n === 1 ? "it" : `these ${n}`} blocked by?</h3>
+    <form class="form-stack" data-ac-ask>
+      <textarea name="text" rows="3" maxlength="2000" required placeholder="e.g. Waiting for the shutdown dates"></textarea>
+      <div class="md-actions"><button type="submit" class="primary-btn">Mark blocked</button><button type="button" class="secondary-btn" data-no>Cancel</button></div>
+    </form>`);
+  modal.querySelector("[data-no]").addEventListener("click", mdCloseModal);
+  modal.querySelector("[data-ac-ask]").addEventListener("submit", ev => {
+    ev.preventDefault();
+    const text = ev.target.elements.text.value.trim();
+    if (!text) return;
+    mdCloseModal();
+    acBulkStatus("Blocked", text);
+  });
+}
+// Priority or due date on every picked open action
+function acBulkField(key, value) {
+  const verb = key === "priority" ? "priority" : "redate";
+  const list = acSelected().filter(a => a.status !== "Done" && (key === "priority" ? (a.priority || "Normal") !== value : (a.dueDate || null) !== (value || null)));
+  const item = (id, v) => ({ id, body: key === "priority" ? { do: verb, priority: v } : { do: verb, dueDate: v }, local: { [key]: v } });
+  return acBulkRun(list.map(a => item(a.taskId, value)),
+    n => `${acPlural(n)}: ${key === "priority" ? `${value.toLowerCase()} priority` : value ? `due ${mtUkDate(value)}` : "no due date"}`,
+    (ok, was) => ok.map(id => item(id, was.get(id)?.[key] ?? (key === "priority" ? "Normal" : null))));
+}
+// A new owner for each: waits for the server (someone else is asked to accept it)
+function acBulkOwner(userId, name) {
+  const list = acSelected().filter(a => a.ownerUserId !== userId);
+  return acBulkRun(list.map(a => ({ id: a.taskId, body: { do: "reassign", ownerUserId: userId } })), n => `${acPlural(n)} given to ${name}`);
+}
+
+// ── Side panel (Phase 2) ────────────────────────────────────────────────────
+// Click an action's text to open it on the right: every field to change where it sits, who has it,
+// and its activity (comments and changes) with a box to add a comment. The list stays usable.
+
+function acOpenPanel(id) {
+  const a = acFind(id);
+  if (!a) return;
+  acState.panelId = id;
+  let el = document.getElementById("acPanel");
+  if (!el) {
+    el = document.createElement("aside");
+    el.id = "acPanel";
+    el.className = "pd-panel ac-panel";
+    el.setAttribute("role", "dialog");
+    el.setAttribute("aria-labelledby", "acPanelTitle");
+    el.addEventListener("click", e => {
+      if (e.target.closest("[data-acp-close]")) { acClosePanel(); return; }
+      const full = e.target.closest("[data-acp-full]");
+      if (full) { acOpenInMyWork(Number(full.dataset.acpFull)); return; }
+      acRowClick(e);
+    });
+    el.addEventListener("change", e => acRowChange(e.target));
+    el.addEventListener("submit", async e => {
+      if (!e.target.matches("[data-acp-comment]")) return;
+      e.preventDefault();
+      const box = e.target.elements.text;
+      const text = box.value.trim();
+      if (!text) return;
+      const id = acState.panelId;
+      box.value = "";
+      if (!(await acChange(id, { do: "comment", text }))) {
+        const again = document.querySelector("#acPanel [data-acp-comment] textarea");
+        if (again && !again.value) again.value = text;   // not saved: keep what was typed
+      }
+      acLoadHistory(id);
+    });
+    el.addEventListener("contextmenu", e => {
+      if (e.target.closest("a, input, select, textarea") || String(window.getSelection()).trim()) return;
+      const x = acFind(acState.panelId);
+      if (!x) return;
+      e.preventDefault();
+      acMenu({ x: e.clientX, y: e.clientY }, x);
+    });
+    document.body.appendChild(el);
+  }
+  el.dataset.acTask = id;
+  acRenderPanel(true);
+  document.querySelectorAll("#acList .pd-row-open").forEach(r => r.classList.remove("pd-row-open"));
+  document.querySelectorAll(`#acList [data-ac-task="${id}"]`).forEach(r => r.classList.add("pd-row-open"));
+  if (!acState.history.has(id)) acLoadHistory(id);
+  el.querySelector(".pd-panel-x")?.focus();
+}
+
+function acClosePanel() {
+  const id = acState.panelId;
+  acState.panelId = null;
+  document.getElementById("acPanel")?.remove();
+  document.querySelectorAll("#acList .pd-row-open").forEach(r => r.classList.remove("pd-row-open"));
+  if (id != null) document.querySelector(`#acList [data-ac-task="${id}"] [data-ac-open]`)?.focus();
+}
+
+// Redraw the panel when its action (or history) changed; a comment being typed is kept
+function acRenderPanel(force = false) {
+  const el = document.getElementById("acPanel");
+  if (!el || acState.panelId == null) return;
+  const a = acFind(acState.panelId);
+  if (!a) { acClosePanel(); return; }
+  const hist = acState.history.get(a.taskId);
+  const sig = JSON.stringify(a) + (hist ? hist.length : "-");
+  if (!force && sig === el.dataset.sig) return;
+  el.dataset.sig = sig;
+  const typed = el.querySelector("[data-acp-comment] textarea")?.value || "";
+  const scroll = el.querySelector(".pd-panel-body")?.scrollTop || 0;
+  el.dataset.acTask = a.taskId;
+  el.innerHTML = acPanelHtml(a);
+  const box = el.querySelector("[data-acp-comment] textarea");
+  if (box) box.value = typed;
+  const body = el.querySelector(".pd-panel-body");
+  if (body) body.scrollTop = scroll;
+}
+
+function acPanelHtml(a) {
+  const p = a.projectId != null ? acProject(a.projectId) : null;
+  const hist = acState.history.get(a.taskId);
+  const field = (label, html) => `<div class="ac-pf"><span class="ac-pf-label">${label}</span><div class="ac-pf-value">${html}</div></div>`;
+  const priority = a.canEdit && a.status !== "Done"
+    ? `<select data-acp-priority aria-label="Priority">${["High", "Normal", "Low"].map(x => `<option ${x === (a.priority || "Normal") ? "selected" : ""}>${x}</option>`).join("")}</select>`
+    : `<span class="ac-ro">${mtEsc(a.priority || "Normal")}</span>`;
+  const hours = a.estHours != null || a.loggedHours > 0
+    ? `${a.loggedHours > 0 ? `${mtH(a.loggedHours)} logged` : "None logged"}${a.estHours != null ? ` of ${mtH(a.estHours)} estimated` : ""}${a.estimateState === "Overrunning" ? ` <span class="mt-tag mt-tag-warn">overrunning</span>` : ""}` : "";
+  return `
+    <header class="pd-panel-head">
+      <div class="pd-panel-titles">
+        <div class="ac-panel-where"><span class="ac-id">#${a.taskId}</span> ${mtEsc(p ? p.name : a.projectId == null ? "General / team meetings" : "")}</div>
+        <h3 id="acPanelTitle">${mtEsc(a.text)}</h3>
+        <div class="ac-panel-tags">${a.overdue ? `<span class="mt-tag mt-tag-bad">Overdue</span>` : ""}${acPriorityTag(a)}
+          ${acChase(a) ? `<span class="mt-tag mt-tag-warn" title="Owned outside PD or without My Tasks, so it's on nobody's My Day">not on My Day</span>` : ""}</div>
+      </div>
+      <button type="button" class="pd-panel-x" data-acp-close aria-label="Close (Esc)">×</button>
+    </header>
+    <div class="pd-panel-bar"><div class="ac-cell">${acStatusCell(a)}</div><span class="ac-panel-tools">${acToolsHtml(a)}</span></div>
+    <div class="pd-panel-body">
+      ${a.status === "Blocked" && a.blockedReason ? `<div class="mt-pa-blocked">Blocked: ${mtEsc(a.blockedReason)}</div>` : ""}
+      ${a.status === "WithOthers" ? `<div class="ac-panel-with">
+          <div>With <b>${mtEsc(a.withName || "someone")}</b>${a.handedOffAt ? ` since ${mtUkDate(a.handedOffAt)}` : ""}</div>
+          <div class="${a.chaseDue ? "ac-with-due" : "mt-muted"}">${a.chaseDue ? "Chase due now" : a.nextChaseDate ? `Next chase ${mtUkDate(a.nextChaseDate)}` : "No chase date"}${a.chaseCount ? ` · chased ${a.chaseCount}×` : ""}</div>
+          ${a.canEdit ? `<div class="ac-panel-with-btns"><button type="button" class="secondary-btn" data-ac-chase="still">Chased…</button>
+            <button type="button" class="ac-ghost" data-ac-chase="back">Back with ${mtEsc(a.ownerName)}</button></div>` : ""}
+        </div>` : ""}
+      <div class="ac-pfields">
+        ${field("Owner", `<div class="ac-cell">${acOwnerCell(a)}</div>`)}
+        ${field("Due", `<div class="ac-cell">${acDueCell(a)}</div>`)}
+        ${field("Priority", `<div class="ac-cell">${priority}</div>`)}
+        ${field("From", a.sourceMeetingId
+          ? `<a href="#meetings/${a.sourceMeetingId}" data-ac-meeting="${a.sourceMeetingId}">${mtEsc(a.sourceMeetingTitle)}</a>, ${mtUkDate(a.sourceMeetingDate)}`
+          : `Task added ${mtUkDate(a.sourceMeetingDate)}`)}
+        ${hours ? field("Hours", hours) : ""}
+        ${a.status === "Done" && a.completedAt ? field("Done", mtUkDate(a.completedAt)) : ""}
+      </div>
+      ${a.ownerUserId === acState.data.me ? `<button type="button" class="ac-ghost ac-full" data-acp-full="${a.taskId}">Open the whole task in My Work →</button>` : ""}
+      <h4 class="ac-panel-h">Activity</h4>
+      ${a.canEdit ? `<form class="ac-panel-comment" data-acp-comment>
+          <textarea name="text" rows="2" maxlength="2000" placeholder="Add a comment… e.g. Supplier confirmed delivery for next week"></textarea>
+          <button type="submit" class="secondary-btn">Add comment</button></form>` : ""}
+      ${!hist ? `<div class="mt-muted">Loading…</div>` : !hist.length ? `<div class="mt-muted">Nothing recorded yet.</div>`
+        : `<ol class="ac-activity">${[...hist].reverse().map(h => `
+          <li class="${h.isSystem ? "ac-h-system" : ""}"><span class="ac-h-when">${mtStamp(h.createdAt)} · ${mtEsc(h.userName)}</span>
+            <span>${mtEsc(h.text)}</span></li>`).join("")}</ol>`}
+    </div>`;
+}
+
+// Your own task: open it in My Work's panel for notes, time, files and the rest
+function acOpenInMyWork(id) {
+  acClosePanel();
+  if (typeof mdState !== "undefined") { mdState.openId = id; mdState.tab = "details"; mdState.detail = null; mdState.panelDirty = false; }
+  history.replaceState(null, "", "#myDay");
+  navigateTo("myDay");
+}
+
+// Esc closes the panel, then clears the picks; leaving the page does both
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape" || document.getElementById("mdModal") || document.getElementById("pdMenu")) return;
+  if (!document.getElementById("actionsContent")?.offsetParent) return;
+  if (acState.panelId != null) acClosePanel();
+  else if (acState.sel.size) acSelClear();
+});
+document.addEventListener("pd:page", e => {
+  if (e.detail === "actions") return;
+  if (acState.panelId != null) acClosePanel();
+  acState.sel.clear();
+  acState.selLast = null;
+});
+
 // ── Events ──────────────────────────────────────────────────────────────────
 
 function acBind(host) {
@@ -663,24 +1012,7 @@ function acBind(host) {
       if (k === "closed") acDraw(); else acDrawBody();
       return;
     }
-    const rowEl = el.closest("[data-ac-task]");
-    if (!rowEl) return;
-    const id = Number(rowEl.dataset.acTask);
-    const a = acFind(id);
-    if (el.matches("[data-ac-status]")) {
-      if (el.value === "WithOthers") { acAskHandOff(a); acDrawBody(); }
-      else acSetStatus(a, el.value);
-    } else if (el.matches("[data-ac-due]")) {
-      acRedate(a, el.value || null);
-    } else if (el.matches("[data-ac-owner]")) {
-      const box = rowEl.querySelector("[data-ac-external]");
-      box.classList.toggle("hidden", el.value !== "ext");
-      if (el.value === "ext") box.focus();
-      // A new owner waits for the server: its message says what happens next (they accept it, or it's on nobody's My Day)
-      else if (el.value) await acChange(id, { do: "reassign", ownerUserId: Number(el.value) });
-    } else if (el.matches("[data-ac-external]") && el.value.trim()) {
-      await acChange(id, { do: "reassign", externalOwnerName: el.value });
-    }
+    await acRowChange(el);
   };
 
   host.onclick = e => {
@@ -706,6 +1038,13 @@ function acBind(host) {
       acDraw();
       return;
     }
+    const view = t.closest("[data-ac-view]");
+    if (view) {
+      acState.view = view.dataset.acView;
+      try { localStorage.setItem(AC_VIEW_KEY, acState.view); } catch { /* not kept */ }
+      acDraw();
+      return;
+    }
     if (t.closest("[data-ac-print]")) { acPrint(); return; }
     const add = t.closest("[data-ac-add]");
     if (add) { acAddAction(add.dataset.acAdd ? Number(add.dataset.acAdd) : null); return; }
@@ -716,27 +1055,10 @@ function acBind(host) {
       acDrawBody();
       return;
     }
-    const meeting = t.closest("[data-ac-meeting]");
-    if (meeting) {
-      e.preventDefault();
-      acOpenMeeting(meeting.dataset.acMeeting);
-      return;
-    }
-    const rowEl = t.closest("[data-ac-task]");
-    if (!rowEl) return;
-    const id = Number(rowEl.dataset.acTask);
-    const a = acFind(id);
-    if (!a) return;
-    if (t.closest("[data-ac-menu]")) acMenu(t.closest("[data-ac-menu]"), a);
-    else if (t.closest("[data-ac-prio]")) {
-      const at = t.closest("[data-ac-prio]");
-      pdMenu(at, [{ heading: "Priority" }, ...["High", "Normal", "Low"].map(p => ({ label: p, checked: (a.priority || "Normal") === p, run: () => acSetPriority(a, p) }))]);
-    }
-    else if (t.closest("[data-ac-chase]")) acAskChase(a, t.closest("[data-ac-chase]").dataset.acChase);
-    else if (t.closest("[data-ac-close]")) acClose(a);
+    acRowClick(e);
   };
 
-  // Right-click a row: the same menu as ⋯ (not on its boxes or links, or with text selected)
+  // Right-click a row or card: the same menu as ⋯ (not on its boxes or links, or with text selected)
   host.oncontextmenu = e => {
     const rowEl = e.target.closest("[data-ac-task]");
     if (!rowEl || e.target.closest("a, input, select, textarea") || String(window.getSelection()).trim()) return;
@@ -745,6 +1067,99 @@ function acBind(host) {
     e.preventDefault();
     acMenu({ x: e.clientX, y: e.clientY }, a);
   };
+
+  // Board: drag a card to another column to change its status
+  const cardType = "text/x-pd-action";
+  host.ondragstart = e => {
+    const card = e.target.closest?.("[data-ac-card]");
+    if (!card) return;
+    e.dataTransfer.setData(cardType, card.dataset.acTask);
+    e.dataTransfer.effectAllowed = "move";
+    card.classList.add("ac-dragging");
+  };
+  host.ondragend = e => {
+    e.target.closest?.("[data-ac-card]")?.classList.remove("ac-dragging");
+    host.querySelectorAll(".ac-col-over").forEach(c => c.classList.remove("ac-col-over"));
+  };
+  host.ondragover = e => {
+    const col = e.target.closest?.("[data-ac-col]");
+    if (!col || ![...e.dataTransfer.types].includes(cardType)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    host.querySelectorAll(".ac-col-over").forEach(c => c !== col && c.classList.remove("ac-col-over"));
+    col.classList.add("ac-col-over");
+  };
+  host.ondrop = e => {
+    const col = e.target.closest?.("[data-ac-col]");
+    const id = Number(e.dataTransfer?.getData(cardType));
+    if (!col || !id) return;
+    e.preventDefault();
+    col.classList.remove("ac-col-over");
+    const a = acFind(id);
+    if (a) acMoveTo(a, col.dataset.acCol);
+  };
+
+  // Picking: the tick box (Shift for a run), or Ctrl-, Cmd- or Shift-click on a plain part of a row
+  host.addEventListener("click", e => {
+    const box = e.target.closest?.("[data-ac-sel]");
+    if (box) { e.stopPropagation(); acSelToggle(Number(box.dataset.acSel), e.shiftKey); return; }
+    if (!(e.ctrlKey || e.metaKey || e.shiftKey)) return;
+    const row = e.target.closest?.("#acList [data-ac-task]");
+    if (!row || e.target.closest("button, a, input, select, textarea, label")) return;
+    const id = Number(row.dataset.acTask);
+    if (!acFind(id)?.canEdit) return;
+    e.preventDefault();
+    window.getSelection()?.removeAllRanges();
+    acSelToggle(id, e.shiftKey);
+  }, true);
+}
+
+// A change to an owner, due date or status box, in a row or in the side panel
+async function acRowChange(el) {
+    const rowEl = el.closest("[data-ac-task]");
+    if (!rowEl) return;
+    const id = Number(rowEl.dataset.acTask);
+    const a = acFind(id);
+    if (!a) return;
+    if (el.matches("[data-acp-priority]")) { acSetPriority(a, el.value); return; }
+    if (el.matches("[data-ac-status]")) {
+      if (el.value === "WithOthers") { acAskHandOff(a); acDrawBody(); }
+      else acSetStatus(a, el.value);
+    } else if (el.matches("[data-ac-due]")) {
+      acRedate(a, el.value || null);
+    } else if (el.matches("[data-ac-owner]")) {
+      const box = rowEl.querySelector("[data-ac-external]");
+      box.classList.toggle("hidden", el.value !== "ext");
+      if (el.value === "ext") box.focus();
+      // A new owner waits for the server: its message says what happens next (they accept it, or it's on nobody's My Day)
+      else if (el.value) await acChange(id, { do: "reassign", ownerUserId: Number(el.value) });
+    } else if (el.matches("[data-ac-external]") && el.value.trim()) {
+      await acChange(id, { do: "reassign", externalOwnerName: el.value });
+    }
+}
+
+// A click on a row, a board card or the side panel: open it, its menus, chase, done
+function acRowClick(e) {
+  const t = e.target;
+  const meeting = t.closest("[data-ac-meeting]");
+  if (meeting) {
+    e.preventDefault();
+    acOpenMeeting(meeting.dataset.acMeeting);
+    return;
+  }
+  const rowEl = t.closest("[data-ac-task]");
+  if (!rowEl) return;
+  const id = Number(rowEl.dataset.acTask);
+  const a = acFind(id);
+  if (!a) return;
+  if (t.closest("[data-ac-open]")) acOpenPanel(id);
+  else if (t.closest("[data-ac-menu]")) acMenu(t.closest("[data-ac-menu]"), a);
+  else if (t.closest("[data-ac-prio]")) {
+    const at = t.closest("[data-ac-prio]");
+    pdMenu(at, [{ heading: "Priority" }, ...["High", "Normal", "Low"].map(p => ({ label: p, checked: (a.priority || "Normal") === p, run: () => acSetPriority(a, p) }))]);
+  }
+  else if (t.closest("[data-ac-chase]")) acAskChase(a, t.closest("[data-ac-chase]").dataset.acChase);
+  else if (t.closest("[data-ac-close]")) acClose(a);
 }
 
 const actionsModule = {

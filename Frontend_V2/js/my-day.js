@@ -299,6 +299,11 @@ function mdFindTask(id) {
 // and puts itself back if the save fails. After a good save the list quietly reloads, so sections,
 // chips and the planner catch up with what the server worked out.
 
+// A task on the list, or the one open in the panel (it may be on someone else's list)
+function mdAnyTask(id) {
+  return mdFindTask(id) || (mdState.detail?.task?.id === id ? mdState.detail.task : null);
+}
+
 function mdTodayYmd() { return mdState.data?.today || mdYmd(new Date()); }
 function mdNowUtc() { return new Date().toISOString().slice(0, 19); }   // read back by mdUtc
 
@@ -336,20 +341,28 @@ function mdPut(t) {
 }
 
 // Change a task on screen now; returns what it was, to put back
-function mdLocal(id, changes) {
+function mdLocal(id, changes, render = true) {
+  const dt = mdState.detail?.task?.id === id ? mdState.detail.task : null;   // open in the panel
   const t = mdTake(id);
-  if (!t) return null;
-  const was = { ...t };
-  Object.assign(t, changes);
-  mdPut(t);
-  mdRender();
-  pdFlash(document.querySelector(`[data-md-row="${id}"], [data-md-card="${id}"]`));
+  if (!t && !dt) return null;
+  const was = { fields: { ...(t || dt) }, onList: !!t };
+  if (t) { Object.assign(t, changes); mdPut(t); }
+  if (dt && dt !== t) Object.assign(dt, changes);
+  if (render) mdDrawChanged([id]);
   return was;
 }
-function mdRestore(id, was) {
+function mdRestore(id, was, render = true) {
   if (!was) return;
-  mdPut(Object.assign(mdTake(id) || {}, was));
+  if (was.onList) mdPut(Object.assign(mdTake(id) || {}, was.fields));
+  const dt = mdState.detail?.task;
+  if (dt?.id === id) Object.assign(dt, was.fields);
+  if (render) mdDrawChanged([id]);
+}
+// Redraw the list (and the panel if it shows one of these) and flash what changed
+function mdDrawChanged(ids) {
   mdRender();
+  if (ids.includes(mdState.openId)) mdShowTask();
+  ids.forEach(id => pdFlash(document.querySelector(`[data-md-row="${id}"], [data-md-card="${id}"], [data-md-tr="${id}"]`)));
 }
 
 // One quiet reload after a burst of saves
@@ -422,14 +435,14 @@ function mdTaskMenu(at, t) {
 
 // The status picked from a pill or menu: Blocked asks why first, Done also offers to log the hours
 function mdChooseStatus(id, status) {
-  const t = mdFindTask(id);
+  const t = mdAnyTask(id);
   if (t && t.status === status) return;
   if (status === "Blocked") mdAskBlocked(id);
   else mdSetStatus(id, status);
 }
 
 function mdSetPriority(id, priority) {
-  const t = mdFindTask(id);
+  const t = mdAnyTask(id);
   if (!t || (t.priority || "Normal") === priority) return;
   mdPatch(id, { priority });
 }
@@ -453,7 +466,12 @@ function mdCancelTask(id) {
 function mdRename(id) {
   const t = mdFindTask(id);
   const btn = document.querySelector(`[data-md-row="${id}"] [data-md-open], [data-md-card="${id}"] [data-md-open], tr [data-md-open="${id}"]`);
-  if (!t || !btn) return;
+  if (!btn) {   // open in the panel: its title box
+    const input = document.querySelector("#mdTaskModal form[data-md-edit] input[name=title]");
+    if (input) { mdState.tab = "details"; input.focus(); input.select(); }
+    return;
+  }
+  if (!t) return;
   const box = document.createElement("div");
   box.className = "md-inline-edit";
   box.innerHTML = `<input class="pd-inline-input" maxlength="200" aria-label="Task title" /><div class="pd-inline-error" hidden></div>`;
@@ -485,6 +503,135 @@ function mdRename(id) {
     else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); finish(false); }
   });
   input.addEventListener("blur", () => finish(true));
+}
+
+// ── Picking several (Phase 2) ────────────────────────────────────────────────
+// Tick boxes show on hover (always, once something is picked); Ctrl-click a task picks it, Shift-click
+// picks a run. A bar at the bottom changes them all at once, with Undo; Esc clears the picks.
+
+mdState.sel = new Set();
+mdState.selLast = null;
+
+function mdSelBox(t) {
+  if (!t.canEdit || t.status === "Cancelled") return "";
+  return `<input type="checkbox" class="pd-sel" data-md-sel="${t.id}" ${mdState.sel.has(t.id) ? "checked" : ""} aria-label="Pick “${mdEsc(t.title)}”" />`;
+}
+// The ids in the order they're on screen
+function mdSelOrder() {
+  return [...document.querySelectorAll("#myDayLists [data-md-sel]")].map(b => Number(b.dataset.mdSel));
+}
+function mdSelToggle(id, shift) {
+  if (shift && mdState.selLast != null) {
+    const on = !mdState.sel.has(id) || mdState.sel.has(mdState.selLast);
+    pdRange(mdSelOrder(), mdState.selLast, id).forEach(x => on ? mdState.sel.add(x) : mdState.sel.delete(x));
+  } else if (mdState.sel.has(id)) mdState.sel.delete(id);
+  else mdState.sel.add(id);
+  mdState.selLast = id;
+  mdSelSync();
+}
+function mdSelClear() {
+  mdState.sel.clear();
+  mdState.selLast = null;
+  mdSelSync();
+}
+function mdSelTasks() {
+  return [...mdState.sel].map(id => mdFindTask(id)).filter(t => t && t.canEdit);
+}
+
+// Ticks, highlights and the bar, without redrawing the list
+function mdSelSync() {
+  const shown = mdState.view === "mine" && document.getElementById("myDayLists")?.offsetParent !== null;
+  [...mdState.sel].forEach(id => { const t = mdFindTask(id); if (!t || !t.canEdit) mdState.sel.delete(id); });
+  document.querySelectorAll("#myDayLists [data-md-sel]").forEach(b => {
+    const on = mdState.sel.has(Number(b.dataset.mdSel));
+    b.checked = on;
+    b.closest("[data-md-row], [data-md-card], [data-md-tr]")?.classList.toggle("pd-selected", on);
+  });
+  const n = shown ? mdState.sel.size : 0;
+  pdSelectionBar(n, [
+    { label: "Status ▾", run: b => pdMenu(b, [
+      ...MD_STATUSES.map(s => ({ label: s.key === "Blocked" ? "Blocked…" : s.label, run: () => s.key === "Blocked" ? mdAskBlocked(mdSelTasks().map(t => t.id)) : mdBulkStatus(s.key) }))
+    ], { label: "Status for the picked tasks" }) },
+    { label: "Priority ▾", run: b => pdMenu(b, MD_PRIORITIES.map(([v, label]) => ({ label, run: () => mdBulkPatch({ priority: v }, `priority ${label.toLowerCase()}`) }))) },
+    { label: "Due date ▾", run: b => pdDatePick(b, null, v => mdBulkPatch({ dueDate: v }, v ? `due ${mdShortDay(v)}` : "no due date")) },
+    { label: "✓ Done", run: () => mdBulkStatus("Done") },
+    { label: "Cancel", danger: true, run: () => mdBulkCancel() }
+  ], mdSelClear);
+}
+
+// Run the same kind of change on several: items [{ id, local, req }]. undoOf(okIds, was) gives the items
+// that put them back, for the Undo on the toast.
+function mdBulkRun(items, message, undoOf = null) {
+  const byId = new Map(items.map(i => [i.id, i]));
+  const ids = items.map(i => i.id);
+  const was = new Map();
+  if (!ids.length) { showToast("Nothing to change: those are already like that.", "info"); return; }
+  const p = pdBulk({
+    ids,
+    apply: id => was.set(id, mdLocal(id, byId.get(id).local, false)),
+    revert: id => mdRestore(id, was.get(id), false),
+    save: id => byId.get(id).req(),
+    done: ok => { mdDrawChanged(ids); mdSelSync(); if (ok.length) mdQuietRefresh(); },
+    message,
+    undo: undoOf ? ok => { const back = undoOf(ok, was); if (back.length) mdBulkRun(back, n => `Put ${n} back`); } : null
+  });
+  mdDrawChanged(ids);
+  return p;
+}
+
+const mdStatusReq = (id, status, reason = null) => () =>
+  apiRequest(`/api/tasks/${id}/status`, { method: "POST", body: JSON.stringify({ status, reason }) });
+
+// A status for every picked task (or `ids`); a task with others leaves the hand-off. Undo puts each
+// back, except hand-offs (only a hand-off sets that) and repeating tasks marked done (the next copy's made).
+function mdBulkStatus(status, reason = null, ids = null) {
+  const tasks = (ids ? ids.map(mdFindTask).filter(Boolean) : mdSelTasks()).filter(t => t.status !== status);
+  if (status === "Done" && !ids) mdSelClear();   // finished ones fold away under Done
+  const label = MD_STATUSES.find(s => s.key === status)?.label.toLowerCase() || status;
+  const now = mdNowUtc();
+  return mdBulkRun(tasks.map(t => ({
+    id: t.id,
+    local: { status, blockedReason: status === "Blocked" ? reason : null, completedAt: status === "Done" ? now : null },
+    req: mdStatusReq(t.id, status, reason)
+  })), n => `${n} task${n === 1 ? "" : "s"} ${status === "Done" ? "done" : `now ${label}`}`, (ok, was) => ok
+    .map(id => ({ id, f: was.get(id)?.fields }))
+    .filter(x => x.f && x.f.status !== "WithOthers" && !(status === "Done" && x.f.repeat))
+    .map(({ id, f }) => ({ id, local: { status: f.status, blockedReason: f.blockedReason, completedAt: f.completedAt },
+      req: mdStatusReq(id, f.status, f.status === "Blocked" ? f.blockedReason : null) })));
+}
+
+// One field for every picked open task: { priority } or { dueDate }
+function mdBulkPatch(change, what) {
+  const [key] = Object.keys(change);
+  const tasks = mdSelTasks().filter(t => t.status !== "Done" && (t[key] || null) !== (change[key] || null)
+    && !(key === "priority" && (t.priority || "Normal") === change.priority));
+  const patch = (id, body) => () => apiRequest(`/api/tasks/${id}`, { method: "PATCH", body: JSON.stringify(body) });
+  return mdBulkRun(tasks.map(t => ({ id: t.id, local: change, req: patch(t.id, change) })),
+    n => `${n} task${n === 1 ? "" : "s"}: ${what}`,
+    (ok, was) => ok.map(id => { const back = { [key]: was.get(id)?.fields[key] ?? null }; return { id, local: back, req: patch(id, back) }; }));
+}
+
+// Cancel the picked open tasks: gone at once, Undo for 5 s, then saved
+function mdBulkCancel() {
+  const tasks = mdSelTasks().filter(t => t.status !== "Done");
+  if (!tasks.length) return;
+  mdSelClear();
+  const n = tasks.length;
+  pdUndoable({
+    message: `Cancelled ${n} task${n === 1 ? "" : "s"}`,
+    apply: () => { tasks.forEach(t => mdTake(t.id)); mdRender(); },
+    revert: () => { tasks.forEach(t => { if (!mdFindTask(t.id)) mdPut(t); }); mdRender(); },
+    commit: async () => {
+      const r = await Promise.allSettled(tasks.map(t => mdStatusReq(t.id, "Cancelled")()));
+      const bad = tasks.filter((_, i) => r[i].status === "rejected");
+      if (bad.length) {
+        bad.forEach(t => { if (!mdFindTask(t.id)) mdPut(t); });
+        mdRender();
+        showToast(`Couldn't cancel ${bad.length} of ${n}: ${r.find(x => x.status === "rejected").reason.message}`, "error");
+      }
+    },
+    done: () => mdQuietRefresh()
+  });
 }
 
 function mdProjectOptions(selected) {
@@ -665,6 +812,7 @@ function mdRow(t) {
 
   return `
     <div class="md-row pd-row-host ${t.overdue ? "md-row-overdue" : ""} ${answer ? "md-row-ask" : ""} md-row-${t.status}" data-md-row="${t.id}">
+      ${mdSelBox(t)}
       <div class="md-row-main">
         <button type="button" class="md-title" data-md-open="${t.id}" aria-haspopup="dialog">${mdEsc(t.title)}</button>
         <div class="md-meta">${mdPriorityChip(t)}${project}${due}${hours}${mdRepeatChip(t)}${t.sourceLabel === "repeats" ? "" : source}${pushed}${comments}</div>
@@ -782,7 +930,7 @@ function mdCard(t) {
   return `
     <article class="md-card pd-row-host md-card-${t.status} ${t.overdue ? "md-card-overdue" : ""} ${t.awaitingAnswer && mine ? "md-card-ask" : ""}"
       data-md-card="${t.id}" ${t.canEdit ? `draggable="true"` : ""}>
-      <div class="md-card-tools">${mdTools(t)}</div>
+      <div class="md-card-tools">${mdSelBox(t)}${mdTools(t)}</div>
       <div class="md-card-tags">${mdPriorityChip(t)}${where}${mdRepeatChip(t)}${t.accepted === false && isOpen ? `<span class="md-chip md-chip-pushed">Pushed back</span>` : ""}</div>
       <button type="button" class="md-card-title" data-md-open="${t.id}" aria-haspopup="dialog">${mdEsc(t.title)}</button>
       ${mdWithLine(t)}${mdChaseNow(t) ? `<div>${mdChaseNow(t)}</div>` : ""}
@@ -837,7 +985,7 @@ function mdTable(tasks, th) {
     <thead><tr>${th("title", "Task")}${th("for", "For")}${th("due", "Due")}${th("", "Status")}${th("est", "Hours")}${th("", "From")}<th><span class="sr-only">Actions</span></th></tr></thead>
     <tbody>${tasks.map(t => `
       <tr class="pd-row-host ${t.overdue ? "md-tr-overdue" : ""} md-tr-${t.status}" data-md-tr="${t.id}">
-        <td>${mdPriorityChip(t)}<button type="button" class="md-title" data-md-open="${t.id}" aria-haspopup="dialog">${mdEsc(t.title)}</button>
+        <td>${mdSelBox(t)}${mdPriorityChip(t)}<button type="button" class="md-title" data-md-open="${t.id}" aria-haspopup="dialog">${mdEsc(t.title)}</button>
           ${t.status === "Blocked" && t.blockedReason ? `<div class="md-blocked-reason">Blocked: ${mdEsc(t.blockedReason)}</div>` : ""}${mdWithLine(t)}</td>
         <td>${mdEsc(mdForText(t)) || `<span class="md-muted">–</span>`}</td>
         <td class="${t.overdue ? "md-over" : ""}">${mdDueBtn(t, "md-td-due", t.dueDate ? `${t.overdue ? "Overdue · " : ""}${mdDueText(t)}` : `<span class="md-muted">No date</span>`)}</td>
@@ -875,6 +1023,7 @@ function mdRender() {
     toolbar.innerHTML = "";
     document.getElementById("myDaySummary").innerHTML = "";
     host.innerHTML = mdState.view === "assigned" && mdIsManager() ? mdAssignedHtml() : mdRepeatsHtml();
+    mdSelSync();
     return;
   }
 
@@ -914,6 +1063,8 @@ function mdRender() {
     : mdState.layout.view === "list" ? mdListHtml(mdGroups(tasks, mdState.layout.group))
     : mdBoardHtml(mdGroups(tasks, mdState.layout.group)))
     + (q && !tasks.length && mdState.layout.view !== "table" ? `<div class="card md-empty-all">Nothing matches “${mdEsc(mdState.layout.search)}”.</div>` : "");
+  if (mdState.openId) document.querySelectorAll(`[data-md-row="${mdState.openId}"], [data-md-card="${mdState.openId}"], [data-md-tr="${mdState.openId}"]`).forEach(r => r.classList.add("pd-row-open"));
+  mdSelSync();
 }
 
 // Dropping a card on a column: progress changes status, project moves it, due date sets Today or No date
@@ -1043,7 +1194,7 @@ function mdSize(bytes) {
 
 const MD_TABS = [
   { key: "details",  label: () => "Details" },
-  { key: "comments", label: d => `Comments${d.comments.filter(c => !c.isSystem).length ? ` (${d.comments.filter(c => !c.isSystem).length})` : ""}` },
+  { key: "comments", label: d => `Activity${d.comments.filter(c => !c.isSystem).length ? ` (${d.comments.filter(c => !c.isSystem).length})` : ""}` },
   { key: "time",     label: d => `Time (${mdHours(d.task.loggedHours)})` },
   { key: "files",    label: d => `Files (${d.files?.length || 0})`, show: d => d.task.emailFrom || d.files?.length }
 ];
@@ -1066,14 +1217,10 @@ function mdTaskHtml() {
     : t.meetingId && hasFeature("Meetings")
       ? `<a class="md-chip md-chip-source" href="#meetings/${t.meetingId}" data-md-close>${mdEsc(t.sourceLabel)}</a>`
       : `<span class="md-chip md-chip-source">${mdEsc(t.sourceLabel)}</span>`;
-  const statusBtns = t.status === "WithOthers" && t.canEdit ? mdChaseBtns(t)
-    : isOpen && t.canEdit
-    ? `<div class="md-status-btns" role="group" aria-label="Status">${MD_STATUSES.map(s =>
-        `<button type="button" class="md-status-btn ${t.status === s.key ? "active md-s-" + s.key : ""}" data-md-status="${s.key}" data-id="${t.id}">${s.label}</button>`).join("")}
-        <button type="button" class="md-status-btn" data-md-handoff="${t.id}" title="Someone else is doing it; you chase it">Hand off…</button></div>`
-    : isOpen ? ""
-    : `<div class="md-status-btns"><span class="md-done-when">${t.status === "Done" ? `Done ${t.completedAt ? mdWhen(t.completedAt) : ""}` : "Cancelled"}</span>
-        ${t.canEdit ? `<button type="button" class="md-status-btn" data-md-status="ToDo" data-id="${t.id}">Reopen</button>` : ""}</div>`;
+  // The status pill (click to change), a chase that's due, and ⋯ for everything else; a finished task says when
+  const statusBtns = `${mdChaseNow(t)}${isOpen ? mdPill(t)
+      : `<span class="md-done-when">${t.status === "Done" ? `Done ${t.completedAt ? mdWhen(t.completedAt) : ""}` : "Cancelled"}</span>`}
+    <span class="md-tm-tools">${mdTools(t)}</span>`;
 
   const assignBox = t.assignedById && t.assignedById !== t.assigneeId ? `<div class="md-assign-box">
       Given to ${mdEsc(t.assigneeName || "")} by ${mdEsc(t.assignedByName || "")}:
@@ -1104,8 +1251,6 @@ function mdTaskHtml() {
         : t.workType ? `<div class="md-wide md-muted">Hours logged on this task go on your timesheet as ${mdEsc(t.workType)}.</div>` : ""}
       ${t.canEdit ? `<div class="md-wide md-actions">
         <button type="submit" class="primary-btn">Save changes</button>
-        ${isOpen ? `<button type="button" class="secondary-btn" data-md-cancel="${t.id}">Cancel task</button>` : ""}
-        ${isOpen && mine && hasFeature("Planner") ? `<button type="button" class="secondary-btn" data-md-planit="${t.id}" title="Open the week with this task picked">Plan it</button>` : ""}
       </div>` : ""}
     </form>
     <div class="md-muted md-created">Added ${mdWhen(t.createdAt)}${t.createdByName ? ` by ${mdEsc(t.createdByName)}` : ""}.</div>`;
@@ -1170,33 +1315,65 @@ function mdTaskHtml() {
     </div>`;
 }
 
-// The popup sits inside the My Day page, so the page's own click / submit / change handlers drive it
-function mdShowTask() {
+// The task opens in a side panel over the list (the list stays usable: click another title to switch,
+// Esc or × to close). It sits inside the My Work page, so the page's own click / submit / change
+// handlers drive it. A background reload doesn't redraw it while you're part-way through editing.
+function mdShowTask(force = false) {
   let el = document.getElementById("mdTaskModal");
   if (!mdState.openId) { el?.remove(); return; }
+  const host = document.getElementById("myDayContent");
+  if (!host) return;
   if (!el) {
-    el = document.createElement("div");
+    el = document.createElement("aside");
     el.id = "mdTaskModal";
-    el.className = "md-modal-backdrop md-task-backdrop";
-    el.innerHTML = `<div class="md-modal md-task-modal" role="dialog" aria-modal="true" aria-labelledby="mdTaskTitle"></div>`;
-    document.getElementById("myDayContent").appendChild(el);
+    el.className = "pd-panel md-task-panel";
+    el.setAttribute("role", "dialog");
+    el.setAttribute("aria-labelledby", "mdTaskTitle");
+    el.innerHTML = `<div class="md-task-modal"></div>`;
+    el.addEventListener("input", e => { if (e.target.closest("form[data-md-edit]")) mdState.panelDirty = true; });
+    host.appendChild(el);
+  } else if (mdState.panelDirty && !force && mdState.detail?.task?.id === Number(el.dataset.taskId)) {
+    return;   // keep what's being typed; Save or reopening redraws it
   }
-  el.querySelector(".md-task-modal").innerHTML = mdTaskHtml();
+  el.dataset.taskId = mdState.openId;
+  const box = el.querySelector(".md-task-modal");
+  const scroll = box.querySelector(".md-tm-body")?.scrollTop || 0;
+  box.innerHTML = mdTaskHtml();
+  const body = box.querySelector(".md-tm-body");
+  if (body && mdState.detail?.task?.id === mdState.openId) body.scrollTop = scroll;
+  document.querySelectorAll("[data-md-row].pd-row-open, [data-md-card].pd-row-open, [data-md-tr].pd-row-open").forEach(r => r.classList.remove("pd-row-open"));
+  document.querySelectorAll(`[data-md-row="${mdState.openId}"], [data-md-card="${mdState.openId}"], [data-md-tr="${mdState.openId}"]`).forEach(r => r.classList.add("pd-row-open"));
+}
+
+// Leaving a task with unsaved edits in the panel saves them (the same as Save changes). False when
+// they can't be saved as they are: the browser points at the field and the panel stays.
+function mdSavePanelIfDirty() {
+  if (!mdState.panelDirty) return true;
+  const form = document.querySelector("#mdTaskModal form[data-md-edit]");
+  if (!form) return true;
+  if (!form.reportValidity()) return false;
+  form.requestSubmit();
+  return true;
 }
 
 async function mdOpenTask(id) {
+  const switching = mdState.openId !== id;
+  if (switching && mdState.openId && !mdSavePanelIfDirty()) return;
   mdState.openId = id;
-  mdState.detail = null;
-  mdState.tab = "details";
-  mdShowTask();
-  await mdLoadDetail(id);
-  document.querySelector("#mdTaskModal .md-tm-x")?.focus();
+  if (switching) { mdState.detail = null; mdState.tab = "details"; mdState.panelDirty = false; }
+  mdShowTask(true);
+  await mdLoadDetail(id, true);
+  if (switching) document.querySelector("#mdTaskModal .md-tm-x")?.focus();
 }
 
 function mdCloseTask() {
+  const id = mdState.openId;
   mdState.openId = null;
   mdState.detail = null;
+  mdState.panelDirty = false;
   document.getElementById("mdTaskModal")?.remove();
+  document.querySelectorAll(".pd-row-open").forEach(r => r.classList.remove("pd-row-open"));
+  document.querySelector(`[data-md-row="${id}"] [data-md-open], [data-md-card="${id}"] [data-md-open], [data-md-tr="${id}"] [data-md-open]`)?.focus();
 }
 
 // ── Modal (blocked reason, log hours) ────────────────────────────────────────
@@ -1217,9 +1394,10 @@ function mdCloseModal() {
   document.getElementById("mdModal")?.remove();
 }
 
+// id: one task, or an array of ids when several are picked
 function mdAskBlocked(id) {
   const m = mdModal(`
-    <h3>What's it blocked by?</h3>
+    <h3>What's ${Array.isArray(id) ? `${id.length} tasks` : "it"} blocked by?</h3>
     <form id="mdBlockedForm" class="form-stack">
       <label>Reason<textarea name="reason" rows="3" maxlength="500" required placeholder="e.g. Waiting for parts from the supplier"></textarea></label>
       <div class="md-actions"><button type="submit" class="primary-btn">Mark blocked</button><button type="button" class="secondary-btn" data-md-modal-close>Cancel</button></div>
@@ -1230,7 +1408,8 @@ function mdAskBlocked(id) {
     const reason = e.target.reason.value.trim();
     if (!reason) return;
     mdCloseModal();
-    mdSetStatus(id, "Blocked", reason);
+    if (Array.isArray(id)) mdBulkStatus("Blocked", reason, id);
+    else mdSetStatus(id, "Blocked", reason);
   });
 }
 
@@ -1461,27 +1640,29 @@ async function mdRefresh() {
   }
 }
 
-async function mdLoadDetail(id) {
+async function mdLoadDetail(id, force = false) {
   try {
-    mdState.detail = await apiRequest(`/api/tasks/${id}`);
+    const d = await apiRequest(`/api/tasks/${id}`);
+    if (mdState.openId !== id) return;   // switched to another task meanwhile
+    if (mdState.panelDirty && !force) return;   // keep the edits being typed in the panel
+    mdState.detail = d;
   } catch (e) {
     mdCloseTask();
     showToast(e.message, "error");
     return;
   }
-  if (mdState.openId === id) mdShowTask();
+  if (mdState.openId === id) mdShowTask(force);
 }
 
 // The status changes on screen at once and saves behind it. Done then offers to log the hours, with
 // an Undo on the toast (not for repeating tasks: their next copy is already made).
 async function mdSetStatus(id, status, reason = null) {
-  const t = mdFindTask(id);
+  const t = mdAnyTask(id);
   let was = null;
   const res = await pdSave({
     apply: () => {
       was = mdLocal(id, { status, blockedReason: status === "Blocked" ? reason : null,
         completedAt: status === "Done" ? mdNowUtc() : null });
-      if (mdState.detail?.task?.id === id) { mdState.detail.task.status = status; mdShowTask(); }
     },
     save: () => apiRequest(`/api/tasks/${id}/status`, { method: "POST", body: JSON.stringify({ status, reason }) }),
     revert: () => { mdRestore(id, was); if (mdState.openId === id) mdLoadDetail(id); },
@@ -1489,9 +1670,9 @@ async function mdSetStatus(id, status, reason = null) {
   });
   if (!res) return false;
   if (status === "Done") {
-    const prev = was?.status;
+    const prev = was?.fields.status;
     if (prev && prev !== "WithOthers" && !t?.repeat)
-      showToast("Done", "success", { action: { label: "Undo", run: () => mdSetStatus(id, prev, prev === "Blocked" ? was.blockedReason : null) } });
+      showToast("Done", "success", { action: { label: "Undo", run: () => mdSetStatus(id, prev, prev === "Blocked" ? was.fields.blockedReason : null) } });
     mdAskLogTime(res.task || t, true);
   }
   return true;
@@ -1588,6 +1769,7 @@ function mdBind() {
         if (box && norm(repeat) !== norm(was))
           message = (await apiRequest(`/api/tasks/${id}/repeat`, { method: "PUT", body: JSON.stringify(repeat || { unit: "" }) })).message;
         showToast(message, "success");
+        mdState.panelDirty = false;
       } catch (err) { showToast(err.message, "error"); }
       await mdRefresh();
     }
@@ -1649,13 +1831,17 @@ function mdBind() {
       return;
     }
     if (el.dataset.mdStopRepeat) {
-      const r = mdState.repeats?.find(x => x.id === Number(el.dataset.mdStopRepeat));
-      if (!confirm(`Stop repeating “${r?.title || "this task"}”? Copies already made stay on the list.`)) return;
-      try {
-        showToast((await apiRequest(`/api/tasks/repeats/${el.dataset.mdStopRepeat}/stop`, { method: "POST" })).message, "success");
-        mdState.data = await apiRequest("/api/tasks/my");
-        await mdLoadRepeats();
-      } catch (err) { showToast(err.message, "error"); }
+      // Goes at once with Undo for 5 s; copies already made stay on the list
+      const rid = Number(el.dataset.mdStopRepeat);
+      const before = mdState.repeats ? [...mdState.repeats] : null;
+      const r = before?.find(x => x.id === rid);
+      pdUndoable({
+        message: `Stopped repeating “${r?.title || "this task"}”`,
+        apply: () => { if (mdState.repeats) mdState.repeats = mdState.repeats.filter(x => x.id !== rid); mdRender(); },
+        revert: () => { if (before) mdState.repeats = before; mdRender(); },
+        commit: () => apiRequest(`/api/tasks/repeats/${rid}/stop`, { method: "POST" }),
+        done: async () => { try { mdState.data = await apiRequest("/api/tasks/my"); if (mdState.view === "repeats") await mdLoadRepeats(); } catch { /* next load */ } }
+      });
       return;
     }
     if (el.dataset.mdAccept) {
@@ -1704,13 +1890,13 @@ function mdBind() {
       return;
     }
     if (el.dataset.mdClose !== undefined) {
-      mdCloseTask();
+      if (mdSavePanelIfDirty()) mdCloseTask();
       return;
     }
     if (el.dataset.mdCancel) { mdCancelTask(Number(el.dataset.mdCancel)); return; }
     // The status pill, ⋯, the priority chip and the due date open their menus
     if (el.dataset.mdPill || el.dataset.mdMenu || el.dataset.mdPrio || el.dataset.mdDue) {
-      const t = mdFindTask(Number(el.dataset.mdPill || el.dataset.mdMenu || el.dataset.mdPrio || el.dataset.mdDue));
+      const t = mdAnyTask(Number(el.dataset.mdPill || el.dataset.mdMenu || el.dataset.mdPrio || el.dataset.mdDue));
       if (!t) return;
       if (el.dataset.mdPill) mdStatusMenu(el, t);
       else if (el.dataset.mdMenu) mdTaskMenu(el, t);
@@ -1824,8 +2010,24 @@ function mdBind() {
   document.addEventListener("keydown", e => {
     if (e.key !== "Escape") return;
     if (document.getElementById("mdModal")) mdCloseModal();
-    else if (document.getElementById("mdTaskModal")) mdCloseTask();
+    else if (document.getElementById("mdTaskModal")) { if (mdSavePanelIfDirty()) mdCloseTask(); }
+    else if (mdState.sel.size && page.offsetParent !== null) mdSelClear();
   });
+  document.addEventListener("pd:page", e => { if (e.detail !== "myDay" && mdState.sel.size) { mdState.sel.clear(); mdState.selLast = null; } });
+
+  // Picking: the tick box (Shift for a run), or Ctrl-, ⌘- or Shift-click on a plain part of a task
+  page.addEventListener("click", e => {
+    const box = e.target.closest?.("[data-md-sel]");
+    if (box) { e.stopPropagation(); mdSelToggle(Number(box.dataset.mdSel), e.shiftKey); return; }
+    if (!(e.ctrlKey || e.metaKey || e.shiftKey)) return;
+    const row = e.target.closest?.("#myDayLists [data-md-row], #myDayLists [data-md-card], #myDayLists [data-md-tr]");
+    if (!row || e.target.closest("button, a, input, select, textarea, label")) return;
+    const id = Number(row.dataset.mdRow || row.dataset.mdCard || row.dataset.mdTr);
+    if (!mdFindTask(id)?.canEdit) return;
+    e.preventDefault();
+    window.getSelection()?.removeAllRanges();
+    mdSelToggle(id, e.shiftKey);
+  }, true);
 }
 
 const myDayModule = {

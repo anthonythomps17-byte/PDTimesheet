@@ -63,6 +63,9 @@ function navigateTo(pageName) {
   document.getElementById("pageTitle").textContent = pageMeta[page]?.title || page;
   document.getElementById("pageSubtitle").textContent = pageMeta[page]?.subtitle || "";
 
+  // Lets pages drop page-only things (a selection bar, a side panel) when you leave them
+  document.dispatchEvent(new CustomEvent("pd:page", { detail: page }));
+
   if (pageModules[page]?.load) {
     pageModules[page].load();
   }
