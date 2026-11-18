@@ -14,14 +14,7 @@ const pageModules = {
   admin:      adminModule
 };
 
-function showToast(message, type = "info") {
-  const host  = document.getElementById("toastHost");
-  const toast = document.createElement("div");
-  toast.className   = `toast ${type}`;
-  toast.textContent = message;
-  host.appendChild(toast);
-  setTimeout(() => toast.remove(), 3500);
-}
+// showToast lives in ui-kit.js (bottom-left, with Undo / Retry where one helps)
 
 async function checkApiHealth() {
   const pill = document.getElementById("apiStatusPill");

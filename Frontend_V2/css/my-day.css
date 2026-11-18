@@ -409,3 +409,24 @@ a.md-chip:hover { text-decoration: underline; }
 .md-chase-now { border-color: #b91c1c; color: #b91c1c; font-weight: 800; }
 .md-hand-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 @media (max-width: 520px) { .md-hand-grid { grid-template-columns: 1fr; } }
+
+/* ── Quieter rows (UX spec Phase 1): status pill at rest, ✓ and ⋯ on hover, chips you click to change ── */
+.md-row { min-height: 52px; transition: background-color var(--t-fast, 150ms); }
+.md-row-tools { display: flex; gap: 6px; align-items: center; flex-shrink: 0; }
+.md-card { position: relative; }
+.md-card-tools { position: absolute; top: 6px; right: 6px; }
+.md-card-tools .pd-hover-tools { background: var(--surface); border-radius: 8px; }
+.md-card-tags { padding-right: 56px; min-height: 0; }
+.md-card-tags:empty + .md-card-title { padding-right: 56px; }
+.md-td-tools { width: 64px; text-align: right; white-space: nowrap; }
+.md-table tr.pd-row-host:hover td { background: #fafcff; }
+.md-chip-btn { font-family: inherit; line-height: inherit; cursor: pointer; transition: border-color var(--t-fast, 150ms), filter var(--t-fast, 150ms); }
+.md-chip-btn:hover { border-color: #94a3b8; filter: brightness(.97); }
+button.md-due { border: 0; background: none; padding: 1px 4px; margin: -1px -4px; border-radius: 6px; font-size: inherit; }
+button.md-due:hover { background: var(--hover-tint, #f4f4f5); filter: none; }
+button.md-td-due { border: 0; background: none; padding: 1px 4px; margin: -1px -4px; border-radius: 6px; font: inherit; color: inherit; cursor: pointer; }
+button.md-td-due:hover { background: var(--hover-tint, #f4f4f5); }
+.md-inline-edit { display: grid; gap: 2px; }
+@media (max-width: 900px) {
+  .md-row-tools { justify-content: flex-start; flex-wrap: wrap; }
+}

@@ -5,6 +5,8 @@
 // what's showing. Same rules as a project's Actions tab (the API checks who can change what).
 // Opens at #actions, #actions/{projectId} (one project), #actions/general or #actions/mine (your own).
 // Uses meetings.js helpers (mtEsc, mtUkDate, mtYmd, mtH, mtOwnerOptions, mtLoadLookups) and my-day.js's modal.
+// Rows are quiet at rest: owner, due date and status are changed where they sit, ✓ and ⋯ appear on
+// hover (⋯ or a right-click has the rest), and changes show at once and save behind (ui-kit.js).
 // ============================================================
 
 const AC_STATUS = [["ToDo", "To do"], ["InProgress", "In progress"], ["Blocked", "Blocked"], ["Done", "Done"]];
@@ -160,6 +162,12 @@ function acGroups(rows, d) {
 
 // ── Drawing ─────────────────────────────────────────────────────────────────
 
+// Anything other than the opening view (open actions, everyone, every project)?
+function acFiltered() {
+  const f = acState.f;
+  return !!(f.project || f.owner || f.status !== "open" || f.due || f.from || f.q.trim() || f.closed);
+}
+
 function acToolbarHtml() {
   const f = acState.f, data = acState.data;
   const projects = data.projects.filter(p => p.isOpen || f.closed || String(p.projectId) === f.project);
@@ -183,8 +191,8 @@ function acToolbarHtml() {
       </div>
       <div class="ac-buttons">
         <label class="ac-check"><input type="checkbox" data-ac="closed" ${f.closed ? "checked" : ""} /> Closed projects too</label>
-        <button type="button" class="secondary-btn" data-ac-reset>Clear filters</button>
-        <button type="button" class="secondary-btn" data-ac-print>Print / PDF</button>
+        <button type="button" class="ac-ghost ${acFiltered() ? "" : "hidden"}" data-ac-reset>Clear filters</button>
+        <button type="button" class="ac-ghost" data-ac-print title="What's showing, to print or save as PDF">Print / PDF</button>
         <button type="button" class="primary-btn" data-ac-add>+ Add action</button>
       </div>
     </section>
@@ -225,6 +233,15 @@ function acHistoryHtml(id) {
       <span>${mtEsc(h.text)}</span></li>`).join("")}</ol>`;
 }
 
+// High and Low show as a tag (Normal shows nothing); click it to change
+function acPriorityTag(a) {
+  if (a.priority !== "High" && a.priority !== "Low") return "";
+  const cls = a.priority === "High" ? "mt-tag mt-tag-bad" : "mt-tag";
+  return a.canEdit && a.status !== "Done"
+    ? `<button type="button" class="${cls} ac-tag-btn" data-ac-prio aria-haspopup="menu" title="${a.priority} priority: click to change">${a.priority}</button>`
+    : `<span class="${cls}">${a.priority}</span>`;
+}
+
 function acRowHtml(a, showProject) {
   const p = a.projectId != null ? acProject(a.projectId) : null;
   const label = AC_STATUS.find(s => s[0] === a.status)?.[1] || a.status;
@@ -244,12 +261,12 @@ function acRowHtml(a, showProject) {
     : `Task added ${mtUkDate(a.sourceMeetingDate)}`;
   const open = acState.open.has(a.taskId);
   return `
-    <div class="ac-row ${a.overdue ? "ac-overdue" : ""} ${a.status === "Done" ? "ac-done" : ""}" data-ac-task="${a.taskId}">
+    <div class="ac-row pd-row-host ${a.overdue ? "ac-overdue" : ""} ${a.status === "Done" ? "ac-done" : ""}" data-ac-task="${a.taskId}">
       <div class="ac-main">
         <div class="ac-text"><span class="ac-id">#${a.taskId}</span> ${mtEsc(a.text)}
           ${a.overdue ? `<span class="mt-tag mt-tag-bad">Overdue</span>` : ""}
           ${acChase(a) ? `<span class="mt-tag mt-tag-warn" title="Owned outside PD or without My Tasks, so it's on nobody's My Day">not on My Day</span>` : ""}
-          ${a.priority === "High" ? `<span class="mt-tag mt-tag-bad">High</span>` : a.priority === "Low" ? `<span class="mt-tag">Low</span>` : ""}</div>
+          ${acPriorityTag(a)}</div>
         ${a.status === "Blocked" && a.blockedReason ? `<div class="mt-pa-blocked">Blocked: ${mtEsc(a.blockedReason)}</div>` : ""}
         ${a.status === "WithOthers" ? `<div class="ac-with ${a.chaseDue ? "ac-with-due" : ""}">With <b>${mtEsc(a.withName || "someone")}</b>${a.handedOffAt ? ` since ${mtUkDate(a.handedOffAt)}` : ""}
           · ${a.chaseDue ? "chase due" : a.nextChaseDate ? `next chase ${mtUkDate(a.nextChaseDate)}` : "no chase date"}${a.chaseCount ? ` · chased ${a.chaseCount}×` : ""}</div>` : ""}
@@ -261,15 +278,11 @@ function acRowHtml(a, showProject) {
       <div class="ac-cell ac-due"><span class="ac-label">Due</span>${due}</div>
       <div class="ac-cell ac-status"><span class="ac-label">Status</span>${status}</div>
       <div class="ac-tools">
-        ${a.canEdit && a.status === "WithOthers" ? `<button type="button" class="secondary-btn ${a.chaseDue ? "ac-chase-now" : ""}" data-ac-chase="still" title="You chased them and it's still with them">Chased…</button>
-          <button type="button" class="secondary-btn" data-ac-chase="back" title="It's back with the owner to do">Back</button>
-          <button type="button" class="secondary-btn" data-ac-handoff title="Change who has it or when to chase">Change…</button>` : ""}
-        ${a.canEdit && a.status !== "Done" && a.status !== "WithOthers" && a.ownerUserId ? `<button type="button" class="secondary-btn" data-ac-handoff title="Someone else does it; the owner chases it">Hand off…</button>` : ""}
-        ${a.canEdit && a.status !== "Done" ? `<select data-ac-priority class="ac-priority" aria-label="Priority" title="Priority">${["High", "Normal", "Low"].map(p =>
-          `<option value="${p}" ${p === (a.priority || "Normal") ? "selected" : ""}>${p}</option>`).join("")}</select>` : ""}
-        ${a.canEdit && a.status !== "Done" ? `<button type="button" class="secondary-btn ac-done-btn" data-ac-close title="Mark it done">✓ Done</button>` : ""}
-        ${a.canEdit ? `<button type="button" class="secondary-btn" data-ac-comment>Comment</button>` : ""}
-        <button type="button" class="secondary-btn" data-ac-history aria-expanded="${open}">${open ? "Hide history" : "History"}</button>
+        ${a.canEdit && a.status === "WithOthers" && a.chaseDue ? `<button type="button" class="secondary-btn ac-chase-now" data-ac-chase="still" title="The chase date has come: record the chase">Chase…</button>` : ""}
+        <span class="pd-hover-tools">
+          ${a.canEdit && a.status !== "Done" ? `<button type="button" class="pd-icon-btn pd-done" data-ac-close title="Mark done" aria-label="Mark done">✓</button>` : ""}
+          <button type="button" class="pd-icon-btn" data-ac-menu aria-haspopup="menu" aria-expanded="false" title="Comment, history, hand off, priority… (or right-click the row)" aria-label="More actions">⋯</button>
+        </span>
       </div>
       ${open ? acHistoryHtml(a.taskId) : ""}
     </div>`;
@@ -279,6 +292,7 @@ function acDrawBody() {
   const host = document.getElementById("actionsContent");
   const sum = host.querySelector("#acSummary"), list = host.querySelector("#acList");
   if (!sum || !list) return;
+  host.querySelector("[data-ac-reset]")?.classList.toggle("hidden", !acFiltered());
   const d = acDates();
   const base = acBase();
   const rows = base.filter(a => acMatches(a, d));
@@ -296,11 +310,11 @@ function acDrawBody() {
       const canAdd = g.projectId != null && acProject(g.projectId)?.isOpen;
       return `
         <section class="card ac-group" data-ac-group="${mtEsc(g.key)}">
-          <header class="ac-group-head">
+          <header class="ac-group-head pd-row-host">
             <button type="button" class="ac-fold" data-ac-fold aria-expanded="${!shut}">${shut ? "▸" : "▾"} ${mtEsc(g.title)}</button>
             ${g.sub ? `<span class="mt-muted">${mtEsc(g.sub)}</span>` : ""}
             <span class="ac-group-counts">${open} open${late ? ` · <b class="ac-late">${late} overdue</b>` : ""}${g.rows.length > open ? ` · ${g.rows.length - open} done` : ""}</span>
-            ${canAdd ? `<button type="button" class="secondary-btn ac-group-add" data-ac-add="${g.projectId}">+ Add</button>` : ""}
+            ${canAdd ? `<span class="pd-hover-tools"><button type="button" class="ac-ghost ac-group-add" data-ac-add="${g.projectId}" title="Add an action to this project">+ Add</button></span>` : ""}
           </header>
           ${shut ? "" : `<div class="ac-rows">${g.rows.map(a => acRowHtml(a, showProject)).join("")}</div>`}
         </section>`;
@@ -329,21 +343,113 @@ async function acFetch() {
 function acFind(id) {
   return acState.data.actions.find(a => a.taskId === id);
 }
-async function acChange(id, body) {
-  try {
-    const r = await apiRequest(`/api/actions/${id}`, { method: "POST", body: JSON.stringify(body) });
-    const i = acState.data.actions.findIndex(a => a.taskId === id);
-    if (i >= 0) acState.data.actions[i] = r.action;
-    acState.history.delete(id);
-    showToast(r.message, "success");
-    acDrawBody();
-    if (acState.open.has(id)) acLoadHistory(id);
-    return true;
-  } catch (e) {
-    showToast(e.message, "error");
-    acDrawBody();
-    return false;
+// A change to an action. With `local` (what it will look like) it shows at once and saves behind,
+// putting itself back if the save fails; without it (hand-offs, chases, comments) it waits and then
+// says what happened. The server's answer replaces the row either way.
+async function acChange(id, body, local = null) {
+  let was = null;
+  const res = await pdSave({
+    apply: () => {
+      const a = acFind(id);
+      if (!a || !local) return;
+      was = { ...a };
+      Object.assign(a, local);
+      a.overdue = a.status !== "Done" && !!a.dueDate && a.dueDate < acDates().today;
+      acDrawBody();
+      pdFlash(document.querySelector(`#acList [data-ac-task="${id}"]`));
+    },
+    save: () => apiRequest(`/api/actions/${id}`, { method: "POST", body: JSON.stringify(body) }),
+    revert: () => {
+      const i = acState.data.actions.findIndex(a => a.taskId === id);
+      if (was && i >= 0) acState.data.actions[i] = was;
+      acDrawBody();
+    },
+    done: r => {
+      const i = acState.data.actions.findIndex(a => a.taskId === id);
+      if (i >= 0 && r?.action) acState.data.actions[i] = r.action;
+      acState.history.delete(id);
+      if (!local) showToast(r.message, "success");
+      acDrawBody();
+      if (acState.open.has(id)) acLoadHistory(id);
+    }
+  });
+  return !!res;
+}
+
+// Shorthands for the instant changes
+function acSetStatus(a, status) {
+  if (a.status === status) return;
+  if (status === "Blocked") {
+    acAsk(a, "What's it blocked by?", "e.g. Waiting for parts from the supplier", "Mark blocked",
+      text => { mdCloseModal(); acChange(a.taskId, { do: "status", status: "Blocked", text }, { status: "Blocked", blockedReason: text }); return false; });
+    return;
   }
+  if (status === "Done") { acClose(a); return; }
+  acChange(a.taskId, { do: "status", status }, { status, completedAt: null });
+}
+// Done goes at once; Undo puts the status back (not for a hand-off, which only a hand-off can set)
+async function acClose(a) {
+  const prev = a.status, reason = a.blockedReason;
+  const ok = await acChange(a.taskId, { do: "close" }, { status: "Done", completedAt: new Date().toISOString().slice(0, 19) });
+  if (ok) showToast(`Done: #${a.taskId}`, "success", prev === "WithOthers" ? {} : {
+    action: { label: "Undo", run: () => acChange(a.taskId, { do: "status", status: prev, text: prev === "Blocked" ? reason : null }, { status: prev, completedAt: null }) }
+  });
+}
+function acSetPriority(a, priority) {
+  if ((a.priority || "Normal") === priority) return;
+  acChange(a.taskId, { do: "priority", priority }, { priority });
+}
+// A past date is allowed (it shows as overdue), with an Undo in case it was a slip
+async function acRedate(a, dueDate) {
+  const prev = a.dueDate || null;
+  if ((dueDate || null) === prev) return;
+  const ok = await acChange(a.taskId, { do: "redate", dueDate: dueDate || null }, { dueDate: dueDate || null });
+  if (ok && dueDate && dueDate < acDates().today)
+    showToast("That date is in the past, so it shows as overdue.", "info", {
+      action: { label: "Undo", run: () => acChange(a.taskId, { do: "redate", dueDate: prev }, { dueDate: prev }) }
+    });
+}
+
+// The ⋯ / right-click menu for an action
+function acMenu(at, a) {
+  const edit = a.canEdit, isOpen = a.status !== "Done";
+  return pdMenu(at, [
+    edit && { label: "Comment…", run: () => acAsk(a, "Comment on this action", "e.g. Supplier has confirmed delivery for next week", "Add comment", text => acChange(a.taskId, { do: "comment", text })) },
+    { label: acState.open.has(a.taskId) ? "Hide history" : "Show history", run: () => acToggleHistory(a.taskId) },
+    a.sourceMeetingId && { label: "Open the meeting", hint: mtUkDate(a.sourceMeetingDate), run: () => acOpenMeeting(a.sourceMeetingId) },
+    "-",
+    ...(edit && isOpen && a.status !== "WithOthers" ? [
+      { heading: "Status" },
+      ...AC_STATUS.filter(s => s[0] !== "Done").map(([v, t]) => ({ label: v === "Blocked" ? "Blocked…" : t, checked: a.status === v, run: () => acSetStatus(a, v) })),
+      a.ownerUserId && { label: "Hand off…", run: () => acAskHandOff(a) }
+    ] : []),
+    ...(edit && a.status === "WithOthers" ? [
+      { heading: `With ${a.withName || "someone"}` },
+      { label: "Chased: still with them…", run: () => acAskChase(a, "still") },
+      { label: `Back with ${a.ownerName}`, run: () => acAskChase(a, "back") },
+      { label: "Change the hand-off…", run: () => acAskHandOff(a) }
+    ] : []),
+    "-",
+    ...(edit && isOpen ? [{ heading: "Priority" }, ...["High", "Normal", "Low"].map(p => ({ label: p, checked: (a.priority || "Normal") === p, run: () => acSetPriority(a, p) }))] : []),
+    "-",
+    edit && isOpen && { label: "Mark done", run: () => acClose(a) },
+    edit && !isOpen && { label: "Reopen", run: () => acSetStatus(a, "ToDo") }
+  ], { label: `Action #${a.taskId}` });
+}
+
+function acToggleHistory(id) {
+  const a = acFind(id);
+  const rowEl = document.querySelector(`#acList [data-ac-task="${id}"]`);
+  if (!a) return;
+  if (acState.open.has(id)) acState.open.delete(id);
+  else { acState.open.add(id); acLoadHistory(id); }
+  if (rowEl) rowEl.outerHTML = acRowHtml(a, acState.f.group !== "project");
+}
+
+function acOpenMeeting(id) {
+  mtState.pendingId = Number(id);
+  history.replaceState(null, "", `#meetings/${mtState.pendingId}`);
+  navigateTo("meetings");
 }
 
 async function acLoadHistory(id) {
@@ -551,7 +657,7 @@ function acBind(host) {
       acState.f[k] = k === "closed" ? el.checked : el.value;
       if (k === "project" || k === "owner") acSetHash();
       if (acNeedsDone() && !acState.withDone) {
-        document.getElementById("acList").innerHTML = `<div class="card mt-muted ac-empty">Loading done actions…</div>`;
+        document.getElementById("acList").innerHTML = pdSkeleton(4);
         try { await acFetch(); } catch (err) { showToast(err.message, "error"); }
       }
       if (k === "closed") acDraw(); else acDrawBody();
@@ -561,20 +667,16 @@ function acBind(host) {
     if (!rowEl) return;
     const id = Number(rowEl.dataset.acTask);
     const a = acFind(id);
-    if (el.matches("[data-ac-priority]")) {
-      await acChange(id, { do: "priority", priority: el.value });
-    } else if (el.matches("[data-ac-status]")) {
-      if (el.value === "Blocked") acAsk(a, "What's it blocked by?", "e.g. Waiting for parts from the supplier", "Mark blocked",
-        text => acChange(id, { do: "status", status: "Blocked", text }));
-      else if (el.value === "WithOthers") { acAskHandOff(a); acDrawBody(); }
-      else await acChange(id, { do: "status", status: el.value });
+    if (el.matches("[data-ac-status]")) {
+      if (el.value === "WithOthers") { acAskHandOff(a); acDrawBody(); }
+      else acSetStatus(a, el.value);
     } else if (el.matches("[data-ac-due]")) {
-      if (el.value && el.value < acDates().today && !confirm("That date is in the past, so the action will show as overdue. Keep it?")) { el.value = a.dueDate || ""; return; }
-      await acChange(id, { do: "redate", dueDate: el.value || null });
+      acRedate(a, el.value || null);
     } else if (el.matches("[data-ac-owner]")) {
       const box = rowEl.querySelector("[data-ac-external]");
       box.classList.toggle("hidden", el.value !== "ext");
       if (el.value === "ext") box.focus();
+      // A new owner waits for the server: its message says what happens next (they accept it, or it's on nobody's My Day)
       else if (el.value) await acChange(id, { do: "reassign", ownerUserId: Number(el.value) });
     } else if (el.matches("[data-ac-external]") && el.value.trim()) {
       await acChange(id, { do: "reassign", externalOwnerName: el.value });
@@ -617,26 +719,31 @@ function acBind(host) {
     const meeting = t.closest("[data-ac-meeting]");
     if (meeting) {
       e.preventDefault();
-      mtState.pendingId = Number(meeting.dataset.acMeeting);
-      history.replaceState(null, "", `#meetings/${mtState.pendingId}`);
-      navigateTo("meetings");
+      acOpenMeeting(meeting.dataset.acMeeting);
       return;
     }
     const rowEl = t.closest("[data-ac-task]");
     if (!rowEl) return;
     const id = Number(rowEl.dataset.acTask);
     const a = acFind(id);
-    if (t.closest("[data-ac-handoff]")) acAskHandOff(a);
-    else if (t.closest("[data-ac-chase]")) acAskChase(a, t.closest("[data-ac-chase]").dataset.acChase);
-    else if (t.closest("[data-ac-close]")) acChange(id, { do: "close" });
-    else if (t.closest("[data-ac-comment]"))
-      acAsk(a, "Comment on this action", "e.g. Supplier has confirmed delivery for next week", "Add comment", text => acChange(id, { do: "comment", text }));
-    else if (t.closest("[data-ac-history]")) {
-      if (acState.open.has(id)) { acState.open.delete(id); rowEl.outerHTML = acRowHtml(a, acState.f.group !== "project"); return; }
-      acState.open.add(id);
-      rowEl.outerHTML = acRowHtml(a, acState.f.group !== "project");
-      acLoadHistory(id);
+    if (!a) return;
+    if (t.closest("[data-ac-menu]")) acMenu(t.closest("[data-ac-menu]"), a);
+    else if (t.closest("[data-ac-prio]")) {
+      const at = t.closest("[data-ac-prio]");
+      pdMenu(at, [{ heading: "Priority" }, ...["High", "Normal", "Low"].map(p => ({ label: p, checked: (a.priority || "Normal") === p, run: () => acSetPriority(a, p) }))]);
     }
+    else if (t.closest("[data-ac-chase]")) acAskChase(a, t.closest("[data-ac-chase]").dataset.acChase);
+    else if (t.closest("[data-ac-close]")) acClose(a);
+  };
+
+  // Right-click a row: the same menu as ⋯ (not on its boxes or links, or with text selected)
+  host.oncontextmenu = e => {
+    const rowEl = e.target.closest("[data-ac-task]");
+    if (!rowEl || e.target.closest("a, input, select, textarea") || String(window.getSelection()).trim()) return;
+    const a = acFind(Number(rowEl.dataset.acTask));
+    if (!a) return;
+    e.preventDefault();
+    acMenu({ x: e.clientX, y: e.clientY }, a);
   };
 }
 
@@ -652,7 +759,7 @@ const actionsModule = {
       this.shown = false;
       return;
     }
-    if (!acState.data) host.innerHTML = `<div class="card mt-muted">Loading actions…</div>`;
+    if (!acState.data) host.innerHTML = pdSkeleton(6);
     try {
       await Promise.all([acFetch(), mtLoadLookups()]);
     } catch (e) {
