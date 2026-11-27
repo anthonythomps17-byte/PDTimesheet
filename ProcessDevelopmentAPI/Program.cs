@@ -59,6 +59,7 @@ builder.Services.AddControllers();
 // Maintenance planning: nightly planner run (Maintenance:NightlyHour / Maintenance:NightlyEnabled)
 builder.Services.AddHostedService<MntNightlyService>();
 builder.Services.AddHostedService<TaskRepeatService>();   // copies of repeating tasks as their dates arrive
+builder.Services.AddHostedService<BudgetSyncService>();   // weekly budget tasks, re-spread as time is booked (Tasks/BudgetTasks.cs)
 
 // Per-user feature flags (cached 5 minutes per user; see Tasks/FeatureService.cs)
 builder.Services.AddMemoryCache();
@@ -4835,6 +4836,35 @@ app.MapGet("/api/team-overview", async (DateTime? from, DateTime? to, ClaimsPrin
     return Results.Ok(await BuildTeamOverview(db, userClaims, dateFrom, dateTo));
 });
 
+// Weekly budget hours and capacity for the swimlane: each person's planned project hours spread
+// over the weeks left (less what's booked), plus their other planned work and meetings, against
+// the hours they have. weeks: person × week rows with demand; budgets: person × project.
+app.MapGet("/api/team-overview/capacity", async (DateTime? from, int? weeks, AppDbContext db, IConfiguration config) =>
+{
+    var today  = DateTime.Today;
+    var monday = BudgetRules.Monday(from ?? today);
+    var count  = Math.Clamp(weeks ?? 26, 1, 53);
+    var people = (await PdTeamUserIds(db))
+        .Concat(await db.ProjectAllocations.AsNoTracking().Where(a => a.AllocatedHours > 0).Select(a => a.UserId).Distinct().ToListAsync())
+        .Distinct().ToList();
+    var lines = await BudgetOps.Lines(db, today, people, config);
+    var rows  = await BudgetOps.Capacity(db, config, people, monday, count, today);
+    var thisMonday = BudgetRules.Monday(today);
+    return Results.Ok(new
+    {
+        today = Ymd(today),
+        weeks = rows,
+        budgets = lines.Select(l => new
+        {
+            personId = l.UserId, projectId = l.ProjectId, phaseId = l.PotPhaseId, phaseName = l.PotName, budget = l.Plan.Budget, booked = l.Plan.Booked,
+            remaining = l.Plan.Remaining, overrun = l.Plan.Overrun, thisWeek = l.Plan.ThisWeek, thisWeekLeft = l.Plan.ThisWeekLeft,
+            weeksLeft = l.Plan.WeeksLeft, pastEnd = l.Plan.PastEnd,
+            perWeekAfter = l.Plan.Weekly.Where(w => w.Key > thisMonday).Select(w => w.Value).FirstOrDefault(),
+            weekly = l.Plan.Weekly.ToDictionary(w => Ymd(w.Key), w => w.Value)
+        })
+    });
+}).RequireAuthorization();
+
 // The swimlane as a PDF (A4 landscape) for a date range and a set of people: one lane per person,
 // one row per project (or per phase), weekly hour strips, amber blocks, holidays and today.
 // people = comma-separated user ids (empty = everyone); phases=false draws whole-project bars.
@@ -4971,6 +5001,23 @@ app.MapPost("/api/projects/phases/save", async (SavePhaseRequest request, Claims
     var activeMemberIds = await db.Users.Where(u => u.IsActive && memberIds.Contains(u.UserId)).Select(u => u.UserId).ToListAsync();
     if (activeMemberIds.Count != memberIds.Count)
         return Results.BadRequest(new { success = false, message = "One of the chosen people isn't an active user." });
+    // Hours per member on this phase (their own budget, e.g. for an overrun phase); blank or 0 = none
+    // and their own dates inside the phase (blank = the whole phase)
+    var hoursFor = new Dictionary<int, decimal>();
+    var datesFor = new Dictionary<int, (DateTime Start, DateTime End)>();
+    foreach (var mh in request.MemberHours ?? new List<PhaseMemberHours>())
+    {
+        if (!memberIds.Contains(mh.UserId)) continue;
+        if (mh.Hours < 0 || mh.Hours > 9999)
+            return Results.BadRequest(new { success = false, message = "Phase hours must be between 0 and 9,999." });
+        if (mh.Hours > 0) hoursFor[mh.UserId] = Math.Round(mh.Hours.Value, 2);
+        if (mh.Start == null && mh.End == null) continue;
+        var ms = (mh.Start ?? start).Date;
+        var me = (mh.End ?? end).Date;
+        if (ms < start || me > end || me < ms)
+            return Results.BadRequest(new { success = false, message = "A person's dates must be inside the phase's dates, with the end on or after the start." });
+        if (ms != start || me != end) datesFor[mh.UserId] = (ms, me);
+    }
 
     var uid = GetCurrentUserId(userClaims);
     ProjectPhase? phase;
@@ -4980,7 +5027,7 @@ app.MapPost("/api/projects/phases/save", async (SavePhaseRequest request, Claims
     {
         phase = await db.ProjectPhases.FirstOrDefaultAsync(ph => ph.ProjectPhaseId == request.ProjectPhaseId && ph.ProjectId == project!.ProjectId);
         if (phase == null) return Results.NotFound(new { success = false, message = "Phase not found." });
-        var oldMembers = await db.ProjectPhaseMembers.Where(m => m.ProjectPhaseId == phase.ProjectPhaseId).Select(m => m.UserId).ToListAsync();
+        var oldMembers = await db.ProjectPhaseMembers.Where(m => m.ProjectPhaseId == phase.ProjectPhaseId).Select(m => new { m.UserId, m.PlannedHours, m.StartDate, m.EndDate }).ToListAsync();
         oldValues = new { phase.PhaseName, StartDate = Ymd(phase.StartDate), EndDate = Ymd(phase.EndDate), phase.Notes, Members = oldMembers };
         phase.PhaseName = name; phase.StartDate = start; phase.EndDate = end; phase.Notes = notes;
         phase.UpdatedByUserId = uid; phase.UpdatedAt = DateTime.UtcNow;
@@ -4999,7 +5046,11 @@ app.MapPost("/api/projects/phases/save", async (SavePhaseRequest request, Claims
 
     // Replace the member list
     db.ProjectPhaseMembers.RemoveRange(await db.ProjectPhaseMembers.Where(m => m.ProjectPhaseId == phase.ProjectPhaseId).ToListAsync());
-    foreach (var id in memberIds) db.ProjectPhaseMembers.Add(new ProjectPhaseMember { ProjectPhaseId = phase.ProjectPhaseId, UserId = id });
+    foreach (var id in memberIds) db.ProjectPhaseMembers.Add(new ProjectPhaseMember
+    {
+        ProjectPhaseId = phase.ProjectPhaseId, UserId = id, PlannedHours = hoursFor.TryGetValue(id, out var h) ? h : null,
+        StartDate = datesFor.TryGetValue(id, out var d) ? d.Start : null, EndDate = datesFor.TryGetValue(id, out var d2) ? d2.End : null
+    });
 
     // Phase members should be on the project: add anyone missing with 0 planned hours
     var allocated = await db.ProjectAllocations.Where(a => a.ProjectId == project.ProjectId).Select(a => a.UserId).ToListAsync();
@@ -5014,7 +5065,7 @@ app.MapPost("/api/projects/phases/save", async (SavePhaseRequest request, Claims
 
     await TryAudit(db, app.Logger, userClaims, http, request.ProjectPhaseId > 0 ? "UpdatePhase" : "AddPhase", "ProjectPhase",
         phase.ProjectPhaseId.ToString(), oldValues,
-        new { ProjectId = project.ProjectId, phase.PhaseName, StartDate = Ymd(start), EndDate = Ymd(end), phase.Notes, Members = memberIds, AddedToTeam = addedToTeam });
+        new { ProjectId = project.ProjectId, phase.PhaseName, StartDate = Ymd(start), EndDate = Ymd(end), phase.Notes, Members = memberIds, Hours = hoursFor, Dates = datesFor.ToDictionary(x => x.Key, x => $"{Ymd(x.Value.Start)} to {Ymd(x.Value.End)}"), AddedToTeam = addedToTeam });
 
     var addedNames = await db.Users.Where(u => addedToTeam.Contains(u.UserId)).Select(u => u.FullName).ToListAsync();
     return Results.Ok(new
@@ -5044,7 +5095,9 @@ app.MapPost("/api/projects/phases/update-dates", async (UpdatePhaseDatesRequest 
 
     var oldValues = new { StartDate = Ymd(phase.StartDate), EndDate = Ymd(phase.EndDate) };
     await using var tx = await db.Database.BeginTransactionAsync();
+    var shiftBy = (start - phase.StartDate.Date).Days;
     phase.StartDate = start; phase.EndDate = end;
+    MoveMemberDates(await db.ProjectPhaseMembers.Where(m => m.ProjectPhaseId == phase.ProjectPhaseId).ToListAsync(), shiftBy, start, end);
     phase.UpdatedByUserId = GetCurrentUserId(userClaims); phase.UpdatedAt = DateTime.UtcNow;
     await db.SaveChangesAsync();
     await DeriveProjectDatesFromPhases(db, project!);
@@ -5081,6 +5134,7 @@ app.MapPost("/api/projects/phases/shift", async (ShiftPhasesRequest request, Cla
     {
         ph.StartDate = ph.StartDate.AddDays(request.Days);
         ph.EndDate   = ph.EndDate.AddDays(request.Days);
+        MoveMemberDates(await db.ProjectPhaseMembers.Where(m => m.ProjectPhaseId == ph.ProjectPhaseId).ToListAsync(), request.Days, ph.StartDate, ph.EndDate);
         ph.UpdatedByUserId = uid; ph.UpdatedAt = DateTime.UtcNow;
     }
     await db.SaveChangesAsync();
@@ -5377,7 +5431,9 @@ static async Task<TeamOverviewData> BuildTeamOverview(AppDbContext db, ClaimsPri
         IsProjectOpen(p) && (isLead || (uid.HasValue && p.ProjectManagerUserId == uid)),
         phases.Where(ph => ph.ProjectId == p.ProjectId).Select(ph => new TeamOverviewPhase(
             ph.ProjectPhaseId, ph.PhaseName, Ymd(ph.StartDate), Ymd(ph.EndDate), ph.SortOrder,
-            phaseMembers.Where(m => m.ProjectPhaseId == ph.ProjectPhaseId).Select(m => m.UserId).OrderBy(id => id).ToList()
+            phaseMembers.Where(m => m.ProjectPhaseId == ph.ProjectPhaseId).Select(m => m.UserId).OrderBy(id => id).ToList(),
+            phaseMembers.Where(m => m.ProjectPhaseId == ph.ProjectPhaseId && m.StartDate != null && m.EndDate != null)
+                .Select(m => new TeamOverviewMemberDates(m.UserId, Ymd(m.StartDate!.Value), Ymd(m.EndDate!.Value))).ToList()
         )).ToList()
     )).ToList();
 
@@ -5483,6 +5539,7 @@ static async Task<object> PhaseView(AppDbContext db, Project project, ClaimsPrin
             datesSetByPhases = phases.Count > 0
         },
         canEdit = CanEditProject(userClaims, project) && IsProjectOpen(project),
+        phaseHours = true, memberDates = true,   // this API saves hours per phase member (the editor shows the hours boxes)
         phases = phases.Select(ph => new
         {
             id        = ph.ProjectPhaseId,
@@ -5492,12 +5549,29 @@ static async Task<object> PhaseView(AppDbContext db, Project project, ClaimsPrin
             sortOrder = ph.SortOrder,
             notes     = ph.Notes,
             members   = members.Where(m => m.ProjectPhaseId == ph.ProjectPhaseId)
-                .Select(m => new { id = m.UserId, name = NameOf(m.UserId) }).OrderBy(m => m.name).ToList()
+                .Select(m => new { id = m.UserId, name = NameOf(m.UserId), hours = m.PlannedHours,
+                    start = m.StartDate.HasValue ? Ymd(m.StartDate.Value) : null, end = m.EndDate.HasValue ? Ymd(m.EndDate.Value) : null }).OrderBy(m => m.name).ToList()
         }).ToList(),
         people = users.Where(u => u.IsActive)
             .Select(u => new { id = u.UserId, name = u.FullName, allocated = allocated.Contains(u.UserId) })
             .OrderByDescending(p => p.allocated).ThenBy(p => p.name).ToList()
     };
+}
+
+// A phase moved by shiftDays and now runs phaseStart–phaseEnd: people with their own dates move
+// with it and stay inside it. A window that no longer fits, or now covers the whole phase, is cleared.
+static void MoveMemberDates(List<ProjectPhaseMember> members, int shiftDays, DateTime phaseStart, DateTime phaseEnd)
+{
+    foreach (var m in members.Where(m => m.StartDate != null && m.EndDate != null))
+    {
+        var s = m.StartDate!.Value.Date.AddDays(shiftDays);
+        var e = m.EndDate!.Value.Date.AddDays(shiftDays);
+        if (s < phaseStart) s = phaseStart.Date;
+        if (e > phaseEnd) e = phaseEnd.Date;
+        var whole = s == phaseStart.Date && e == phaseEnd.Date;
+        m.StartDate = e < s || whole ? null : s;
+        m.EndDate   = e < s || whole ? null : e;
+    }
 }
 
 // Best effort: a failed audit write must never undo the change it describes
@@ -6358,6 +6432,8 @@ public class SavePhaseRequest
     public DateTime?  EndDate        { get; set; }   // inclusive
     public string?    Notes          { get; set; }
     public List<int>? MemberIds      { get; set; }
+    // Hours set for a member on this phase: a budget of its own (e.g. an overrun phase). Missing = none.
+    public List<PhaseMemberHours>? MemberHours { get; set; }
 }
 
 public class UpdatePhaseDatesRequest
@@ -6379,4 +6455,12 @@ public class ReorderPhasesRequest
 {
     public int        ProjectId { get; set; }
     public List<int>? PhaseIds  { get; set; }   // every phase of the project, first to last
+}
+
+public class PhaseMemberHours
+{
+    public int       UserId { get; set; }
+    public decimal?  Hours  { get; set; }
+    public DateTime? Start  { get; set; }   // their own dates within the phase; both missing = the whole phase
+    public DateTime? End    { get; set; }
 }

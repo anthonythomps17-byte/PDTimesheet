@@ -92,3 +92,14 @@
   .ph-actions { width: 100%; justify-content: flex-start; }
   .ph-mini { --ph-name: 80px; }
 }
+
+/* Hours per person on a phase (optional; e.g. an overrun phase) */
+.ph-pickrow { display: inline-flex; align-items: center; gap: 4px; }
+.ph-hrs { width: 64px; min-height: 30px; padding: 3px 6px; border-radius: 8px; font-size: 12px; }
+.ph-hrs:disabled { opacity: .45; }
+.ph-hrs-help { margin: 2px 0 6px; }
+.ph-picks.ph-picks-list { display: grid; gap: 6px; }
+.ph-pickrow { flex-wrap: wrap; }
+.ph-own { display: inline-flex; align-items: center; gap: 4px; color: #94a3b8; }
+.ph-own-d { width: auto; min-height: 30px; padding: 3px 6px; border-radius: 8px; font-size: 12px; }
+.ph-own-d:disabled { opacity: .45; }

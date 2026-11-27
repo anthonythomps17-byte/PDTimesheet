@@ -192,6 +192,7 @@ function plRender() {
     ${ro ? `<div class="pl-readonly"><strong>${mdEsc(d.personName || "")}'s week</strong> · read-only
       <a href="#teamOverview" data-pl-back-team>← Team Overview</a> <a href="#myDay/week" data-pl-own>My own week</a></div>` : ""}
     ${ro ? head.replace(/<button[^>]*data-pl-(outlook|plan)[^>]*>[\s\S]*?<\/button>/g, "") : head}
+    ${plCapacityBanner(d, ro)}
     ${ro ? "" : plCatchUpBanner(d)}
     ${ro ? "" : plProposalBanner()}
     <div class="pl-legend md-muted"><span class="pl-key pl-key-done"></span>Logged <span class="pl-key pl-key-missed"></span>Missed, work moved on <span class="pl-key pl-key-auto"></span>Placed for you (can shuffle) <span class="pl-key pl-key-pin"></span>Placed by you (stays put)</div>
@@ -209,6 +210,22 @@ function plRender() {
     plState.host.querySelector(".pl-flash")?.scrollIntoView({ block: "nearest" });
     plState.highlight = null;
   }
+}
+
+// The week's project budget hours (from Team Overview) plus other planned work and meetings,
+// against the hours free. Red when it doesn't fit; a quiet line when it does.
+function plCapacityBanner(d, ro) {
+  const c = d.capacity;
+  if (!c || !(c.demandHours > 0)) return "";
+  const who = ro ? `${mdEsc((d.personName || "").split(" ")[0] || "They")} has` : "You have";
+  const projects = (c.projects || []).map(p => `${mdEsc(p.code)} ${mdHours(p.hours)}`).join(" · ");
+  const parts = [`${mdHours(c.projectHours)} project budget`, c.plannedHours ? `${mdHours(c.plannedHours)} other planned work` : "",
+    c.busyHours ? `${mdHours(c.busyHours)} meetings` : ""].filter(Boolean).join(" + ");
+  return `<div class="pl-capacity ${c.over ? "pl-capacity-over" : ""}" role="status">
+    <strong>${c.over ? `Not enough time this week: short by ${mdHours(c.shortBy)}` : "This week's budget hours fit"}</strong>
+    <span>${parts} = ${mdHours(c.demandHours)} · ${who} ${mdHours(c.availableHours)} free</span>
+    ${projects ? `<span class="md-muted">${projects}</span>` : ""}
+  </div>`;
 }
 
 function plCapDot(day) {

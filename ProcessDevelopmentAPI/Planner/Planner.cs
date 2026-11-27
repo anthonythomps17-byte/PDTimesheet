@@ -347,6 +347,8 @@ public static partial class PlannerOps
         return new
         {
             start = Ymd(monday), now = Local(now), readOnly, personName, reflow = notes ?? new List<string>(),
+            // Project budget hours + other planned work + meetings against the hours free (null: nothing asked)
+            capacity = (await BudgetOps.Capacity(db, config, new[] { me }, monday, 1, DateTime.Today)).FirstOrDefault(),
             taskBlocks = allBlocks.ToDictionary(g => g.Key.ToString(), g => g.Value.Select(b => BlockSummary(b, now))),
             catchUp = await CatchUp(db, me, manager, now),
             busy = busy.Select(b => new

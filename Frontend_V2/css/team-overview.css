@@ -335,3 +335,31 @@
 #teamOverviewPage .vis-item.vis-background.plan-red { background: rgba(220, 38, 38, .09); border-bottom-color: #dc2626; }
 #teamOverviewPage .vis-item.vis-background.plan .vis-item-content { position: absolute; bottom: 3px; left: 0; padding: 0 4px; font-size: 10px; color: #475569; white-space: nowrap; }
 .to-lg-plan { width: 22px; height: 8px; border-radius: 2px; background: rgba(22, 163, 74, .12); border-bottom: 3px solid rgba(22, 163, 74, .55); }
+
+/* Weekly budget hours: badge on the bar, line in the tooltip */
+.to-bud {
+  flex: none;
+  margin-left: 6px;
+  font-family: var(--to-mono);
+  font-size: 10px;
+  font-weight: 800;
+  padding: 0 5px;
+  border-radius: 999px;
+  border: 1px solid rgba(15, 23, 42, .18);
+  background: rgba(255, 255, 255, .75);
+  color: #334155;
+}
+.to-bud.to-bud-over { color: #b91c1c; border-color: #fecaca; background: #fef2f2; }
+.to-tt-bud { margin-top: 6px; color: #334155; }
+.to-tt-over { color: #b91c1c; }
+.to-lg-bud { font-style: normal; font-family: var(--to-mono); font-size: 10px; font-weight: 800; padding: 0 5px; border-radius: 999px; border: 1px solid rgba(15, 23, 42, .18); background: #fff; color: #334155; }
+.to-lg-plan.to-lg-red { background: rgba(220, 38, 38, .09); border-bottom-color: #dc2626; }
+
+/* Capacity layer: double-click (managers) opens the person's week, so no pointer hand while panning */
+#teamOverviewPage .vis-item.vis-background.plan { cursor: default; }
+#teamOverviewPage .vis-item.vis-background.plan-red .vis-item-content { color: #b91c1c; }
+#teamOverviewPage .vis-item.vis-background.plan-red .vis-item-content b { font-weight: 900; }
+.to-who-over { display: block; margin-top: 2px; font-style: normal; font-size: 11px; font-weight: 800; color: #b91c1c; }
+
+/* A person on only part of a phase: their bar is drawn on their own dates and moves with the phase */
+#teamOverviewPage .vis-item.vis-range.proj.phase.own-dates { border-style: dashed; }

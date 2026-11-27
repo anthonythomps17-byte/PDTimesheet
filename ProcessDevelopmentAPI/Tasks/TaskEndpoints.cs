@@ -212,11 +212,13 @@ public static class TaskEndpoints
         var tasks = app.MapGroup("/api/tasks").RequireAuthorization().RequireFeature(FeatureKeys.MyTasks);
 
         // ── My Day ───────────────────────────────────────────────────────────
-        tasks.MapGet("/my", async (ClaimsPrincipal user, AppDbContext db) =>
+        tasks.MapGet("/my", async (ClaimsPrincipal user, AppDbContext db, IConfiguration config) =>
         {
             var me = FeatureAuth.UserId(user)!.Value;
             var manager = FeatureAuth.IsManagerOrAdmin(user);
             var today = Today;
+            // This week's project budget hours, counted down by what's booked (never fails the page)
+            if (BudgetOps.TasksOn(config)) await BudgetOps.SyncUser(db, me, today);
 
             var open = await db.Tasks.AsNoTracking()
                 .Where(t => t.AssigneeId == me && !t.IsDraft && t.Status != TaskCodes.Done && t.Status != TaskCodes.Cancelled)

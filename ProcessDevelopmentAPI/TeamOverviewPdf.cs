@@ -11,7 +11,10 @@ using QuestPDF.Infrastructure;
 // ============================================================
 
 public record TeamOverviewPerson(int Id, string Name, decimal WeeklyHours, int DaysPerWeek);
-public record TeamOverviewPhase(int Id, string Name, string Start, string End, int SortOrder, List<int> Members);
+// MemberDates: people with their own dates inside the phase (others are on it for the whole phase)
+public record TeamOverviewMemberDates(int Id, string Start, string End);
+public record TeamOverviewPhase(int Id, string Name, string Start, string End, int SortOrder, List<int> Members,
+    List<TeamOverviewMemberDates>? MemberDates = null);
 public record TeamOverviewProject(int Id, string Code, string Name, string Start, string End, string? Stage, string? Status,
     List<int> Team, bool CanEdit, List<TeamOverviewPhase> Phases);
 public record TeamOverviewActual(int PersonId, int ProjectId, string WeekStart, decimal Hours);

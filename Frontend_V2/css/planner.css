@@ -193,3 +193,9 @@
 .pl-rv .pl-rv-none { min-height: 32px; padding: 4px 10px; }
 .pl-rv-total { margin: 0 0 10px; }
 @media (max-width: 700px) { .pl-rv thead { display: none; } .pl-rv td { display: block; border: none; padding: 2px 4px; } .pl-rv tr { display: block; padding: 8px 0; border-top: 1px solid var(--border); } }
+
+/* Week capacity: project budget hours (Team Overview) + other planned work + meetings vs hours free */
+.pl-capacity { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin: 0 0 10px; padding: 8px 14px; border-radius: 12px; background: #f0fdf4; border: 1px solid #bbf7d0; font-size: 13px; }
+.pl-capacity strong { color: #166534; }
+.pl-capacity-over { background: #fef2f2; border-color: #fecaca; }
+.pl-capacity-over strong { color: #b91c1c; }

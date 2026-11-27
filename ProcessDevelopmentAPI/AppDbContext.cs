@@ -7,6 +7,18 @@ public class AppDbContext : DbContext
     {
     }
 
+    // Booked time changed (any page, My Work, the planner or Claude): re-spread those people's
+    // weekly budget hours (BudgetSyncService) once the save has gone through
+    public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        var weeks = ChangeTracker.Entries<TimesheetEntry>()
+            .Where(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
+            .Select(e => e.Entity.TimesheetWeekId).Distinct().ToList();
+        var saved = await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+        if (weeks.Count > 0) BudgetSyncQueue.TimesheetChanged(weeks);
+        return saved;
+    }
+
     public DbSet<User> Users { get; set; }
     public DbSet<Role> Roles { get; set; }
     public DbSet<UserRole> UserRoles { get; set; }
@@ -197,6 +209,9 @@ public class AppDbContext : DbContext
         {
             entity.ToTable("ProjectPhaseMembers", "projects");
             entity.HasKey(e => new { e.ProjectPhaseId, e.UserId });
+            entity.Property(e => e.PlannedHours).HasColumnType("decimal(7,2)");
+            entity.Property(e => e.StartDate).HasColumnType("date");
+            entity.Property(e => e.EndDate).HasColumnType("date");
         });
 
         // TIMESHEETS
@@ -514,6 +529,13 @@ public class ProjectPhaseMember
 {
     public int ProjectPhaseId { get; set; }
     public int UserId         { get; set; }
+    // Hours set for this person on this phase (e.g. an overrun phase): a budget of its own on top
+    // of their planned hours on the project (add_phase_member_hours.sql)
+    public decimal? PlannedHours { get; set; }
+    // This person's own dates within the phase (both null = the whole phase). Inclusive, like the
+    // phase's; they move with the phase (add_phase_member_dates.sql)
+    public DateTime? StartDate { get; set; }
+    public DateTime? EndDate   { get; set; }
 }
 
 public class TimesheetWeek

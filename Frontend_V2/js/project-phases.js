@@ -143,7 +143,7 @@ function phMiniTimeline(phases, project) {
 
 function phRowHtml(ph, i, count, canEdit) {
   const chips = ph.members.length
-    ? ph.members.map(m => `<span class="ph-chip">${phEsc(m.name)}</span>`).join("")
+    ? ph.members.map(m => `<span class="ph-chip">${phEsc(m.name)}${m.hours > 0 ? ` · ${Number(m.hours)} h` : ""}${m.start && m.end ? ` · ${phRange(m.start, m.end)}` : ""}</span>`).join("")
     : `<span class="ph-none">No one on this phase yet</span>`;
   return `<div class="ph-row" data-ph-row="${ph.id}">
     ${canEdit ? `<div class="ph-order">
@@ -170,8 +170,26 @@ function phFormHtml() {
   const defStart = ph?.start || last || v.project.start || "";
   const defEnd   = ph?.end || "";
   const chosen   = new Set((ph?.members || []).map(m => m.id));
-  const person = p => `<label class="ph-pick${chosen.has(p.id) ? " on" : ""}">
-      <input type="checkbox" value="${p.id}" ${chosen.has(p.id) ? "checked" : ""}> ${phEsc(p.name)}</label>`;
+  const memberOf = new Map((ph?.members || []).map(m => [m.id, m]));
+  const withHours = !!v.phaseHours;    // false until the API that saves them is running
+  const withDates = !!v.memberDates;   // likewise for each person's own dates
+  // Each person: tick them onto the phase, and optionally give them hours of their own on it and
+  // their own dates within it (blank = the whole phase)
+  const person = p => {
+    const m = memberOf.get(p.id), on = chosen.has(p.id), off = on ? "" : "disabled";
+    return `<span class="ph-pickrow">
+      <label class="ph-pick${on ? " on" : ""}">
+        <input type="checkbox" value="${p.id}" ${on ? "checked" : ""}> ${phEsc(p.name)}</label>
+      ${withHours ? `<input type="number" class="ph-hrs" data-ph-hrs="${p.id}" min="0" max="9999" step="0.5" inputmode="decimal"
+        value="${m?.hours > 0 ? Number(m.hours) : ""}" placeholder="h" title="Hours for ${phEsc(p.name)} on this phase (optional)"
+        aria-label="Hours for ${phEsc(p.name)} on this phase" ${off}>` : ""}
+      ${withDates ? `<span class="ph-own">
+        <input type="date" class="ph-own-d" data-ph-from="${p.id}" value="${m?.start || ""}" ${off}
+          title="${phEsc(p.name)} from (blank = the phase's start)" aria-label="${phEsc(p.name)} from">
+        <span aria-hidden="true">–</span>
+        <input type="date" class="ph-own-d" data-ph-to="${p.id}" value="${m?.end || ""}" ${off}
+          title="${phEsc(p.name)} to (blank = the phase's end)" aria-label="${phEsc(p.name)} to"></span>` : ""}</span>`;
+  };
   const team   = v.people.filter(p => p.allocated);
   const others = v.people.filter(p => !p.allocated);
   return `<form class="ph-form" id="phForm" novalidate>
@@ -185,8 +203,9 @@ function phFormHtml() {
       <label>End<input id="phEnd" type="date" value="${defEnd}" required></label>
       <div class="ph-span">
         <div class="ph-label">People on this phase</div>
-        ${team.length ? `<div class="ph-sub">Project team</div><div class="ph-picks">${team.map(person).join("")}</div>` : ""}
-        ${others.length ? `<div class="ph-sub">Process Development team <span>· added to the project with 0 planned hours</span></div><div class="ph-picks">${others.map(person).join("")}</div>` : ""}
+        ${withHours ? `<p class="ph-help ph-hrs-help">Hours are optional: extra time for that person on this phase only, such as an overrun. They're spread over the phase's weeks (or over their own dates, if you set them) on the Team Overview and become a weekly task in their My Work, on top of their planned hours on the project. Leave blank for none.${withDates ? " Dates are optional too: when someone is only needed for part of the phase. Blank means the whole phase." : ""}</p>` : ""}
+        ${team.length ? `<div class="ph-sub">Project team</div><div class="ph-picks${withHours ? " ph-picks-list" : ""}">${team.map(person).join("")}</div>` : ""}
+        ${others.length ? `<div class="ph-sub">Process Development team <span>· added to the project with 0 planned hours</span></div><div class="ph-picks${withHours ? " ph-picks-list" : ""}">${others.map(person).join("")}</div>` : ""}
       </div>
       <label class="ph-span">Notes <span class="ph-opt">(optional)</span>
         <textarea id="phNotes" rows="2" maxlength="500">${phEsc(ph?.notes || "")}</textarea>
@@ -209,7 +228,13 @@ async function phPost(path, body) {
 
 async function phOnClick(e) {
   const pick = e.target.closest(".ph-pick input");
-  if (pick) { pick.closest(".ph-pick").classList.toggle("on", pick.checked); return; }
+  if (pick) {
+    pick.closest(".ph-pick").classList.toggle("on", pick.checked);
+    const row = pick.closest(".ph-pickrow");
+    row?.querySelectorAll(".ph-hrs, .ph-own-d").forEach(el => { el.disabled = !pick.checked; });
+    if (pick.checked) row?.querySelector(".ph-hrs")?.focus();
+    return;
+  }
   const btn = e.target.closest("[data-ph]");
   if (!btn) return;
   const id = Number(btn.dataset.id || 0);
@@ -251,21 +276,31 @@ document.addEventListener("submit", async e => {
   const end   = document.getElementById("phEnd").value;
   const notes = document.getElementById("phNotes").value.trim();
   const memberIds = [...document.querySelectorAll("#phForm .ph-pick input:checked")].map(i => Number(i.value));
+  const memberHours = memberIds.map(id => {
+    const raw = document.querySelector(`#phForm [data-ph-hrs="${id}"]`)?.value.trim();
+    const from = document.querySelector(`#phForm [data-ph-from="${id}"]`)?.value || null;
+    const to   = document.querySelector(`#phForm [data-ph-to="${id}"]`)?.value || null;
+    return { userId: id, hours: raw ? Number(raw) : null, start: from, end: to };
+  });
   const fail = text => { msg.textContent = text; };
   if (!name)          return fail("Give the phase a name.");
   if (!start || !end) return fail("Choose a start and an end date.");
   if (end < start)    return fail("The end date must be on or after the start date.");
+  if (memberHours.some(m => m.hours != null && !(m.hours >= 0 && m.hours <= 9999)))
+    return fail("Hours must be a number between 0 and 9,999.");
+  const outside = memberHours.find(m => (m.start && (m.start < start || m.start > end)) || (m.end && (m.end < start || m.end > end)) || (m.start && m.end && m.end < m.start));
+  if (outside) return fail("A person's dates must be inside the phase's dates, with the end on or after the start.");
 
   const btn = document.getElementById("phSaveBtn");
   btn.disabled = true; btn.textContent = "Saving…";
   try {
     const res = await phPost("/api/projects/phases/save", {
       projectId: phState.projectId, projectPhaseId: phState.editingId || 0,
-      phaseName: name, startDate: start, endDate: end, notes: notes || null, memberIds
+      phaseName: name, startDate: start, endDate: end, notes: notes || null, memberIds, memberHours
     });
     const added = res?.addedToTeam || [];
     phState.note = added.length
-      ? `Added ${added.join(", ")} to the project team with 0 planned hours. Set their hours with Edit project.`
+      ? `Added ${added.join(", ")} to the project team with 0 planned hours on the project. Hours you gave them on this phase are theirs to work to; set project hours with Edit project only if they'll work outside this phase.`
       : "";
     phState.editingId = null;
     showToast(res?.message || "Phase saved.", "success");

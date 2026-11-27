@@ -21,7 +21,9 @@ const toState = {
   projects: new Map(),
   people:   new Map(),   // id -> { id, name, weeklyHours, daysPerWeek }
   hours:    new Map(),   // "person|project|yyyy-mm-dd" -> hours that week
-  thisWeek: null, canEdit: false, editOn: true,
+  budgets:  new Map(),   // "person|project" -> weekly budget spread (GET /api/team-overview/capacity)
+  capacity: new Map(),   // person id -> [capacity rows by week]
+  thisWeek: null, canEdit: false, editOn: true, lastPan: 0,
   pending: null, saving: false, undo: [], undoTimer: null
 };
 
@@ -89,8 +91,15 @@ const toStatusLine  = p => toOnHold(p) ? `<div class="to-tt-hold">On hold</div>`
 function toParsePhase(ph) {
   const start = toD(ph.start), end = toD(ph.end);
   return { id: ph.id, name: ph.name, start, end, tlEnd: toTimelineEnd(end), sortOrder: ph.sortOrder ?? 0,
-    members: (ph.members || []).map(m => Number(typeof m === "object" ? m.id : m)) };
+    members: (ph.members || []).map(m => Number(typeof m === "object" ? m.id : m)),
+    // id -> { start, end, tlEnd }: people with their own dates inside the phase (the overview sends
+    // them as memberDates; the phase endpoints as start/end on each member)
+    own: new Map([...(ph.memberDates || []), ...(ph.members || []).filter(m => typeof m === "object" && m.start && m.end)]
+      .map(m => { const s = toD(m.start), e = toD(m.end); return [Number(m.id), { start: s, end: e, tlEnd: toTimelineEnd(e) }]; })) };
 }
+
+// A person's dates on a phase: their own, if set, else the phase's
+function toWin(ph, per) { return ph.own?.get(Number(per)) || ph; }
 
 // Everyone on the project: its team (allocations) plus anyone on one of its phases
 function toOnProject(p) { return new Set([...p.team, ...p.phases.flatMap(ph => ph.members)]); }
@@ -100,7 +109,7 @@ const toWeekTouches = (w, start, tlEnd) => start < toAddDays(w, 7) && tlEnd > w;
 // The phase whose bar carries this week's strip: the person's first phase (by SortOrder) covering
 // the week, so hours aren't drawn twice when their phases overlap.
 function toStripPhase(p, per, w) {
-  return p.phases.find(ph => ph.members.includes(per) && toWeekTouches(w, ph.start, ph.tlEnd))?.id ?? null;
+  return p.phases.find(ph => ph.members.includes(per) && toWeekTouches(w, toWin(ph, per).start, toWin(ph, per).tlEnd))?.id ?? null;
 }
 
 // Hours a project's people logged in weeks none of their phases touch (amber). `phases` lets the
@@ -112,7 +121,7 @@ function toOffPhaseHours(p, phases = p.phases) {
     const [per, proj, wk] = k.split("|");
     if (Number(proj) !== p.id || !on.has(Number(per))) return;
     const w = toD(wk);
-    if (!phases.some(ph => ph.members.includes(Number(per)) && toWeekTouches(w, ph.start, ph.tlEnd))) total += h;
+    if (!phases.some(ph => ph.members.includes(Number(per)) && toWeekTouches(w, toWin(ph, per).start, toWin(ph, per).tlEnd))) total += h;
   });
   return total;
 }
@@ -159,10 +168,11 @@ const toRow = (p, k) => (k == null ? { subgroup: `p${p.id}`, rowOrder: -(p.row *
 function toPhaseRows(p, per) {
   const rows = new Map(), ends = [];
   p.phases.filter(ph => ph.members.includes(per))
-    .sort((a, b) => a.start - b.start || a.sortOrder - b.sortOrder)
+    .sort((a, b) => toWin(a, per).start - toWin(b, per).start || a.sortOrder - b.sortOrder)
     .forEach(ph => {
-      let k = ends.findIndex(e => e <= ph.start);
-      if (k < 0) { k = ends.length; ends.push(ph.tlEnd); } else ends[k] = ph.tlEnd;
+      const win = toWin(ph, per);
+      let k = ends.findIndex(e => e <= win.start);
+      if (k < 0) { k = ends.length; ends.push(win.tlEnd); } else ends[k] = win.tlEnd;
       rows.set(ph.id, k);
     });
   return rows;
@@ -177,11 +187,45 @@ function toWeekRows(per, projectId, from, tlEnd) {
   return rows.length ? `<table>${rows.slice(-6).join("")}</table>` : `<div class="to-tt-m">Not started yet</div>`;
 }
 
+// ── Weekly budget hours ───────────────────────────────────────────────────────
+// The person's planned hours on the project spread over the weeks left, less what's booked
+
+// A phase bar uses that phase's own hours if it has some, else the person's hours on the project
+const toBudget = (per, projectId, phaseId) =>
+  (phaseId != null && toState.budgets.get(`${per}|${projectId}|${phaseId}`)) || toState.budgets.get(`${per}|${projectId}|`) ||
+  [...toState.budgets.values()].find(b => b.personId === per && b.projectId === projectId);
+
+function toBudgetLine(per, projectId, phaseId) {
+  const b = toBudget(per, projectId, phaseId);
+  if (!b) return "";
+  let text;
+  if (b.overrun > 0) text = `<b class="to-tt-over">Over budget by ${toNum(b.overrun)}h</b> (${toNum(b.booked)}h booked of ${toNum(b.budget)}h)`;
+  else if (b.pastEnd) text = `${toNum(b.remaining)}h of the ${toNum(b.budget)}h budget left after the end date`;
+  else if (!b.weeksLeft) text = `Budget ${toNum(b.budget)}h · ${toNum(b.booked)}h booked`;
+  else {
+    const now = b.thisWeek > 0 ? `${toNum(b.thisWeek)}h this week${b.thisWeekLeft < b.thisWeek ? ` (${toNum(b.thisWeekLeft)}h left)` : ""}` : "";
+    const later = b.perWeekAfter > 0 ? `${toNum(b.perWeekAfter)}h/week after` : "";
+    text = `Budget ${toNum(b.budget)}h · ${toNum(b.booked)}h booked · ${toNum(b.remaining)}h left over ${b.weeksLeft} week${b.weeksLeft === 1 ? "" : "s"}` +
+      (now || later ? `<br>${[now, later].filter(Boolean).join(" · ")}` : "");
+  }
+  return `<div class="to-tt-bud">${b.phaseName ? `<b>${toEsc(b.phaseName)} hours:</b> ` : ""}${text}</div>`;
+}
+
+// Small badge on the bar: this week's hours (or the next week it asks for), or "over budget"
+function toBudgetBadge(per, projectId, phaseId) {
+  const b = toBudget(per, projectId, phaseId);
+  if (!b) return "";
+  if (b.overrun > 0) return `<span class="to-bud to-bud-over" title="Over budget by ${toNum(b.overrun)}h">+${toNum(b.overrun)}h over</span>`;
+  const h = b.thisWeek > 0 ? b.thisWeek : b.perWeekAfter || Object.values(b.weekly || {}).find(v => v > 0) || 0;
+  return h > 0 ? `<span class="to-bud" title="Budget hours a week">${toNum(Math.round(h * 10) / 10)}h/wk</span>` : "";
+}
+
 function toProjectTooltip(p, per) {
   const who = toState.people.get(per)?.name || "";
   return `<div class="to-tt"><b>${toEsc(p.name)}</b>
     <div class="to-tt-m">${toEsc(p.code)} · ${toFmtRange(p.start, p.end)}</div>
     ${toStatusLine(p)}
+    ${toBudgetLine(per, p.id)}
     ${p.phases.length && !toState.showPhases ? `<div class="to-tt-m">${p.phases.length} phase${p.phases.length === 1 ? "" : "s"} · dates set by phases</div>` : ""}
     <div class="to-tt-who">${toEsc(who)}: ${toNum(toTotalHours(per, p.id))}h logged</div>
     ${toWeekRows(per, p.id, p.start, p.tlEnd)}</div>`;
@@ -195,9 +239,11 @@ function toPhaseTooltip(p, ph, per) {
     <div class="to-tt-m">${toEsc(p.code)} · ${toFmtRange(ph.start, ph.end)}</div>
     <div class="to-tt-span" title="Where this phase sits in the project"><i style="left:${left.toFixed(1)}%;width:${Math.min(width, 100 - left).toFixed(1)}%"></i></div>
     <div class="to-tt-m">Project ${toFmtRange(p.start, p.end)}</div>
+    ${ph.own?.has(per) ? `<div class="to-tt-bud"><b>${toEsc(who.split(" ")[0])}'s dates:</b> ${toFmtRange(toWin(ph, per).start, toWin(ph, per).end)} · change them in the project's Phases tab; they move with the phase</div>` : ""}
     ${toStatusLine(p)}
+    ${toBudgetLine(per, p.id, ph.id)}
     <div class="to-tt-who">${toEsc(who)}: ${toNum(toTotalHours(per, p.id))}h logged on the project</div>
-    ${toWeekRows(per, p.id, ph.start, ph.tlEnd)}</div>`;
+    ${toWeekRows(per, p.id, toWin(ph, per).start, toWin(ph, per).tlEnd)}</div>`;
 }
 
 // All bars and amber blocks for one project
@@ -211,10 +257,13 @@ function toProjectItems(p) {
       const rows = toPhaseRows(p, per);
       p.phases.forEach(ph => {
         if (!rows.has(ph.id)) return;
+        // Someone with their own dates inside the phase is drawn on those; their bar doesn't drag
+        // on its own (drag another lane's bar of the phase and theirs moves with it)
+        const win = toWin(ph, per), own = win !== ph;
         out.push({
-          id: toPhaseId(ph.id, per), group: per, type: "range", start: ph.start, end: ph.tlEnd, ...toRow(p, rows.get(ph.id)),
-          kind: "phase", projectId: p.id, phaseId: ph.id, personId: per, className: `${cls} phase`,
-          editable: editable ? TO_ITEM_EDIT : false, title: toPhaseTooltip(p, ph, per)
+          id: toPhaseId(ph.id, per), group: per, type: "range", start: win.start, end: win.tlEnd, ...toRow(p, rows.get(ph.id)),
+          kind: "phase", projectId: p.id, phaseId: ph.id, personId: per, className: `${cls} phase${own ? " own-dates" : ""}`,
+          editable: editable && !own ? TO_ITEM_EDIT : false, title: toPhaseTooltip(p, ph, per)
         });
       });
     });
@@ -241,7 +290,7 @@ function toOverrunItems(p) {
     const week = toD(wk);
     let why;
     if (phased) {
-      if (p.phases.some(ph => ph.members.includes(per) && toWeekTouches(week, ph.start, ph.tlEnd))) return;
+      if (p.phases.some(ph => ph.members.includes(per) && toWeekTouches(week, toWin(ph, per).start, toWin(ph, per).tlEnd))) return;
       why = "not on a phase this week";
     } else {
       if (!toWeekOutside(week, p.start, p.tlEnd)) return;
@@ -268,11 +317,11 @@ function toRefreshProject(p) {
 
 // Bar body: name(s) + code, and an empty strip track that toDrawStrips fills in
 function toTemplate(item) {
-  if (item.kind === "plan") return item.content;   // built in toAddPlanned with toEsc
+  if (item.kind === "plan") return item.content;   // built in toAddCapacity with toEsc
   if (item.kind !== "proj" && item.kind !== "phase") return item.content ? toEsc(item.content) : "";
   const p = toState.projects.get(item.projectId);
   if (!p) return "";
-  const hold = toStatusBadge(p);
+  const hold = toStatusBadge(p) + toBudgetBadge(item.personId, p.id, item.phaseId);
   if (item.kind === "phase") {
     const ph = p.phases.find(x => x.id === item.phaseId);
     return `<div class="to-bar"><span class="to-ph">${toEsc(ph?.name)}</span><span class="to-nm to-of">· ${toEsc(p.name)}</span><span class="to-code">${toEsc(p.code)}</span>${hold}</div><div class="to-strips"></div>`;
@@ -566,10 +615,10 @@ function toHint() {
   if (!el) return;
   el.classList.toggle("to-hint-warn", !toState.canEdit && toState.expired);
   el.innerHTML = toState.canEdit && toState.editOn
-    ? "<b>Editing:</b> click a bar to highlight it in every lane, then drag it to move the dates or drag either end to change the start or finish. Shift+click a phase to select the whole project and move all its phases together. Moves snap to whole weeks. Hover a bar for hours logged."
+    ? "<b>Editing:</b> drag a bar to move its dates, or drag either end to change the start or finish; you're asked to save before anything changes. Click a bar to highlight it in every lane; Shift+click a phase to select the whole project and move all its phases together. Moves snap to whole weeks. Hover a bar for hours logged and its weekly budget. Drag the background or the date header to scroll, mouse wheel to go up and down, Ctrl + wheel to zoom."
     : !toState.canEdit && toState.expired
     ? "<b>Your sign-in has expired, so dates are read-only.</b> Sign out and sign back in to move project dates."
-    : "<b>Read-only view:</b> click a bar to highlight it in every lane; hover it for hours logged. Drag to scroll, Ctrl + scroll to zoom.";
+    : "<b>Read-only view:</b> click a bar to highlight it in every lane; hover it for hours logged and its weekly budget. Drag to scroll, Ctrl + wheel to zoom.";
 }
 
 function toRefreshAll() { toState.projects.forEach(toRefreshProject); }
@@ -589,6 +638,19 @@ function toSetShowPhases(on) {
   toState.timeline?.setSelection([]);
   toRefreshAll();
 }
+
+// Tall enough to fill the window below the board's top (as first shown), so the page itself
+// barely scrolls and the lanes scroll under the frozen date header
+function toBoardHeight() {
+  const top = toEl("toBoard")?.getBoundingClientRect().top + window.scrollY || 300;
+  return Math.max(360, Math.round(window.innerHeight - top - 56));
+}
+
+let toResizeTimer = null;
+window.addEventListener("resize", () => {
+  clearTimeout(toResizeTimer);
+  toResizeTimer = setTimeout(() => toState.timeline?.setOptions({ maxHeight: toBoardHeight() }), 150);
+});
 
 // 6 weeks back to 12 ahead; fewer on narrow screens so the week labels stay readable
 function toDefaultWindow() {
@@ -736,7 +798,9 @@ function toRenderShell(host) {
       </div>
       <div class="to-legend">
         <span><i class="to-lg-strip"></i>Hours logged that week (darker = more)</span>
-        <span><i class="to-lg-plan"></i>Planned in the week planner (amber over 90%, red over 100% of the hours free)</span>
+        <span><i class="to-lg-plan"></i>Week load: budget hours + planned work + meetings vs hours free (amber over 90%)</span>
+        <span><i class="to-lg-plan to-lg-red"></i>Not enough time that week</span>
+        <span><i class="to-lg-bud">5h/wk</i>Budget hours a week (planned hours spread over the weeks left, less time booked)</span>
         <span><i class="to-lg-over"></i>Time logged outside project dates or phases</span>
         <span><i class="to-lg-hold"></i>Project on hold</span>
         <span><i class="to-lg-done"></i>Project complete</span>
@@ -791,6 +855,8 @@ function toBuild(data) {
   toState.expired  = toTokenExpired();
   toState.editOn   = toState.canEdit;
   toState.undo     = [];
+  toState.budgets  = new Map();
+  toState.capacity = new Map();
   toState.people   = new Map(data.people.map(p => [p.id, p]));
   toState.projects = new Map(data.projects.map((p, i) => {   // API returns them in start-date order
     const start = toD(p.start), end = toD(p.end);
@@ -859,16 +925,25 @@ function toBuild(data) {
       template: i => `<div class="to-tt">${toFmtRange(toRoundDay(i.start), toDbEnd(toRoundDay(i.end)))}</div>`
     },
     onMove: toOnMove,
+    // A bar drags straight away. Without this a bar had to be clicked (selected) first, and
+    // dragging an unselected bar panned the view instead, so the move was never saved.
+    itemsAlwaysDraggable: { item: true, range: true },
     dataAttributes: ["id"],
     horizontalScroll: false, zoomKey: "ctrlKey",
+    // The lanes scroll inside the board under a fixed date header (a frozen pane), so the dates
+    // stay in view however far down the people go
+    verticalScroll: true, maxHeight: toBoardHeight(),
     xss: { disabled: true }   // content is built here; every DB string goes through toEsc
   });
   toState.timeline = tl;
   tl.on("changed", toDrawStrips);
-  toAddPlanned();
-  // Managers: click a lane's week to open that person's planner for it, read-only
-  tl.on("click", props => {
+  tl.on("rangechange", e => { if (e.byUser) toState.lastPan = Date.now(); });
+  toAddCapacity();
+  // Managers: double-click a lane's week to open that person's planner for it, read-only. A single
+  // click used to do it, so a short drag to pan the timeline could land you on My Work.
+  tl.on("doubleClick", props => {
     if (!props.group || !props.time || (props.what !== "background" && props.item)) return;
+    if (Date.now() - toState.lastPan < 400) return;
     if (!toIsManager() || !window.hasFeature?.("Planner")) return;
     location.hash = `#myDay/week?user=${props.group}&start=${toKey(toMonday(props.time))}`;
     navigateTo("myDay");
@@ -911,34 +986,68 @@ async function toLoad() {
 
 const teamOverviewModule = { async load() { await toLoad(); } };
 
-// ── Planned layer (week planner) ──────────────────────────────────────────────
-// Each person's planned task hours and meetings per week against the hours they have that week
-// (working pattern less holidays), shading the lane by how full it is, so overload shows before
-// more work is given out. Only weeks someone has planned are shown.
+// ── Capacity layer: weekly budget hours + the week planner ────────────────────
+// Per person per week from this week on: their project budget hours (planned hours spread over
+// the weeks left, less what's booked), plus other planned work and meetings from the week planner,
+// against the hours they have (working pattern less holidays). The lane is shaded by how full the
+// week is; red, with "Not enough time", when it doesn't fit.
 
 const toIsManager = () => (getSessionUser()?.roles || []).some(r => /^(admin|manager)$/i.test(String(r)));
 
-async function toAddPlanned() {
+function toCapacityText(r) {
+  const parts = [`${toNum(r.projectHours)}h budget`];
+  if (Number(r.plannedHours)) parts.push(`${toNum(r.plannedHours)}h planned`);
+  if (Number(r.busyHours)) parts.push(`${toNum(r.busyHours)}h meetings`);
+  return `${parts.join(" + ")} of ${toNum(r.availableHours)}h`;
+}
+
+async function toAddCapacity() {
   const items = toState.items;
   if (!items || !toState.thisWeek) return;
-  let rows;
+  let data;
   try {
-    rows = await apiRequest(`/api/overview/planned?from=${toKey(toAddDays(toState.thisWeek, -7))}&to=${toKey(toAddDays(toState.thisWeek, 7 * 12))}`);
-  } catch { return; }   // the planned layer is extra: the swimlane works without it
+    data = await apiRequest(`/api/team-overview/capacity?from=${toKey(toState.thisWeek)}&weeks=26`);
+  } catch { return; }   // the layer is extra: the swimlane works without it
   if (items !== toState.items) return;
+
+  toState.budgets = new Map((data.budgets || []).map(b => [`${b.personId}|${b.projectId}|${b.phaseId ?? ""}`, b]));
+  toState.capacity = new Map();
+  (data.weeks || []).forEach(r => {
+    if (!toState.capacity.has(r.personId)) toState.capacity.set(r.personId, []);
+    toState.capacity.get(r.personId).push(r);
+  });
+
   items.remove(items.getIds({ filter: x => x.kind === "plan" }));
-  const click = toIsManager() && window.hasFeature?.("Planner") ? " Click to open their week." : "";
-  items.add(rows.filter(r => toState.people.has(r.personId)).map(r => {
-    const used = Number(r.plannedHours) + Number(r.busyHours);
+  const click = toIsManager() && window.hasFeature?.("Planner") ? " Double-click to open their week." : "";
+  items.add((data.weeks || []).filter(r => toState.people.has(r.personId)).map(r => {
     const avail = Number(r.availableHours);
-    const pct = avail > 0 ? used / avail * 100 : (used > 0 ? 999 : 0);
-    const tone = pct > 100 ? "red" : pct > 90 ? "amber" : "ok";
+    const pct = avail > 0 ? Number(r.demandHours) / avail * 100 : 999;
+    const tone = r.over ? "red" : pct > 90 ? "amber" : "ok";
     const start = toD(r.weekStart);
-    const text = `${toNum(r.plannedHours)}h planned${Number(r.busyHours) ? ` + ${toNum(r.busyHours)}h meetings` : ""} of ${toNum(avail)}h`;
+    const text = toCapacityText(r);
+    const detail = (r.projects || []).map(p => `${p.code} ${toNum(p.hours)}h`).join(", ");
+    const tip = `${r.over ? `Not enough time: short by ${toNum(r.shortBy)}h. ` : ""}${text}.${detail ? ` Budget: ${detail}.` : ""}${click}`;
     return {
       id: `plan|${r.personId}|${r.weekStart}`, group: r.personId, type: "background", kind: "plan",
       className: `plan plan-${tone}`, start, end: toAddDays(start, 7),
-      content: `<span class="to-plan-lbl" title="${toEsc(text + "." + click)}">${toEsc(text)}</span>`
+      content: `<span class="to-plan-lbl" title="${toEsc(tip)}">${r.over ? `<b>Not enough time</b> · ` : ""}${toEsc(text)}</span>`
     };
+  }));
+
+  toFlagLanes();
+  toRefreshAll();   // bars pick up their budget badges and tooltips
+}
+
+// Lane labels: a red note when one of the next 8 weeks doesn't fit
+function toFlagLanes() {
+  if (!toState.groups) return;
+  const until = toAddDays(toState.thisWeek, 7 * 8);
+  toState.groups.update([...toState.people.values()].map(p => {
+    const over = (toState.capacity.get(p.id) || []).filter(r => r.over && toD(r.weekStart) < until);
+    const first = over[0];
+    const flag = first
+      ? `<em class="to-who-over" title="${toEsc(over.map(r => `w/c ${toFmt(toD(r.weekStart))}: short by ${toNum(r.shortBy)}h`).join("\n"))}">Not enough time${over.length > 1 ? ` in ${over.length} weeks` : ` w/c ${toFmt(toD(first.weekStart))}`}</em>`
+      : "";
+    return { id: p.id, content: `<div class="to-who"><b>${toEsc(p.name)}</b><span>${toNum(p.weeklyHours)}h · ${p.daysPerWeek} days</span>${flag}</div>` };
   }));
 }
