@@ -16,7 +16,12 @@ using Microsoft.EntityFrameworkCore;
 // PhaseId: the phase the weekly task is for. PotPhaseId: set when these are hours set on a phase
 // (their own budget), null for the project's planned hours.
 public record BudgetLine(int UserId, int ProjectId, string Code, string Name, int? PhaseId, BudgetPlan Plan, decimal BookedThisWeek,
-    int? PotPhaseId = null, string? PotName = null);
+    int? PotPhaseId = null, string? PotName = null, DateTime? EstimateAsOf = null);
+
+// One thing on the Team Overview risk list (BudgetOps.Risks). Hours: the weekly rate, overrun or
+// most hours short; Remaining: hours left; Weeks: weeks affected; FirstWeek: the first of them.
+public record BudgetRisk(string Kind, string Level, int PersonId, int? ProjectId, string? Code, string? Name,
+    decimal Hours, decimal Remaining, int Weeks, string? FirstWeek, bool Estimate);
 
 public record CapacityProject(int ProjectId, string Code, string Name, decimal Hours);
 public record CapacityWeek(int PersonId, string WeekStart, decimal ProjectHours, List<CapacityProject> Projects,
@@ -55,8 +60,17 @@ public static class BudgetOps
         if (userIds != null) phaseHoursQuery = phaseHoursQuery.Where(m => userIds.Contains(m.UserId));
         var phaseHourIds = await phaseHoursQuery.Join(db.ProjectPhases.AsNoTracking(), m => m.ProjectPhaseId, ph => ph.ProjectPhaseId,
             (m, ph) => new { m.UserId, ph.ProjectId }).Distinct().ToListAsync();
+        // Estimates to complete: the latest row per project x person (a NULL row clears it)
+        var estQuery = db.ProjectEstimates.AsNoTracking();
+        if (userIds != null) estQuery = estQuery.Where(e => userIds.Contains(e.UserId));
+        var estimates = (await estQuery.ToListAsync())
+            .GroupBy(e => (e.UserId, e.ProjectId))
+            .Select(g => g.OrderByDescending(e => e.SetAt).ThenByDescending(e => e.ProjectEstimateId).First())
+            .Where(e => e.HoursToComplete != null)
+            .ToDictionary(e => (e.UserId, e.ProjectId));
 
-        var pairs = allocs.Select(a => (a.UserId, a.ProjectId)).Concat(phaseHourIds.Select(x => (x.UserId, x.ProjectId))).Distinct().ToList();
+        var pairs = allocs.Select(a => (a.UserId, a.ProjectId)).Concat(phaseHourIds.Select(x => (x.UserId, x.ProjectId)))
+            .Concat(estimates.Keys).Distinct().ToList();
         if (pairs.Count == 0) return new();
         var active = (await db.Users.AsNoTracking().Where(u => u.IsActive).Select(u => u.UserId).ToListAsync()).ToHashSet();
         var projectIds = pairs.Select(x => x.ProjectId).Distinct().ToList();
@@ -114,6 +128,20 @@ public static class BudgetOps
                 var thisWeek = mineHere.Where(b => b.EntryDate >= monday).Sum(b => b.Hours);
                 var plan = BudgetRules.Spread(hours, weeks.Where(w => Working(userId, w)).ToList(), before, thisWeek, monday);
                 return new BudgetLine(userId, projectId, code, p.ProjectName, pot ?? phaseNow, plan, thisWeek, pot, potName);
+            }
+
+            // An estimate to complete replaces the lot: the hours they still need from its date on,
+            // spread over all their weeks on the project, counted down by time booked since
+            if (estimates.TryGetValue((userId, projectId), out var est))
+            {
+                var asOf = est.AsOfDate.Date;
+                var since = mineBooked.Where(b => b.EntryDate.Date >= asOf).ToList();
+                var weeks = mine.Count > 0 ? mine.SelectMany(ph => WeeksOf(ph)) : BudgetRules.Weeks(p.StartDate!.Value, p.TargetEndDate!.Value);
+                var plan = BudgetRules.Spread(est.HoursToComplete!.Value, weeks.Where(w => w >= BudgetRules.Monday(asOf) && Working(userId, w)).ToList(),
+                    since.Where(b => b.EntryDate < monday).Sum(b => b.Hours), since.Where(b => b.EntryDate >= monday).Sum(b => b.Hours), monday);
+                lines.Add(new BudgetLine(userId, projectId, code, p.ProjectName, phaseNow, plan,
+                    since.Where(b => b.EntryDate >= monday).Sum(b => b.Hours), EstimateAsOf: asOf));
+                continue;
             }
 
             foreach (var ph in pots)
@@ -188,12 +216,12 @@ public static class BudgetOps
             if (plan.ThisWeek <= 0)
             {
                 // Not one of their weeks, or the budget is used up: nothing to do this week
-                if (task != null && TaskCodes.IsOpen(task.Status) && Close(task, plan, now)) changed++;
+                if (task != null && TaskCodes.IsOpen(task.Status) && Close(task, plan, now, line.EstimateAsOf)) changed++;
                 continue;
             }
 
             var title = BudgetRules.Title(line.Code, line.PotName != null ? $"{line.Name} · {line.PotName}" : line.Name, plan.ThisWeek);
-            var notes = BudgetRules.Notes(plan);
+            var notes = BudgetRules.Notes(plan, line.EstimateAsOf);
             if (task == null)
             {
                 db.Tasks.Add(new TaskItem
@@ -251,12 +279,12 @@ public static class BudgetOps
     }
 
     // Close a weekly task that has nothing to ask for this week. True if it changed.
-    static bool Close(TaskItem task, BudgetPlan plan, DateTime now)
+    static bool Close(TaskItem task, BudgetPlan plan, DateTime now, DateTime? estimateAsOf = null)
     {
         task.Status = plan.Remaining <= 0 ? TaskCodes.Done : TaskCodes.Cancelled;
         task.CompletedAt = task.Status == TaskCodes.Done ? now : null;
         task.RemainingHours = 0; task.RemainingUpdatedAt = now;
-        task.Notes = BudgetRules.Notes(plan);
+        task.Notes = BudgetRules.Notes(plan, estimateAsOf);
         task.UpdatedAt = now;
         return true;
     }
@@ -274,6 +302,107 @@ public static class BudgetOps
             if (await features.IsEnabledAsync(id, FeatureKeys.MyTasks))
                 changed += await SyncUser(db, id, today, logger);
         return changed;
+    }
+
+    // ── Risks ────────────────────────────────────────────────────────────────
+
+    // More than this many hours a week on one project for one person is flagged (appsettings
+    // "Budget": { "MaxWeeklyHours": 25 })
+    public static decimal MaxWeeklyHours(IConfiguration config) =>
+        decimal.TryParse(config["Budget:MaxWeeklyHours"], NumberStyles.Number, CultureInfo.InvariantCulture, out var h) && h > 0 ? h : 25m;
+
+    // What needs a manager's attention, worst first:
+    //   rate     – one person needs more than maxWeekly hours a week on one project
+    //   pastEnd  – hours left but no weeks left: the end date has passed
+    //   capacity – a person's weeks (next 8) where the work doesn't fit their hours
+    //   overrun  – over the planned hours with no estimate to complete set
+    public static List<BudgetRisk> Risks(IEnumerable<BudgetLine> pots, IEnumerable<CapacityWeek> weeks, decimal maxWeekly, DateTime today)
+    {
+        var risks = new List<BudgetRisk>();
+        foreach (var l in ByProject(pots))
+        {
+            var p = l.Plan;
+            var heavy = p.Weekly.Where(w => w.Value > maxWeekly).ToList();
+            if (heavy.Count > 0)
+                risks.Add(new BudgetRisk("rate", "high", l.UserId, l.ProjectId, l.Code, l.Name, heavy.Max(w => w.Value), p.Remaining,
+                    heavy.Count, Ymd(heavy.Min(w => w.Key)), l.EstimateAsOf != null));
+            if (p.PastEnd)
+                risks.Add(new BudgetRisk("pastEnd", "high", l.UserId, l.ProjectId, l.Code, l.Name, 0, p.Remaining, 0, null, l.EstimateAsOf != null));
+            if (p.Overrun > 0 && l.EstimateAsOf == null)
+                risks.Add(new BudgetRisk("overrun", "info", l.UserId, l.ProjectId, l.Code, l.Name, p.Overrun, 0, 0, null, false));
+        }
+        var until = Ymd(BudgetRules.Monday(today).AddDays(7 * 8));
+        foreach (var g in weeks.Where(w => w.Over && string.CompareOrdinal(w.WeekStart, until) < 0).GroupBy(w => w.PersonId))
+            risks.Add(new BudgetRisk("capacity", "medium", g.Key, null, null, null, g.Max(w => w.ShortBy), 0, g.Count(), g.Min(w => w.WeekStart), false));
+        var rank = new Dictionary<string, int> { ["high"] = 0, ["medium"] = 1, ["info"] = 2 };
+        return risks.OrderBy(r => rank[r.Level]).ThenByDescending(r => r.Hours).ToList();
+    }
+
+    // ── Estimate to complete ─────────────────────────────────────────────────
+
+    // Everyone on the project with their planned hours, booked hours, current estimate and what it
+    // asks for a week, plus the estimate history, for the project card's Estimate tab
+    public static async Task<object> EstimateView(AppDbContext db, IConfiguration config, Project project, bool canEdit, DateTime today)
+    {
+        var pid = project.ProjectId;
+        var allocs = await db.ProjectAllocations.AsNoTracking().Where(a => a.ProjectId == pid).ToListAsync();
+        var phaseIds = await db.ProjectPhases.AsNoTracking().Where(ph => ph.ProjectId == pid).Select(ph => ph.ProjectPhaseId).ToListAsync();
+        var members = await db.ProjectPhaseMembers.AsNoTracking().Where(m => phaseIds.Contains(m.ProjectPhaseId)).ToListAsync();
+        var rows = await db.ProjectEstimates.AsNoTracking().Where(e => e.ProjectId == pid).ToListAsync();
+        var current = rows.GroupBy(e => e.UserId)
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(e => e.SetAt).ThenByDescending(e => e.ProjectEstimateId).First());
+        var ids = allocs.Select(a => a.UserId).Concat(members.Select(m => m.UserId))
+            .Concat(current.Where(c => c.Value.HoursToComplete != null).Select(c => c.Key)).Distinct().ToList();
+        var nameIds = ids.Concat(rows.Where(r => r.SetByUserId != null).Select(r => r.SetByUserId!.Value)).Distinct().ToList();
+        var users = await db.Users.AsNoTracking().Where(u => nameIds.Contains(u.UserId)).ToDictionaryAsync(u => u.UserId);
+        ids = ids.Where(id => users.TryGetValue(id, out var u) && u.IsActive || current.ContainsKey(id)).ToList();
+
+        var booked = await db.TimesheetEntries.AsNoTracking()
+            .Where(e => e.ProjectId == pid && !NonProjectTypes.Contains(e.WorkType))
+            .Join(db.TimesheetWeeks.AsNoTracking(), e => e.TimesheetWeekId, w => w.TimesheetWeekId, (e, w) => new { w.UserId, e.EntryDate, e.Hours })
+            .ToListAsync();
+        var lines = ByProject((await Lines(db, today, ids, config)).Where(l => l.ProjectId == pid)).ToDictionary(l => l.UserId);
+        var thisMonday = BudgetRules.Monday(today);
+        string Name(int? id) => id != null && users.TryGetValue(id.Value, out var u) ? u.FullName : "";
+
+        var people = ids.Select(id =>
+        {
+            var est = current.GetValueOrDefault(id);
+            var has = est?.HoursToComplete != null;
+            var since = has ? booked.Where(b => b.UserId == id && b.EntryDate.Date >= est!.AsOfDate.Date).Sum(b => b.Hours) : 0;
+            var line = lines.GetValueOrDefault(id);
+            return new
+            {
+                id, name = Name(id),
+                planned = allocs.Where(a => a.UserId == id).Sum(a => a.AllocatedHours),
+                phaseHours = members.Where(m => m.UserId == id).Sum(m => m.PlannedHours ?? 0),
+                booked = booked.Where(b => b.UserId == id).Sum(b => b.Hours),
+                estimate = has ? new { hours = est!.HoursToComplete, asOf = Ymd(est.AsOfDate), setBy = Name(est.SetByUserId), bookedSince = since,
+                                       left = Math.Max(0, est.HoursToComplete!.Value - since) } : null,
+                weeksLeft = line?.Plan.WeeksLeft ?? 0,
+                thisWeek = line?.Plan.ThisWeek ?? 0,
+                perWeek = line?.Plan.Weekly.Values.DefaultIfEmpty(0).Max() ?? 0,
+                pastEnd = line?.Plan.PastEnd ?? false
+            };
+        }).OrderByDescending(p => p.planned).ThenBy(p => p.name).ToList();
+
+        return new
+        {
+            project = new
+            {
+                id = pid, code = project.ProjectNumber ?? project.ProjectCode ?? $"#{pid}", name = project.ProjectName,
+                start = project.StartDate.HasValue ? Ymd(project.StartDate.Value) : null,
+                end = project.TargetEndDate.HasValue ? Ymd(project.TargetEndDate.Value) : null,
+                ended = project.TargetEndDate.HasValue && project.TargetEndDate.Value.Date < today,
+                budgetHours = project.BudgetHours
+            },
+            canEdit, today = Ymd(today), maxWeeklyHours = MaxWeeklyHours(config),
+            people,
+            history = rows.OrderByDescending(r => r.SetAt).ThenByDescending(r => r.ProjectEstimateId).Take(20).Select(r => new
+            {
+                person = Name(r.UserId), hours = r.HoursToComplete, asOf = Ymd(r.AsOfDate), setBy = Name(r.SetByUserId), r.Notes
+            })
+        };
     }
 
     // ── Capacity ─────────────────────────────────────────────────────────────
@@ -373,6 +502,19 @@ public static class BudgetSyncQueue
     {
         foreach (var id in timesheetWeekIds) Weeks.Writer.TryWrite(id);
     }
+    // People whose budgets changed some other way (an estimate, moved dates): sent as -userId
+    public static void PeopleChanged(IEnumerable<int> userIds)
+    {
+        foreach (var id in userIds) Weeks.Writer.TryWrite(-id);
+    }
+    // Everyone on a project (its team and phase members)
+    public static async Task ProjectChanged(AppDbContext db, int projectId)
+    {
+        var ids = await db.ProjectAllocations.AsNoTracking().Where(a => a.ProjectId == projectId).Select(a => a.UserId)
+            .Concat(db.ProjectPhaseMembers.AsNoTracking().Where(m => db.ProjectPhases.Any(ph => ph.ProjectPhaseId == m.ProjectPhaseId && ph.ProjectId == projectId)).Select(m => m.UserId))
+            .Distinct().ToListAsync();
+        PeopleChanged(ids);
+    }
     public static ChannelReader<int> Reader => Weeks.Reader;
 }
 
@@ -413,8 +555,10 @@ public sealed class BudgetSyncService(IServiceScopeFactory scopes, IConfiguratio
                 using var s = scopes.CreateScope();
                 var db = s.ServiceProvider.GetRequiredService<AppDbContext>();
                 var features = s.ServiceProvider.GetRequiredService<FeatureService>();
-                var userIds = await db.TimesheetWeeks.AsNoTracking().Where(w => weekIds.Contains(w.TimesheetWeekId))
-                    .Select(w => w.UserId).Distinct().ToListAsync(stop);
+                var fromWeeks = weekIds.Where(i => i > 0).ToList();
+                var userIds = (await db.TimesheetWeeks.AsNoTracking().Where(w => fromWeeks.Contains(w.TimesheetWeekId))
+                    .Select(w => w.UserId).Distinct().ToListAsync(stop))
+                    .Concat(weekIds.Where(i => i < 0).Select(i => -i)).Distinct().ToList();
                 foreach (var id in userIds)
                     if (await features.IsEnabledAsync(id, FeatureKeys.MyTasks))
                         await BudgetOps.SyncUser(db, id, DateTime.Today, logger);

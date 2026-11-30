@@ -363,3 +363,38 @@
 
 /* A person on only part of a phase: their bar is drawn on their own dates and moves with the phase */
 #teamOverviewPage .vis-item.vis-range.proj.phase.own-dates { border-style: dashed; }
+
+/* Zoom picker */
+.to-zoom { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 800; color: var(--muted); }
+.to-zoom select { width: auto; min-height: 30px; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 800; }
+
+/* Over the weekly limit on one project */
+.to-bud.to-bud-hot { color: #fff; background: #dc2626; border-color: #dc2626; }
+
+/* Risks list */
+.to-risk-btn.to-risk-hot { border-color: #fecaca; color: #b91c1c; }
+.to-risk-btn.to-risk-hot.on { background: #dc2626; border-color: #dc2626; color: #fff; }
+.to-risks { border: 1px solid #fecaca; background: #fffafa; border-radius: 14px; padding: 10px 14px; font-size: 13px; }
+.to-risks[hidden] { display: none; }
+.to-risks-head { font-weight: 900; margin-bottom: 6px; }
+.to-risks-head span { font-weight: 600; color: var(--muted); font-size: 12px; }
+.to-risks ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.to-risks details { margin-top: 8px; }
+.to-risks summary { cursor: pointer; font-size: 12px; font-weight: 800; color: var(--muted); }
+.to-risks details ul { margin-top: 6px; }
+.to-risk { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; justify-content: space-between; padding: 6px 10px; border-radius: 10px; background: #fff; border-left: 4px solid #cbd5e1; }
+.to-risk-high { border-left-color: #dc2626; }
+.to-risk-medium { border-left-color: #f59e0b; }
+.to-risk-txt { flex: 1 1 360px; min-width: 0; }
+.to-risk-acts { display: flex; gap: 6px; }
+.to-risk-act { font-size: 11px; font-weight: 800; padding: 2px 10px; border-radius: 999px; border: 1px solid #cbd5e1; background: #fff; color: #334155; cursor: pointer; }
+.to-risk-act:hover { background: #f1f5f9; }
+
+/* Click a bar: its dates to type in, and the project card */
+.to-pick[hidden] { display: none; }
+.to-pk-dates { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-top: 6px; }
+.to-pk-dates label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 800; color: var(--muted); }
+.to-pk-dates input { width: auto; min-height: 32px; }
+.to-pk-x { width: 32px; height: 32px; border: 1px solid #e2e8f0; border-radius: 999px; background: #f8fafc; color: #64748b; cursor: pointer; }
+#teamOverviewPage .vis-item .to-nm, #teamOverviewPage .vis-item .to-code { cursor: pointer; }
+#teamOverviewPage .vis-item .to-nm:hover { text-decoration: underline; }

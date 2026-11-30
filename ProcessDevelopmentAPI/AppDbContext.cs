@@ -29,6 +29,7 @@ public class AppDbContext : DbContext
     public DbSet<ProjectAllocation> ProjectAllocations { get; set; }
     public DbSet<ProjectPhase> ProjectPhases { get; set; }
     public DbSet<ProjectPhaseMember> ProjectPhaseMembers { get; set; }
+    public DbSet<ProjectEstimate> ProjectEstimates { get; set; }
     public DbSet<TimesheetWeek> TimesheetWeeks { get; set; }
     public DbSet<TimesheetEntry> TimesheetEntries { get; set; }
     public DbSet<ExtraHoursLedger> ExtraHoursLedger { get; set; }
@@ -212,6 +213,16 @@ public class AppDbContext : DbContext
             entity.Property(e => e.PlannedHours).HasColumnType("decimal(7,2)");
             entity.Property(e => e.StartDate).HasColumnType("date");
             entity.Property(e => e.EndDate).HasColumnType("date");
+        });
+
+        modelBuilder.Entity<ProjectEstimate>(entity =>
+        {
+            entity.ToTable("ProjectEstimates", "projects");
+            entity.HasKey(e => e.ProjectEstimateId);
+            entity.Property(e => e.HoursToComplete).HasColumnType("decimal(7,2)");
+            entity.Property(e => e.AsOfDate).HasColumnType("date");
+            entity.Property(e => e.Notes).HasMaxLength(500);
+            entity.HasIndex(e => new { e.ProjectId, e.UserId });
         });
 
         // TIMESHEETS
@@ -536,6 +547,21 @@ public class ProjectPhaseMember
     // phase's; they move with the phase (add_phase_member_dates.sql)
     public DateTime? StartDate { get; set; }
     public DateTime? EndDate   { get; set; }
+}
+
+// Estimate to complete: the hours a person still needs on a project from AsOfDate on. Each save
+// adds a row (history); the latest row per project × person is the current one, and a row with
+// HoursToComplete NULL clears it (back to planned hours less booked). See add_project_estimates.sql.
+public class ProjectEstimate
+{
+    public int      ProjectEstimateId { get; set; }
+    public int      ProjectId         { get; set; }
+    public int      UserId            { get; set; }
+    public decimal? HoursToComplete   { get; set; }
+    public DateTime AsOfDate          { get; set; }   // time booked from this date on counts against it
+    public string?  Notes             { get; set; }
+    public int?     SetByUserId       { get; set; }
+    public DateTime SetAt             { get; set; } = DateTime.UtcNow;
 }
 
 public class TimesheetWeek

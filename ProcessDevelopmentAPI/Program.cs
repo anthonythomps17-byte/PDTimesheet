@@ -4843,25 +4843,87 @@ app.MapGet("/api/team-overview/capacity", async (DateTime? from, int? weeks, App
 {
     var today  = DateTime.Today;
     var monday = BudgetRules.Monday(from ?? today);
-    var count  = Math.Clamp(weeks ?? 26, 1, 53);
-    var people = (await PdTeamUserIds(db))
-        .Concat(await db.ProjectAllocations.AsNoTracking().Where(a => a.AllocatedHours > 0).Select(a => a.UserId).Distinct().ToListAsync())
-        .Distinct().ToList();
-    var lines = await BudgetOps.Lines(db, today, people, config);
-    var rows  = await BudgetOps.Capacity(db, config, people, monday, count, today);
+    var count  = Math.Clamp(weeks ?? 26, 1, 80);
+    var lines  = await BudgetOps.Lines(db, today, null, config);
+    var people = (await PdTeamUserIds(db)).Concat(lines.Select(l => l.UserId)).Distinct().ToList();
+    var rows   = await BudgetOps.Capacity(db, config, people, monday, count, today);
     var thisMonday = BudgetRules.Monday(today);
+    var maxWeekly  = BudgetOps.MaxWeeklyHours(config);
     return Results.Ok(new
     {
         today = Ymd(today),
+        maxWeeklyHours = maxWeekly,
         weeks = rows,
         budgets = lines.Select(l => new
         {
             personId = l.UserId, projectId = l.ProjectId, phaseId = l.PotPhaseId, phaseName = l.PotName, budget = l.Plan.Budget, booked = l.Plan.Booked,
             remaining = l.Plan.Remaining, overrun = l.Plan.Overrun, thisWeek = l.Plan.ThisWeek, thisWeekLeft = l.Plan.ThisWeekLeft,
             weeksLeft = l.Plan.WeeksLeft, pastEnd = l.Plan.PastEnd,
+            estimateAsOf = l.EstimateAsOf.HasValue ? Ymd(l.EstimateAsOf.Value) : null,
             perWeekAfter = l.Plan.Weekly.Where(w => w.Key > thisMonday).Select(w => w.Value).FirstOrDefault(),
             weekly = l.Plan.Weekly.ToDictionary(w => Ymd(w.Key), w => w.Value)
-        })
+        }),
+        risks = BudgetOps.Risks(lines, rows, maxWeekly, today)
+    });
+}).RequireAuthorization();
+
+// Estimate to complete: per person on a project, the hours they still need from today. Replaces
+// planned hours less booked in the weekly spread and the weekly tasks (BudgetOps.Lines).
+app.MapGet("/api/projects/{projectId:int}/estimate", async (int projectId, ClaimsPrincipal userClaims, AppDbContext db, IConfiguration config) =>
+{
+    var project = await db.Projects.AsNoTracking().FirstOrDefaultAsync(p => p.ProjectId == projectId);
+    if (project == null) return Results.NotFound(new { success = false, message = "Project not found." });
+    return Results.Ok(await BudgetOps.EstimateView(db, config, project, CanEditProject(userClaims, project) && IsProjectOpen(project), DateTime.Today));
+}).RequireAuthorization();
+
+// Save estimates: people = [{ userId, hours }] (hours null = clear it, back to planned hours less
+// booked). Only changed ones are saved, as new rows dated today.
+app.MapPost("/api/projects/{projectId:int}/estimate", async (int projectId, SaveEstimateRequest request, ClaimsPrincipal userClaims, HttpContext http, AppDbContext db, IConfiguration config) =>
+{
+    var uid = GetCurrentUserId(userClaims);
+    if (uid == null) return Results.Json(new { success = false, message = "Sign in to set an estimate." }, statusCode: 401);
+    var project = await db.Projects.FirstOrDefaultAsync(p => p.ProjectId == projectId);
+    if (project == null) return Results.NotFound(new { success = false, message = "Project not found." });
+    if (!CanEditProject(userClaims, project))
+        return Results.Json(new { success = false, message = "Only managers, admins or this project's manager can set its estimate." }, statusCode: 403);
+    if (!IsProjectOpen(project))
+        return Results.BadRequest(new { success = false, message = "This project is closed." });
+    var notes = string.IsNullOrWhiteSpace(request.Notes) ? null : request.Notes.Trim();
+    if (notes?.Length > 500) return Results.BadRequest(new { success = false, message = "Keep the note under 500 characters." });
+
+    var wanted = (request.People ?? new List<EstimateHours>()).GroupBy(p => p.UserId).Select(g => g.Last()).ToList();
+    if (wanted.Any(p => p.Hours < 0 || p.Hours > 99999))
+        return Results.BadRequest(new { success = false, message = "Hours must be between 0 and 99,999." });
+    var ids = wanted.Select(p => p.UserId).ToList();
+    if (await db.Users.CountAsync(u => ids.Contains(u.UserId)) != ids.Count)
+        return Results.BadRequest(new { success = false, message = "One of the people wasn't found." });
+
+    var current = (await db.ProjectEstimates.Where(e => e.ProjectId == projectId && ids.Contains(e.UserId)).ToListAsync())
+        .GroupBy(e => e.UserId).ToDictionary(g => g.Key, g => g.OrderByDescending(e => e.SetAt).ThenByDescending(e => e.ProjectEstimateId).First().HoursToComplete);
+    var changed = new List<int>();
+    foreach (var p in wanted)
+    {
+        var hours = p.Hours.HasValue ? Math.Round(p.Hours.Value, 2) : (decimal?)null;
+        if (current.GetValueOrDefault(p.UserId) == hours) continue;
+        db.ProjectEstimates.Add(new ProjectEstimate
+        {
+            ProjectId = projectId, UserId = p.UserId, HoursToComplete = hours, AsOfDate = DateTime.Today,
+            Notes = notes, SetByUserId = uid, SetAt = DateTime.UtcNow
+        });
+        changed.Add(p.UserId);
+    }
+    await db.SaveChangesAsync();
+    if (changed.Count > 0)
+    {
+        await TryAudit(db, app.Logger, userClaims, http, "SetEstimate", "Project", projectId.ToString(), null,
+            new { People = wanted.Where(p => changed.Contains(p.UserId)).Select(p => new { p.UserId, p.Hours }), Notes = notes });
+        BudgetSyncQueue.PeopleChanged(changed);
+    }
+    return Results.Ok(new
+    {
+        success = true,
+        message = changed.Count == 0 ? "Nothing changed." : $"Estimate saved for {changed.Count} {(changed.Count == 1 ? "person" : "people")}.",
+        view = await BudgetOps.EstimateView(db, config, project, true, DateTime.Today)
     });
 }).RequireAuthorization();
 
@@ -4917,6 +4979,7 @@ app.MapPost("/api/projects/update-dates", async (UpdateProjectDatesRequest reque
     project.StartFY       = DeriveFY(start);
     project.EndFY         = DeriveFY(end);
     await db.SaveChangesAsync();
+    await BudgetSyncQueue.ProjectChanged(db, project.ProjectId);   // re-spread its people's weekly hours
 
     // Best effort: a failed audit write must not undo the date change
     try
@@ -5062,6 +5125,7 @@ app.MapPost("/api/projects/phases/save", async (SavePhaseRequest request, Claims
     await DeriveProjectDatesFromPhases(db, project);
     await db.SaveChangesAsync();
     await tx.CommitAsync();
+    await BudgetSyncQueue.ProjectChanged(db, project!.ProjectId);   // re-spread its people's weekly hours
 
     await TryAudit(db, app.Logger, userClaims, http, request.ProjectPhaseId > 0 ? "UpdatePhase" : "AddPhase", "ProjectPhase",
         phase.ProjectPhaseId.ToString(), oldValues,
@@ -5103,6 +5167,7 @@ app.MapPost("/api/projects/phases/update-dates", async (UpdatePhaseDatesRequest 
     await DeriveProjectDatesFromPhases(db, project!);
     await db.SaveChangesAsync();
     await tx.CommitAsync();
+    await BudgetSyncQueue.ProjectChanged(db, project!.ProjectId);   // re-spread its people's weekly hours
 
     await TryAudit(db, app.Logger, userClaims, http, "UpdatePhaseDates", "ProjectPhase", phase.ProjectPhaseId.ToString(),
         oldValues, new { StartDate = Ymd(start), EndDate = Ymd(end) });
@@ -5141,6 +5206,7 @@ app.MapPost("/api/projects/phases/shift", async (ShiftPhasesRequest request, Cla
     await DeriveProjectDatesFromPhases(db, project!);
     await db.SaveChangesAsync();
     await tx.CommitAsync();
+    await BudgetSyncQueue.ProjectChanged(db, project!.ProjectId);   // re-spread its people's weekly hours
 
     await TryAudit(db, app.Logger, userClaims, http, "ShiftPhases", "Project", project!.ProjectId.ToString(),
         null, new { Days = request.Days, Phases = phases.Count });
@@ -5175,6 +5241,7 @@ app.MapPost("/api/projects/phases/delete", async (PhaseIdRequest request, Claims
     await DeriveProjectDatesFromPhases(db, project!);
     await db.SaveChangesAsync();
     await tx.CommitAsync();
+    await BudgetSyncQueue.ProjectChanged(db, project!.ProjectId);   // re-spread its people's weekly hours
 
     await TryAudit(db, app.Logger, userClaims, http, "DeletePhase", "ProjectPhase", request.ProjectPhaseId.ToString(), oldValues, null);
     return Results.Ok(new { success = true, message = "Phase deleted.", view = await PhaseView(db, project!, userClaims) });
@@ -6463,4 +6530,16 @@ public class PhaseMemberHours
     public decimal?  Hours  { get; set; }
     public DateTime? Start  { get; set; }   // their own dates within the phase; both missing = the whole phase
     public DateTime? End    { get; set; }
+}
+
+public class SaveEstimateRequest
+{
+    public List<EstimateHours>? People { get; set; }
+    public string?              Notes  { get; set; }
+}
+
+public class EstimateHours
+{
+    public int      UserId { get; set; }
+    public decimal? Hours  { get; set; }   // null = clear the estimate
 }

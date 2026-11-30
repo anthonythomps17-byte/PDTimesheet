@@ -2377,6 +2377,28 @@ function projOrderList(field) {
   return [...new Set(String(field || "").split(/[,;\s]+/).map(s => s.trim()).filter(s => /\d/.test(s)))];
 }
 
+// Same rule as the Projects page's Edit buttons: managers/admins, or the project's own manager
+function projCanEditRaw(project) {
+  const canViewAll = (window.isAdmin && window.isAdmin()) || (window.isManager && window.isManager());
+  return canViewAll || Number(adminPick(project, "projectManagerUserId", "ProjectManagerUserId") || 0) === projCurrentUserId();
+}
+
+// Open a project's card from anywhere (e.g. the Team Overview), optionally on a tab. Loads the
+// projects and users the card needs if the Projects page hasn't been opened yet.
+async function projOpenById(projectId, tab) {
+  const st = projectDashboardState;
+  if (!st.allRawProjects.length) {
+    const [data, users] = await Promise.all([api.projectFinancialDashboard(), api.users().catch(() => [])]);
+    st.allRawProjects = projectAsArray(data.projects || data.data?.projects || data, "projects");
+    st.allUsers = Array.isArray(users) ? users : [];
+  }
+  const raw = st.allRawProjects.find(p => Number(adminPick(p, "projectId", "ProjectId")) === Number(projectId));
+  if (!raw) { showToast("That project isn't on your projects list.", "error"); return; }
+  await projShowDetailPanel(raw);
+  if (tab) document.querySelector(`#projDetailPanel .proj-detail-tab[data-tab="${tab}"]`)?.click();
+}
+window.projOpenById = projOpenById;
+
 async function projShowDetailPanel(project) {
   const id      = adminPick(project, "projectId",          "ProjectId")          || 0;
   const name    = adminPick(project, "projectName",         "ProjectName")         || "Project";
@@ -2416,7 +2438,10 @@ async function projShowDetailPanel(project) {
           <h3 style="margin:0;font-size:17px;font-weight:900;">${name}</h3>
           ${manager ? `<div style="font-size:12px;color:#64748b;margin-top:2px;">Manager: <b>${manager}</b></div>` : ""}
         </div>
-        <button id="projDetailClose" style="width:32px;height:32px;border:1px solid #e2e8f0;border-radius:999px;background:#f8fafc;cursor:pointer;font-size:14px;color:#64748b;flex-shrink:0;">✕</button>
+        <div style="display:flex;gap:8px;align-items:center;flex-shrink:0;">
+          ${projCanEditRaw(project) ? `<button id="projDetailEdit" type="button" class="secondary-btn" style="font-size:12px;padding:5px 12px;">Edit project</button>` : ""}
+          <button id="projDetailClose" style="width:32px;height:32px;border:1px solid #e2e8f0;border-radius:999px;background:#f8fafc;cursor:pointer;font-size:14px;color:#64748b;flex-shrink:0;">✕</button>
+        </div>
       </div>
 
       <!-- Scrollable body -->
@@ -2454,6 +2479,7 @@ async function projShowDetailPanel(project) {
           <button class="proj-detail-tab" data-tab="time" style="padding:8px 16px;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:#64748b;">Time Entries</button>
           <button class="proj-detail-tab" data-tab="updates" style="padding:8px 16px;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:#64748b;">Monthly Updates</button>
           <button class="proj-detail-tab" data-tab="phases" style="padding:8px 16px;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:#64748b;">Phases</button>
+          <button class="proj-detail-tab" data-tab="estimate" style="padding:8px 16px;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:#64748b;">Estimate to complete</button>
           ${window.hasFeature?.("Meetings") ? `<button class="proj-detail-tab" data-tab="meetings" style="padding:8px 16px;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:#64748b;">Meetings</button>` : ""}
           ${window.hasFeature?.("Meetings") ? `<button class="proj-detail-tab" data-tab="actions" style="padding:8px 16px;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:#64748b;">Actions</button>` : ""}
           <button class="proj-detail-tab" data-tab="notes" style="padding:8px 16px;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:#64748b;">Notes</button>
@@ -2482,8 +2508,14 @@ async function projShowDetailPanel(project) {
     setTimeout(() => panel.remove(), 300);
     // Phase changes can move the project's dates: refresh the Projects page behind
     if (panel.dataset.changed) { projectDashboardState.allRawProjects = []; projectsModule.load(); }
+    // Pages behind (the Team Overview) can redraw with the new details
+    document.dispatchEvent(new CustomEvent("pd:project-card-closed", { detail: { projectId: id, changed: !!panel.dataset.changed } }));
   };
 
+  document.getElementById("projDetailEdit")?.addEventListener("click", () => {
+    panel.dataset.changed = "1";   // the edit form may change dates or the team
+    projShowEditModal(project, projectDashboardState.allUsers);
+  });
   document.getElementById("projDetailClose").addEventListener("click", close);
   document.getElementById("projDetailBackdrop").addEventListener("click", close);
   document.addEventListener("keydown", function esc(e) {
@@ -2681,6 +2713,11 @@ async function projLoadDetailTab(tab, projectId, orderNumber, fmtMoney, fmtDate,
         const s = document.getElementById("projDetailStart"), e = document.getElementById("projDetailEnd");
         if (s) s.textContent = fmtDate(view?.project?.start || "");
         if (e) e.textContent = fmtDate(view?.project?.end || "");
+      });
+    } else if (tab === "estimate") {
+      await projLoadEstimateTab(content, projectId, () => {
+        const panel = document.getElementById("projDetailPanel");
+        if (panel) panel.dataset.changed = "1";
       });
     } else if (tab === "notes") {
       await meetingsProjectNotesTab(content, projectId);

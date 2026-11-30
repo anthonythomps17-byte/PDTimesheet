@@ -90,8 +90,10 @@ public static class BudgetRules
         return head.Length + tail.Length <= 200 ? head + tail : head[..(200 - tail.Length - 1)] + "…" + tail;
     }
 
-    public static string Notes(BudgetPlan p) =>
-        $"Planned hours on this project: {H(p.Budget)}. Booked so far: {H(p.Booked)}. " +
+    public static string Notes(BudgetPlan p, DateTime? estimateAsOf = null) =>
+        (estimateAsOf != null
+            ? $"Estimate to complete from {estimateAsOf.Value.ToString("d MMM yyyy", CultureInfo.GetCultureInfo("en-GB"))}: {H(p.Budget)}. Booked since: {H(p.Booked)}. "
+            : $"Planned hours on this project: {H(p.Budget)}. Booked so far: {H(p.Booked)}. ") +
         (p.Overrun > 0 ? $"Over budget by {H(p.Overrun)}." : $"{H(p.Remaining)} left over {p.WeeksLeft} week{(p.WeeksLeft == 1 ? "" : "s")}.") +
         " Updated automatically as time is booked; book your time to the project to count it down.";
 
