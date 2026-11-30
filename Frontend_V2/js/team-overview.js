@@ -16,6 +16,7 @@ const toState = {
   timeline: null, items: null, groups: null,
   shown: null,           // person filter: null = everyone, else Set of person ids
   showPhases: true,      // false = whole-project bars even for projects with phases
+  hide: { complete: false, onHold: false },   // status switches; remembered per browser
   // id -> { id, code, name, start, end (DB, inclusive), tlEnd (exclusive), team, canEdit, ci, row,
   //         phases: [{ id, name, start, end, tlEnd, sortOrder, members: [personId] }] }
   projects: new Map(),
@@ -83,6 +84,7 @@ function toFirstNames(ids) { return ids.map(id => toState.people.get(id)?.name.s
 const toPhased  = p => toState.showPhases && p.phases.length > 0;
 const toOnHold  = p => p.status === "On Hold";
 const toComplete = p => p.status === "Complete";
+const toHiddenStatus = p => (toState.hide.complete && toComplete(p)) || (toState.hide.onHold && toOnHold(p));
 
 // Badge after a bar's label, and the matching tooltip line
 const toStatusBadge = p => toOnHold(p) ? `<span class="to-hold">On hold</span>` : toComplete(p) ? `<span class="to-hold to-done">✓ Complete</span>` : "";
@@ -254,6 +256,7 @@ function toPhaseTooltip(p, ph, per) {
 
 // All bars and amber blocks for one project
 function toProjectItems(p) {
+  if (toHiddenStatus(p)) return [];   // switched off with Show completed / Show on hold
   const editable = p.canEdit && toState.editOn;
   const cls = `proj to-pj-${p.ci}${toOnHold(p) ? " on-hold" : ""}${toComplete(p) ? " complete" : ""}`;
   const out = [];
@@ -647,6 +650,27 @@ function toSetShowPhases(on) {
   toRefreshAll();
 }
 
+// Show completed / Show on hold. Both on by default; switching one off hides those projects' bars
+// (and leaves them out of the PDF report).
+const TO_STATUS_KEY = "pd_teamOverviewHideStatus";
+
+function toLoadHide() {
+  try {
+    const v = JSON.parse(localStorage.getItem(TO_STATUS_KEY) || "null");
+    return { complete: !!v?.complete, onHold: !!v?.onHold };
+  } catch { return { complete: false, onHold: false }; }
+}
+
+function toSetShowStatus(kind, on) {
+  toState.hide[kind] = !on;
+  try { localStorage.setItem(TO_STATUS_KEY, JSON.stringify(toState.hide)); } catch { /* storage blocked */ }
+  toCancelPending();
+  toHidePick();
+  toState.timeline?.setSelection([]);
+  toRefreshAll();
+  toReportWho();
+}
+
 // Tall enough to fill the window below the board's top (as first shown), so the page itself
 // barely scrolls and the lanes scroll under the frozen date header
 function toBoardHeight() {
@@ -735,7 +759,8 @@ function toReportWho() {
   const el = toEl("toRepWho");
   if (!el) return;
   const names = toState.shown ? [...toState.shown].map(id => toState.people.get(id)?.name).filter(Boolean) : null;
-  el.textContent = `${names ? names.join(", ") : "Everyone"} · ${toState.showPhases ? "phases shown" : "whole projects"}`;
+  const left = [toState.hide.complete && "completed", toState.hide.onHold && "on hold"].filter(Boolean);
+  el.textContent = `${names ? names.join(", ") : "Everyone"} · ${toState.showPhases ? "phases shown" : "whole projects"}${left.length ? ` · no ${left.join(" or ")} projects` : ""}`;
 }
 
 function toToggleReport() {
@@ -763,6 +788,8 @@ async function toGenerateReport() {
   try {
     const params = new URLSearchParams({ from, to, phases: String(toState.showPhases) });
     if (toState.shown) params.set("people", [...toState.shown].join(","));
+    if (toState.hide.complete) params.set("complete", "false");
+    if (toState.hide.onHold) params.set("onHold", "false");
     const res = await fetch(`${window.API_BASE}/api/team-overview/report/pdf?${params}`, {
       headers: { Authorization: `Bearer ${window.apiState?.token || ""}` }
     });
@@ -807,6 +834,8 @@ function toRenderShell(host) {
           <button type="button" class="to-nav to-risk-btn" id="toRiskBtn" aria-expanded="false" aria-controls="toRisks" hidden>Risks</button>
           <label class="to-sw"><input type="checkbox" id="toActuals" checked> Show actual time</label>
           <label class="to-sw" id="toPhasesWrap" hidden><input type="checkbox" id="toPhases" checked> Show phases</label>
+          <label class="to-sw" id="toDoneWrap" hidden><input type="checkbox" id="toShowDone" checked> Show completed</label>
+          <label class="to-sw" id="toHoldWrap" hidden><input type="checkbox" id="toShowHold" checked> Show on hold</label>
           <label class="to-sw" id="toEditWrap" hidden><input type="checkbox" id="toEdit" checked> Edit dates</label>
           <button type="button" class="to-nav to-nav-today" id="toReportBtn" aria-expanded="false" aria-controls="toReport">PDF report</button>
         </div>
@@ -870,6 +899,8 @@ function toRenderShell(host) {
 
   toEl("toActuals").onchange = e => toEl("toBoard").classList.toggle("to-no-actuals", !e.target.checked);
   toEl("toPhases").onchange  = e => toSetShowPhases(e.target.checked);
+  toEl("toShowDone").onchange = e => toSetShowStatus("complete", e.target.checked);
+  toEl("toShowHold").onchange = e => toSetShowStatus("onHold", e.target.checked);
   toEl("toEdit").onchange    = e => toSetEditing(e.target.checked);
   toEl("toBtnSave").onclick  = toSave;
   toEl("toBtnCancel").onclick = toCancelPending;
@@ -912,6 +943,12 @@ function toBuild(data) {
   toEl("toEdit").checked = toState.editOn;
   toEl("toPhasesWrap").hidden = ![...toState.projects.values()].some(p => p.phases.length);
   toEl("toPhases").checked = toState.showPhases;
+  toState.hide = toLoadHide();
+  const all = [...toState.projects.values()];
+  toEl("toDoneWrap").hidden = !all.some(toComplete);
+  toEl("toHoldWrap").hidden = !all.some(toOnHold);
+  toEl("toShowDone").checked = !toState.hide.complete;
+  toEl("toShowHold").checked = !toState.hide.onHold;
   toHint();
   const note = toEl("toNote");
   note.hidden = !data.projectsWithoutDates;
@@ -1031,9 +1068,10 @@ async function toLoad(keepWindow = false) {
     return;
   }
   try {
-    // 6 months back to 18 months ahead, so the widest zoom (15 months) has bars to show
+    // A year back (so this year's completed projects are there to scroll back to) to 18 months
+    // ahead, so the widest zoom (15 months) has bars to show
     const monday = toMonday(new Date());
-    toBuild(await apiRequest(`/api/team-overview?from=${toKey(toAddDays(monday, -7 * 26))}&to=${toKey(toAddDays(monday, 7 * 78))}`));
+    toBuild(await apiRequest(`/api/team-overview?from=${toKey(toAddDays(monday, -7 * 52))}&to=${toKey(toAddDays(monday, 7 * 78))}`));
     if (keep) toState.timeline?.setWindow(keep.start, keep.end, { animation: false });
   } catch (err) {
     toEl("toTimeline").innerHTML = `<div class="to-loading">Couldn't load the team overview: ${toEsc(err.message)}</div>`;

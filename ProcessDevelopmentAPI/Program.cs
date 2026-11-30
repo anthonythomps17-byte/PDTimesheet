@@ -4930,7 +4930,8 @@ app.MapPost("/api/projects/{projectId:int}/estimate", async (int projectId, Save
 // The swimlane as a PDF (A4 landscape) for a date range and a set of people: one lane per person,
 // one row per project (or per phase), weekly hour strips, amber blocks, holidays and today.
 // people = comma-separated user ids (empty = everyone); phases=false draws whole-project bars.
-app.MapGet("/api/team-overview/report/pdf", async (DateTime? from, DateTime? to, string? people, bool? phases, ClaimsPrincipal userClaims, AppDbContext db) =>
+// complete / onHold: false leaves those projects out, as when they're switched off on the page
+app.MapGet("/api/team-overview/report/pdf", async (DateTime? from, DateTime? to, string? people, bool? phases, bool? complete, bool? onHold, ClaimsPrincipal userClaims, AppDbContext db) =>
 {
     if (from == null || to == null)
         return Results.BadRequest(new { success = false, message = "Choose a from and a to date." });
@@ -4942,6 +4943,9 @@ app.MapGet("/api/team-overview/report/pdf", async (DateTime? from, DateTime? to,
         return Results.BadRequest(new { success = false, message = "Choose a range of two years or less." });
 
     var data = await BuildTeamOverview(db, userClaims, dateFrom, dateTo);
+    if (complete == false || onHold == false)
+        data = data with { Projects = data.Projects.Where(p =>
+            !(complete == false && p.Status == "Complete") && !(onHold == false && p.Status == "On Hold")).ToList() };
     var pick = ParseUserIds(people);
     var pdf  = TeamOverviewPdf.Render(data, pick.Count > 0 ? pick : null, phases ?? true, dateFrom, dateTo);
     return Results.File(pdf, "application/pdf", $"Team_Overview_{dateFrom:yyyyMMdd}_{dateTo:yyyyMMdd}.pdf");
