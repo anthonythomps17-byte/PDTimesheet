@@ -69,6 +69,22 @@ public static class PlannerRules
         var b = blocks.ToList();
         return UnionHours(meetings.Concat(b)) - UnionHours(b);
     }
+    // A re-imported meeting keeps what it was allocated to: the old meeting on the same day it overlaps
+    // most (-1 when none overlaps, e.g. the meeting moved to another time or was cancelled)
+    public static int MatchMeeting((DateTime Start, DateTime End) meeting, IReadOnlyList<(DateTime Start, DateTime End)> before)
+    {
+        var best = -1;
+        var bestOverlap = TimeSpan.Zero;
+        for (var i = 0; i < before.Count; i++)
+        {
+            var (s, e) = before[i];
+            if (s.Date != meeting.Start.Date || !Overlaps(meeting.Start, meeting.End, s, e)) continue;
+            var overlap = (e < meeting.End ? e : meeting.End) - (s > meeting.Start ? s : meeting.Start);
+            if (overlap > bestOverlap) { best = i; bestOverlap = overlap; }
+        }
+        return best;
+    }
+
     static string Clock(TimeSpan t) => $"{t.Hours:00}:{t.Minutes:00}";
 
     // Hours still to plan for a task: what's left less what's already in future planned blocks

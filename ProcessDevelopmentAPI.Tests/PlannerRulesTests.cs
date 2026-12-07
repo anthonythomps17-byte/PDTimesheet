@@ -156,4 +156,17 @@ public class PlannerRulesTests
             PlannerRules.Outside((At(4, 10, 30), At(4, 12)), logged));
         Assert.Single(PlannerRules.Outside((At(4, 14), At(4, 15)), logged));                // nothing in the way
     }
+
+    [Fact]
+    public void A_reimported_meeting_keeps_the_allocation_of_the_one_it_overlaps_most()
+    {
+        var before = new List<(DateTime, DateTime)> { (At(4, 9), At(4, 10)), (At(4, 10), At(4, 12)), (At(5, 9), At(5, 10)) };
+        Assert.Equal(0, PlannerRules.MatchMeeting((At(4, 9), At(4, 10)), before));          // unchanged
+        Assert.Equal(1, PlannerRules.MatchMeeting((At(4, 9, 30), At(4, 11, 30)), before));  // 1.5h with the second, 0.5h with the first
+        Assert.Equal(0, PlannerRules.MatchMeeting((At(4, 8, 30), At(4, 9, 30)), before));   // moved half an hour earlier
+        Assert.Equal(-1, PlannerRules.MatchMeeting((At(4, 14), At(4, 15)), before));        // a new meeting
+        Assert.Equal(-1, PlannerRules.MatchMeeting((At(6, 9), At(6, 10)), before));         // same time, another day
+        Assert.Equal(-1, PlannerRules.MatchMeeting((At(4, 12), At(4, 13)), before));        // touching isn't overlapping
+        Assert.Equal(-1, PlannerRules.MatchMeeting((At(4, 9), At(4, 10)), new List<(DateTime, DateTime)>()));
+    }
 }

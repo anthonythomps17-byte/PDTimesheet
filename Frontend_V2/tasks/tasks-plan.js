@@ -124,8 +124,10 @@ function tpTimeline(day) {
   const y = min => (min - open) / TP_SLOT * TP_ROW;
   const past = day.date < today ? rows * TP_ROW : day.date === today ? Math.max(0, Math.min(rows * TP_ROW, y(now))) : 0;
   const off = day.off.map(o => `<div class="tp-off tp-off-${o.kind}" style="top:${y(tpTime(o.start))}px;height:${y(tpTime(o.end)) - y(tpTime(o.start))}px"><span>${tkEsc(o.label)}</span></div>`).join("");
-  const busy = (d.busy || []).filter(b => tpDate(b.start) === day.date).map(b =>
-    `<div class="tp-busy" data-tp-busy="${b.id}" style="top:${y(tpTime(b.start))}px;height:${y(tpTime(b.end)) - y(tpTime(b.start))}px"><span>${tkEsc(b.label)}</span></div>`).join("");
+  const busy = (d.busy || []).filter(b => tpDate(b.start) === day.date).map(b => {
+    const to = b.loggedHours != null ? `✓ ${b.loggedTo || ""}` : b.allocatedTo ? `→ ${b.allocatedTo}` : "";
+    return `<div class="tp-busy ${b.loggedHours == null && b.allocatedTo ? "tp-busy-allocated" : ""}" data-tp-busy="${b.id}" style="top:${y(tpTime(b.start))}px;height:${y(tpTime(b.end)) - y(tpTime(b.start))}px"><span>${tkEsc(b.label)}</span>${to ? `<span>${tkEsc(to)}</span>` : ""}</div>`;
+  }).join("");
   const blocks = d.blocks.filter(b => tpDate(b.start) === day.date).map(b => {
     const logged = b.status === "Logged", missed = !logged && b.past && b.taskStatus !== "Done";
     return `<div class="tp-block ${logged ? "logged" : ""} ${missed ? "missed" : ""} ${b.taskStatus === "Done" ? "done" : ""} ${b.afterDue || b.beforeStart ? "afterdue" : ""} ${b.outsidePhase ? "outphase" : ""}"
@@ -457,8 +459,30 @@ document.getElementById("tkApp").addEventListener("click", async e => {
   if (el?.dataset.tpBlock) { tpBlockSheet(tp.data.blocks.find(b => b.id === Number(el.dataset.tpBlock))); return; }
   if (el?.dataset.tpBusy) {
     const b = tp.data.busy.find(x => x.id === Number(el.dataset.tpBusy));
-    const s = tpSheet(`<h3>${tkEsc(b.label)}</h3><p class="tk-hint">${b.start.slice(11)}–${b.end.slice(11)} · ${b.source === "Manual" ? "blocked out" : "from Outlook"}</p>
+    // Before it's logged: say which task it's time on (projects and departments are picked on the Week page)
+    const tasks = tp.data.meetingTasks || [];
+    const canPick = b.loggedHours == null && (!b.allocatedTo || b.taskId || b.workType);
+    const workTypes = ["Admin", "Training", "Reporting", "Other"];
+    const s = tpSheet(`<h3>${tkEsc(b.label)}</h3><p class="tk-hint">${b.start.slice(11)}–${b.end.slice(11)} · ${b.source === "Manual" ? "blocked out" : "from Outlook"}
+        ${b.loggedHours != null ? `<br>✓ ${tkHours(b.loggedHours)} logged to ${tkEsc(b.loggedTo || "")}` : b.allocatedTo ? `<br>Allocated to ${tkEsc(b.allocatedTo)}` : ""}</p>
+      ${canPick ? `<form class="tp-form" data-tp-alloc>
+        <label>Time goes to<select name="for"><option value="">Not set</option>
+          ${tasks.length ? `<optgroup label="Your tasks">${tasks.map(t => `<option value="t:${t.taskId}" ${t.taskId === b.taskId ? "selected" : ""}>${tkEsc(t.title)}</option>`).join("")}</optgroup>` : ""}
+          <optgroup label="Other work">${workTypes.map(w => `<option value="w:${w}" ${w === b.workType ? "selected" : ""}>${w}</option>`).join("")}</optgroup></select></label>
+        <p class="tk-hint">A meeting on a task counts as time planned for it, so less of the task gets planned.</p>
+        <button class="primary-btn" type="submit">Allocate</button></form>` : ""}
       <div class="tp-actions"><button class="tk-btn" data-tp-rmbusy>Remove from the planner</button></div><button class="tk-text-btn" data-tp-close>Close</button>`);
+    s.querySelector("[data-tp-alloc]")?.addEventListener("submit", async ev => {
+      ev.preventDefault();
+      const [kind, id] = ev.target.for.value.split(":");
+      tpCloseSheet();
+      try {
+        const res = await tkReq(`/api/planner/busy/${b.id}/allocate`, { method: "POST",
+          body: JSON.stringify({ taskId: kind === "t" ? Number(id) : null, workType: kind === "w" ? id : null }) });
+        await tpReload();
+        tkToast(res.message, "success");
+      } catch (err) { tkFail(err); }
+    });
     s.querySelector("[data-tp-rmbusy]").addEventListener("click", async () => {
       tpCloseSheet();
       try {

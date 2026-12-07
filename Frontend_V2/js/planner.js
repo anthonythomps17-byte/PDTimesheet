@@ -145,7 +145,11 @@ function plRender() {
     const busy = (d.busy || []).filter(b => plDate(b.start) === day.date).map(b => {
       const top = (plTime(b.start) - open) / PL_SLOT * slotH, h = (plTime(b.end) - plTime(b.start)) / PL_SLOT * slotH;
       const logged = b.loggedHours != null ? `✓ ${mdHours(b.loggedHours)} · ${b.loggedTo || ""}` : "";
-      return `<div class="pl-busy ${logged ? "pl-busy-logged" : ""}" data-pl-busy="${b.id}" style="top:${top}px;height:${h}px" title="${mdEsc(b.label)} (${b.source === "Manual" ? "blocked out" : "from Outlook"})${logged ? `: ${mdEsc(logged)} logged` : ": click to log its time or remove it"}"><span>${mdEsc(b.label)}</span>${logged ? `<span>${mdEsc(logged)}</span>` : ""}</div>`;
+      const allocated = !logged && b.allocatedTo ? `→ ${b.allocatedTo}` : "";
+      const tip = logged ? `: ${logged} logged`
+        : allocated ? `: allocated to ${b.allocatedTo}${b.taskId ? " (counts as time planned for the task)" : ""}. Click to change it, log it or remove it`
+        : ": click to allocate it to a task, log its time or remove it";
+      return `<div class="pl-busy ${logged ? "pl-busy-logged" : allocated ? "pl-busy-allocated" : ""}" data-pl-busy="${b.id}" style="top:${top}px;height:${h}px" title="${mdEsc(b.label)} (${b.source === "Manual" ? "blocked out" : "from Outlook"})${mdEsc(tip)}"><span>${mdEsc(b.label)}</span>${logged || allocated ? `<span>${mdEsc(logged || allocated)}</span>` : ""}</div>`;
     }).join("");
     const moving = new Set(plState.proposal?.removeIds || []);
     const blocks = d.blocks.filter(b => plDate(b.start) === day.date).map(b => plBlockHtml(b, open, slotH, moving.has(b.id))).join("")
@@ -180,7 +184,7 @@ function plRender() {
             ${t.forName ? `<span>${mdEsc(t.forName)}</span>` : ""}
             ${t.startDate && t.startDate > plDate(d.now) ? `<span>Starts ${mdUk(t.startDate)}</span>` : ""}
             ${t.dueDate ? `<span class="${t.overdue ? "md-over" : ""}">${t.overdue ? "Overdue · " : "Due "}${mdUk(t.dueDate)}</span>` : `<span>No due date</span>`}
-            <span>${t.toPlan != null ? `${mdHours(t.toPlan)} to plan` : "no estimate"}${t.plannedHours > 0 ? ` · ${mdHours(t.plannedHours)} planned` : ""}</span>
+            <span>${t.toPlan != null ? `${mdHours(t.toPlan)} to plan` : "no estimate"}${t.plannedHours - (t.meetingHours || 0) > 0 ? ` · ${mdHours(t.plannedHours - (t.meetingHours || 0))} planned` : ""}${t.meetingHours > 0 ? ` · ${mdHours(t.meetingHours)} in meetings` : ""}</span>
           </div>
           ${plProgress(t.loggedHours, t.remainingHours, t.estHours)}
         </div>`).join("") : `<div class="md-muted">Everything with hours left is planned.</div>`}
@@ -194,8 +198,9 @@ function plRender() {
     ${ro ? head.replace(/<button[^>]*data-pl-(outlook|plan)[^>]*>[\s\S]*?<\/button>/g, "") : head}
     ${plCapacityBanner(d, ro)}
     ${ro ? "" : plCatchUpBanner(d)}
+    ${ro ? "" : plMeetingsToLogBanner(d)}
     ${ro ? "" : plProposalBanner()}
-    <div class="pl-legend md-muted"><span class="pl-key pl-key-done"></span>Logged <span class="pl-key pl-key-missed"></span>Missed, work moved on <span class="pl-key pl-key-auto"></span>Placed for you (can shuffle) <span class="pl-key pl-key-pin"></span>Placed by you (stays put)</div>
+    <div class="pl-legend md-muted"><span class="pl-key pl-key-done"></span>Logged <span class="pl-key pl-key-missed"></span>Missed, work moved on <span class="pl-key pl-key-auto"></span>Placed for you (can shuffle) <span class="pl-key pl-key-pin"></span>Placed by you (stays put) <span class="pl-key pl-key-meet"></span>Meeting allocated ahead (click a meeting to allocate it)</div>
     <div class="pl-wrap ${ro ? "pl-ro" : ""}">
       ${ro ? "" : tray}
       <div class="pl-main">
@@ -419,9 +424,11 @@ function plBind(host) {
       return;
     }
     if (plState.data?.readOnly) return;
-    const el = e.target.closest("[data-pl-plan], [data-pl-proposal], [data-pl-catchup], [data-pl-outlook], [data-pl-busy], [data-pl-came]");
+    const el = e.target.closest("[data-pl-plan], [data-pl-proposal], [data-pl-catchup], [data-pl-outlook], [data-pl-busy], [data-pl-came], [data-pl-logmeetings]");
     if (!el) return;
+    if (el.tagName === "A") e.preventDefault();   // the links in the meetings-to-log banner
     if (el.dataset.plCame !== undefined) await plCameUp(plState.data);
+    else if (el.dataset.plLogmeetings !== undefined) await plLogAllocatedMeetings(plState.data);
     else if (el.dataset.plPlan) await plPropose(el.dataset.plPlan);
     else if (el.dataset.plProposal) await plProposalClick(el.dataset.plProposal);
     else if (el.dataset.plCatchup) await plCatchUpClick(el.dataset.plCatchup, plState.data);
@@ -958,25 +965,53 @@ async function plImportIcs(file, keepTitles) {
   return res;
 }
 
-// A meeting or blocked-out time: remove it (with Undo)
-// A meeting: log its time to a project, department or Admin/Training/…, or take it off the planner
+// A meeting or blocked-out time. Before it happens: allocate it to one of your tasks (it then counts
+// as time planned for that task, so Plan my week plans less for it), a project, a department or
+// Admin/Training/… On the day or after: log its time, with the allocation already picked. Or take
+// it off the planner.
+
+// The For list for a meeting: your open tasks first, then projects, departments and other work
+function plMeetingForOptions(b) {
+  const tasks = plState.data?.meetingTasks || [];
+  const sel = v => v ? "selected" : "";
+  const taskOpts = tasks.length ? `<optgroup label="Your tasks (the meeting counts as time on the task)">${tasks.map(t =>
+    `<option value="t:${t.taskId}" ${sel(t.taskId === b.taskId)}>${mdEsc(t.title)}${t.forName ? ` · ${mdEsc(t.forName)}` : ""}${t.remainingHours != null ? ` · ${mdHours(t.remainingHours)} left` : ""}</option>`).join("")}</optgroup>` : "";
+  // A task that has closed since it was allocated still shows, so the meeting can be logged to it
+  const missing = b.taskId && !tasks.some(t => t.taskId === b.taskId)
+    ? `<option value="t:${b.taskId}" selected>${mdEsc(b.allocatedTo || "Task")} (closed)</option>` : "";
+  const rest = mdForOptions(b.taskId ? null : b.projectId, b.taskId ? null : b.departmentId, b.taskId ? null : b.workType);
+  return rest.replace(/^(<option value="">[^<]*<\/option>)/, `$1${missing}${taskOpts}`);
+}
+
+function plMeetingForValue(v) {
+  const [kind, id] = String(v || "").split(":");
+  return kind === "t" ? { taskId: Number(id), projectId: null, departmentId: null, workType: null } : { taskId: null, ...mdForValue(v) };
+}
+
 async function plBusyClick(id) {
-  const b = plState.data.busy.find(x => x.id === id);
+  const b = [...(plState.data.busy || []), ...(plState.data.meetingsToLog || [])].find(x => x.id === id);
   if (!b) return;
   const day = plDate(b.start), hours = (plTime(b.end) - plTime(b.start)) / 60;
   const future = day > plDate(plState.data.now);
-  if (!mdState.lookups) { try { mdState.lookups = await apiRequest("/api/tasks/lookups"); } catch { /* the list just shows the work types */ } }
+  const logged = b.loggedHours != null;
+  if (!mdState.lookups) { try { mdState.lookups = await apiRequest("/api/tasks/lookups"); } catch { /* the list just shows tasks and work types */ } }
+  const workTypes = mdState.lookups?.nonProjectWorkTypes || ["Admin", "Training", "Reporting", "Other"];
   const m = mdModal(`
     <h3>${mdEsc(b.label)}</h3>
     <p class="md-muted">${plDayText(day)} ${b.start.slice(11)}–${b.end.slice(11)} · ${b.source === "Manual" ? "blocked out" : "from Outlook"}
-      ${b.loggedHours != null ? `<br>✓ ${mdHours(b.loggedHours)} logged to ${mdEsc(b.loggedTo || "")}.` : ""}</p>
-    ${b.loggedHours == null ? `
+      ${logged ? `<br>✓ ${mdHours(b.loggedHours)} logged to ${mdEsc(b.loggedTo || "")}.` : ""}
+      ${!logged && b.allocatedTo ? `<br>Allocated to <strong>${mdEsc(b.allocatedTo)}</strong>.` : ""}</p>
+    ${logged ? "" : `
     <form id="plBusyForm" class="md-log-form">
-      <label>For<select name="for" required>${mdForOptions(null, null, null)}</select></label>
-      <label>Hours<input type="number" name="hours" min="0.25" max="15" step="0.25" value="${hours}" required /></label>
-      <div class="md-log-msg form-message">${future ? "You can log this on the day of the meeting." : ""}</div>
-      <div class="md-actions"><button type="submit" class="primary-btn" ${future ? "disabled" : ""}>Log to timesheet</button></div>
-    </form>` : ""}
+      <label>For<select name="for">${plMeetingForOptions(b)}</select></label>
+      <label class="pl-bf-wt hidden">Log as<select name="workType">${workTypes.map(w => `<option ${w === "Other" ? "selected" : ""}>${mdEsc(w)}</option>`).join("")}</select></label>
+      <label class="pl-bf-hours ${future ? "hidden" : ""}">Hours<input type="number" name="hours" min="0.25" max="15" step="0.25" value="${hours}" /></label>
+      <div class="md-log-msg form-message md-muted"></div>
+      <div class="md-actions">
+        ${future ? "" : `<button type="submit" class="primary-btn" data-bf="log">Log to timesheet</button>`}
+        <button type="submit" class="${future ? "primary-btn" : "secondary-btn"}" data-bf="allocate">Allocate</button>
+      </div>
+    </form>`}
     <div class="pl-menu">
       <button type="button" class="secondary-btn" data-pl-busy-remove>Remove from planner</button>
       <button type="button" class="secondary-btn" data-md-modal-close>Close</button>
@@ -984,23 +1019,69 @@ async function plBusyClick(id) {
   m.querySelector("[data-md-modal-close]").addEventListener("click", mdCloseModal);
   m.querySelector("[data-pl-busy-remove]").addEventListener("click", () => { mdCloseModal(); plRemoveBusy(b); });
   const f = m.querySelector("#plBusyForm");
-  f?.addEventListener("submit", async e => {
+  if (!f) return;
+  const msg = f.querySelector(".md-log-msg");
+  const sync = () => {
+    const v = plMeetingForValue(f.for.value);
+    const task = v.taskId ? (plState.data.meetingTasks || []).find(t => t.taskId === v.taskId) : null;
+    f.querySelector(".pl-bf-wt").classList.toggle("hidden", future || !task?.needsWorkType);
+    f.querySelector("[data-bf=allocate]").textContent = !f.for.value && b.allocatedTo ? "Clear allocation" : "Allocate";
+    msg.textContent = v.taskId
+      ? `${future ? "Allocate it now and" : "Allocated,"} the ${mdHours(hours)} counts as time planned for this task, so Plan my week plans that much less for it.${future ? " Log it on the day." : ""}`
+      : future ? "Allocate it now so it's picked when you log it on the day. Only a task allocation changes what Plan my week plans." : "";
+  };
+  sync();
+  f.for.addEventListener("change", sync);
+  f.addEventListener("submit", async e => {
     e.preventDefault();
-    if (!f.for.value) { f.querySelector(".md-log-msg").textContent = "Pick what the meeting was for."; return; }
-    const btn = f.querySelector("button[type=submit]");
-    btn.disabled = true;
+    const action = e.submitter?.dataset.bf || (future ? "allocate" : "log");
+    const v = plMeetingForValue(f.for.value);
+    if (action === "log" && !f.for.value) { msg.textContent = "Pick what the meeting was for."; return; }
+    if (action === "allocate" && !f.for.value && !b.allocatedTo) { msg.textContent = "Pick a task, project, department or work type to allocate it to."; return; }
+    const btns = [...f.querySelectorAll("button[type=submit]")];
+    btns.forEach(x => { x.disabled = true; });
     try {
-      const res = await apiRequest(`/api/planner/busy/${b.id}/log`, {
-        method: "POST", body: JSON.stringify({ ...mdForValue(f.for.value), hours: Number(f.hours.value) })
-      });
+      const res = action === "log"
+        ? await apiRequest(`/api/planner/busy/${b.id}/log`, { method: "POST", body: JSON.stringify({
+            ...v, hours: Number(f.hours.value) || hours,
+            workType: v.taskId ? (f.querySelector(".pl-bf-wt.hidden") ? null : f.workType.value) : v.workType }) })
+        : await apiRequest(`/api/planner/busy/${b.id}/allocate`, { method: "POST", body: JSON.stringify(v) });
       mdCloseModal();
       showToast(res.message, "success");
       await plLoad();
     } catch (err) {
-      f.querySelector(".md-log-msg").textContent = err.message;
-      btn.disabled = false;
+      msg.textContent = err.message;
+      btns.forEach(x => { x.disabled = false; });
     }
   });
+}
+
+// Meetings allocated ahead that have happened and aren't logged yet: log them all in one go (each to
+// what it was allocated to, for its full length) or one by one to change the hours
+function plMeetingsToLogBanner(d) {
+  const list = d?.meetingsToLog || [];
+  if (!list.length) return "";
+  const items = list.map(b => `<a href="#" data-pl-busy="${b.id}" title="Open it to change what it goes to or the hours">${plDayText(plDate(b.start))} ${b.start.slice(11)} ${mdEsc(b.label)} → ${mdEsc(b.allocatedTo || "")}</a>`).join(" · ");
+  return `
+    <div class="pl-catchup pl-meetlog" role="status">
+      <span><strong>${list.length} allocated meeting${list.length === 1 ? " has" : "s have"} happened</strong> and ${list.length === 1 ? "isn't" : "aren't"} on your timesheet yet: ${items}</span>
+      <button type="button" class="primary-btn" data-pl-logmeetings>Log ${list.length === 1 ? "it" : "them all"}</button>
+    </div>`;
+}
+
+async function plLogAllocatedMeetings(d) {
+  const list = d?.meetingsToLog || [];
+  if (!list.length) return;
+  const total = list.reduce((s, b) => s + b.hours, 0);
+  if (!confirm(`Log ${mdHours(total)} from ${list.length} meeting${list.length === 1 ? "" : "s"}, each on its own day, to what ${list.length === 1 ? "it was" : "they were"} allocated to?`)) return;
+  const problems = [];
+  let done = 0;
+  for (const b of list) {
+    try { await apiRequest(`/api/planner/busy/${b.id}/log`, { method: "POST", body: JSON.stringify({}) }); done++; }
+    catch (e) { problems.push(`${plDayText(plDate(b.start))} ${b.start.slice(11)} ${b.label}: ${e.message}`); }
+  }
+  showToast(`${done} meeting${done === 1 ? "" : "s"} logged.${problems.length ? ` ${problems.join(" ")}` : ""}`, problems.length ? "error" : "success");
+  await plLoad();
 }
 
 async function plRemoveBusy(b) {

@@ -778,3 +778,5 @@ body.tk-sheet-open {
 .tp-cu { display: grid; gap: 10px; }
 .tp-cu-row { border: 1px solid var(--border, #e2e8f0); border-radius: 12px; padding: 10px; display: grid; gap: 6px; }
 .tp-cu-done { margin: 0; color: #15803d; font-weight: 700; }
+.tp-busy span + span { font-weight: 600; }
+.tp-busy-allocated { background: repeating-linear-gradient(45deg, #e0e7ff 0 5px, #c7d2fe 5px 10px); color: #3730a3; border-top-color: #4f46e5; }

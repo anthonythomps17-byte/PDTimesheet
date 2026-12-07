@@ -149,7 +149,8 @@ public static partial class PlannerOps
         return notes;
     }
 
-    // A task with more time planned ahead than it has left: Plan my week's blocks come out, latest first
+    // A task with more time planned ahead than it has left (blocks, and meetings allocated to it):
+    // Plan my week's blocks come out, latest first
     static async Task<List<string>> TrimSurplus(AppDbContext db, int me, DateTime now)
     {
         var notes = new List<string>();
@@ -158,11 +159,13 @@ public static partial class PlannerOps
         var ids = future.Select(b => b.TaskId).Distinct().ToList();
         var tasks = await db.Tasks.AsNoTracking().Where(t => ids.Contains(t.Id) && !t.IsDraft).ToListAsync();
         var views = (await TaskEndpoints.Views(db, tasks, me, false)).ToDictionary(v => v.Id);
+        var meetings = await MeetingHours(db, ids, now);
         foreach (var t in tasks)
         {
             if (views[t.Id].RemainingHours is not { } remaining) continue;
             var mine = future.Where(b => b.TaskId == t.Id).ToList();
-            var surplus = mine.Sum(b => PlannerRules.Hours(b.Start > now ? b.Start : now, b.End)) - remaining;
+            var inMeetings = meetings.GetValueOrDefault(t.Id);
+            var surplus = mine.Sum(b => PlannerRules.Hours(b.Start > now ? b.Start : now, b.End)) + inMeetings - remaining;
             if (surplus < 0.5m) continue;
             var cut = 0m;
             foreach (var b in mine.Where(b => !b.Pinned && b.Start >= now).OrderByDescending(b => b.Start))
@@ -175,7 +178,8 @@ public static partial class PlannerOps
                 surplus -= take;
                 cut += take;
             }
-            if (cut > 0) notes.Add($"{Short(t.Title)}: {cut:0.##}h taken out of the plan, as that work is already done");
+            if (cut > 0) notes.Add($"{Short(t.Title)}: {cut:0.##}h taken out of the plan, as " +
+                                   (inMeetings > 0 ? $"{inMeetings:0.##}h of meetings count towards it" : "that work is already done"));
         }
         if (notes.Count > 0) await db.SaveChangesAsync();
         return notes;

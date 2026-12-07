@@ -9,7 +9,7 @@ using Microsoft.EntityFrameworkCore;
 // The timesheet's allocated hours for a user's week (CalculateAllocatedHours in Program.cs)
 public delegate Task<decimal> AllocatedHoursForWeek(AppDbContext db, int userId, DateTime weekStart);
 
-public record LogTimeResult(string? Error, string Message, decimal LoggedHours, decimal DayTotal, decimal? RemainingHours = null);
+public record LogTimeResult(string? Error, string Message, decimal LoggedHours, decimal DayTotal, decimal? RemainingHours = null, int? EntryId = null);
 
 public static class TaskOps
 {
@@ -531,7 +531,7 @@ public static class TaskOps
             : task.DepartmentId != null ? TaskCodes.DepartmentSupport
             : task.WorkType ?? WorkTypeOf(workTypeIn) ?? (workTypeIn ?? "");
 
-        var (error, _, dayHours) = await AddEntry(db, allocated, me, date, hours, workType, task.ProjectId, task.DepartmentId,
+        var (error, entry, dayHours) = await AddEntry(db, allocated, me, date, hours, workType, task.ProjectId, task.DepartmentId,
             Clean(notes, 1000) ?? Clean(task.Title, 1000), task.Id);
         if (error != null) return new(error, "", 0, 0);
         task.UpdatedAt = DateTime.UtcNow;
@@ -554,6 +554,6 @@ public static class TaskOps
         return new(null,
             $"Logged {hours:0.##}h to {against} on {DayText(date)}. You have {dayHours + hours:0.##}h on the timesheet that day.{after}" +
             (over != "" ? $" {char.ToUpperInvariant(over[0])}{over[1..]}." : ""),
-            logged, dayHours + hours, task.RemainingHours);
+            logged, dayHours + hours, task.RemainingHours, entry?.TimesheetEntryId);
     }
 }

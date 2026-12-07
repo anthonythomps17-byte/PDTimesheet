@@ -44,21 +44,28 @@ public class CalendarBusy
     public string   Source        { get; set; } = "";
     public string?  ImportBatchId { get; set; }
     public DateTime CreatedAt     { get; set; } = DateTime.UtcNow;
-    // Once its time is logged: what it went to and the timesheet entry (kept on a re-import)
+    // What it goes to: allocated ahead of the meeting (TimesheetEntryId still null) or, once its time
+    // is logged, what it went to and the timesheet entry. Kept on a re-import (see SetBusy).
+    // TaskId: the meeting is time on one of the person's tasks, so the planner plans that much less for it.
+    public int?     TaskId           { get; set; }
     public string?  WorkType         { get; set; }
     public int?     ProjectId        { get; set; }
     public int?     DepartmentId     { get; set; }
     public decimal? LoggedHours      { get; set; }
     public int?     TimesheetEntryId { get; set; }
+
+    public bool Allocated => TaskId != null || ProjectId != null || DepartmentId != null || WorkType != null;
 }
 
-// Logging a meeting's time: to a project, a department (Department support) or Admin/Training/…
+// Logging a meeting's time: to one of the person's tasks, a project, a department (Department support)
+// or Admin/Training/… Allocating one ahead of the meeting takes the same choice (nothing = clear it).
 public class PlannerBusyLogRequest
 {
     public decimal? Hours        { get; set; }   // default: the meeting's length
+    public int?     TaskId       { get; set; }
     public int?     ProjectId    { get; set; }
     public int?     DepartmentId { get; set; }
-    public string?  WorkType     { get; set; }
+    public string?  WorkType     { get; set; }   // also: how to log a task that has no project, department or work type
     public string?  Notes        { get; set; }
 }
 
@@ -125,6 +132,7 @@ public static class PlannerModel
             e.Property(x => x.ImportBatchId).HasMaxLength(50);
             e.Property(x => x.WorkType).HasMaxLength(30);
             e.Property(x => x.LoggedHours).HasColumnType("decimal(5,2)");
+            e.Ignore(x => x.Allocated);
         });
     }
 }
@@ -192,13 +200,32 @@ public static partial class PlannerOps
             .Select(b => new { b.Start, b.End }).ToListAsync())
         .Select(b => (b.Start, b.End)).ToList();
 
-    // Hours in each task's planned blocks from now on (a block under way counts what's left of it)
-    public static async Task<Dictionary<int, decimal>> FuturePlanned(AppDbContext db, List<int> taskIds, DateTime now) =>
-        (await db.TaskSchedules.AsNoTracking()
-            .Where(b => taskIds.Contains(b.TaskId) && b.Status == PlannerCodes.Planned && b.End > now)
-            .Select(b => new { b.TaskId, b.Start, b.End }).ToListAsync())
-        .GroupBy(b => b.TaskId)
-        .ToDictionary(g => g.Key, g => g.Sum(b => PlannerRules.Hours(b.Start > now ? b.Start : now, b.End)));
+    // Hours each task already has time for: its planned blocks from now on (a block under way counts
+    // what's left of it) and the meetings allocated to it that aren't logged yet
+    public static async Task<Dictionary<int, decimal>> FuturePlanned(AppDbContext db, List<int> taskIds, DateTime now)
+    {
+        var planned = (await db.TaskSchedules.AsNoTracking()
+                .Where(b => taskIds.Contains(b.TaskId) && b.Status == PlannerCodes.Planned && b.End > now)
+                .Select(b => new { b.TaskId, b.Start, b.End }).ToListAsync())
+            .GroupBy(b => b.TaskId)
+            .ToDictionary(g => g.Key, g => g.Sum(b => PlannerRules.Hours(b.Start > now ? b.Start : now, b.End)));
+        foreach (var (taskId, hours) in await MeetingHours(db, taskIds, now))
+            planned[taskId] = planned.GetValueOrDefault(taskId) + hours;
+        return planned;
+    }
+
+    // Meetings allocated to each task and not logged yet. All of a meeting counts, even once it has
+    // started or passed, as the task's hours left only go down when the time is logged; one that
+    // passed more than four weeks ago without being logged stops counting.
+    public static async Task<Dictionary<int, decimal>> MeetingHours(AppDbContext db, List<int> taskIds, DateTime now)
+    {
+        var from = now.Date.AddDays(-CatchUpDays);
+        return (await db.CalendarBusy.AsNoTracking()
+                .Where(b => b.TaskId != null && taskIds.Contains(b.TaskId.Value) && b.TimesheetEntryId == null && b.Start >= from)
+                .Select(b => new { TaskId = b.TaskId!.Value, b.Start, b.End }).ToListAsync())
+            .GroupBy(b => b.TaskId)
+            .ToDictionary(g => g.Key, g => g.Sum(b => PlannerRules.Hours(b.Start, b.End)));
+    }
 
     // Marking a task done frees its blocks that haven't started. The caller saves.
     public static List<TaskSchedule> FreeFuture(AppDbContext db, int taskId)
@@ -297,7 +324,15 @@ public static partial class PlannerOps
         var now = DateTime.Now;
         var days = await Week(db, config, me, monday);
         var busy = await db.CalendarBusy.AsNoTracking().Where(b => b.UserId == me && b.Start >= monday && b.Start < monday.AddDays(7)).OrderBy(b => b.Start).ToListAsync();
-        // What logged meetings went to
+        // Meetings allocated ahead and now passed, not logged yet (any week, the last four): "log them"
+        var toLog = readOnly ? new List<CalendarBusy>() : await db.CalendarBusy.AsNoTracking()
+            .Where(b => b.UserId == me && b.TimesheetEntryId == null && b.End <= now && b.Start >= now.Date.AddDays(-CatchUpDays)
+                        && (b.TaskId != null || b.ProjectId != null || b.DepartmentId != null || b.WorkType != null))
+            .OrderBy(b => b.Start).ToListAsync();
+        var busyTaskIds = busy.Concat(toLog).Where(b => b.TaskId != null).Select(b => b.TaskId!.Value).Distinct().ToList();
+        var busyTasks = await db.Tasks.AsNoTracking().Where(t => busyTaskIds.Contains(t.Id)).ToDictionaryAsync(t => t.Id, t => t.Title);
+        busy = busy.Concat(toLog).DistinctBy(b => b.Id).ToList();
+        // What meetings go to (allocated ahead) or went to (logged)
         var busyProjectIds = busy.Where(b => b.ProjectId != null).Select(b => b.ProjectId!.Value).Distinct().ToList();
         var busyProjects = await db.Projects.AsNoTracking().Where(p => busyProjectIds.Contains(p.ProjectId)).ToDictionaryAsync(p => p.ProjectId, p => p.ProjectName);
         var busyDeptIds = busy.Where(b => b.DepartmentId != null).Select(b => b.DepartmentId!.Value).Distinct().ToList();
@@ -314,6 +349,7 @@ public static partial class PlannerOps
             .ToListAsync();
         var views = (await TaskEndpoints.Views(db, tasks, me, manager)).ToDictionary(v => v.Id);
         var planned = await FuturePlanned(db, tasks.Select(t => t.Id).ToList(), now);
+        var inMeetings = await MeetingHours(db, tasks.Select(t => t.Id).ToList(), now);
         // Phase dates are guide rails: a block outside its task's phase gets a warning
         var phaseIds = tasks.Where(t => t.PhaseId != null).Select(t => t.PhaseId!.Value).Distinct().ToList();
         var phases = await db.ProjectPhases.AsNoTracking().Where(p => phaseIds.Contains(p.ProjectPhaseId)).ToDictionaryAsync(p => p.ProjectPhaseId);
@@ -325,6 +361,21 @@ public static partial class PlannerOps
             .GroupBy(b => b.TaskId).ToDictionary(g => g.Key, g => g.ToList());
 
         string? For(TaskView v) => v.ProjectName ?? (v.DepartmentName != null ? $"Dept: {v.DepartmentName}" : v.WorkType);
+        // allocatedTo / loggedTo: what the meeting goes to, before and after its time is logged
+        object BusyItem(CalendarBusy b)
+        {
+            var to = b.TaskId != null ? busyTasks.GetValueOrDefault(b.TaskId.Value) ?? "a task"
+                : b.ProjectId != null ? busyProjects.GetValueOrDefault(b.ProjectId.Value)
+                : b.DepartmentId != null ? $"Dept: {busyDepts.GetValueOrDefault(b.DepartmentId.Value)}" : b.WorkType;
+            var logged = b.TimesheetEntryId != null || b.LoggedHours != null;
+            return new
+            {
+                b.Id, start = Local(b.Start), end = Local(b.End), b.Label, b.Source, b.LoggedHours,
+                b.TaskId, b.ProjectId, b.DepartmentId, b.WorkType, hours = PlannerRules.Hours(b.Start, b.End),
+                loggedTo = logged ? to : null,
+                allocatedTo = !logged ? to : null
+            };
+        }
         var tray = tasks.Where(t => t.AssigneeId == me && TaskCodes.IsOpen(t.Status) && t.Status != TaskCodes.WithOthers)
             .Select(t =>
             {
@@ -341,6 +392,7 @@ public static partial class PlannerOps
                 startDate = x.t.StartDate != null ? Ymd(x.t.StartDate.Value) : null,
                 dueDate = x.t.DueDate != null ? Ymd(x.t.DueDate.Value) : null, overdue = x.v.Overdue,
                 estHours = x.t.EstHours, remainingHours = x.v.RemainingHours, loggedHours = x.v.LoggedHours, plannedHours = x.p, toPlan = x.toPlan,
+                meetingHours = inMeetings.GetValueOrDefault(x.t.Id),
                 defaultHours = PlannerRules.DefaultLength(x.toPlan)
             }).ToList();
 
@@ -351,12 +403,16 @@ public static partial class PlannerOps
             capacity = (await BudgetOps.Capacity(db, config, new[] { me }, monday, 1, DateTime.Today)).FirstOrDefault(),
             taskBlocks = allBlocks.ToDictionary(g => g.Key.ToString(), g => g.Value.Select(b => BlockSummary(b, now))),
             catchUp = await CatchUp(db, me, manager, now),
-            busy = busy.Select(b => new
-            {
-                b.Id, start = Local(b.Start), end = Local(b.End), b.Label, b.Source, b.LoggedHours,
-                loggedTo = b.LoggedHours == null ? null : b.ProjectId != null ? busyProjects.GetValueOrDefault(b.ProjectId.Value)
-                    : b.DepartmentId != null ? $"Dept: {busyDepts.GetValueOrDefault(b.DepartmentId.Value)}" : b.WorkType
-            }),
+            busy = busy.Where(b => b.Start >= monday && b.Start < monday.AddDays(7)).Select(BusyItem),
+            meetingsToLog = toLog.Select(BusyItem),
+            // Open tasks a meeting can be allocated to
+            meetingTasks = tasks.Where(t => t.AssigneeId == me && TaskCodes.IsOpen(t.Status))
+                .OrderBy(t => t.DueDate ?? DateTime.MaxValue).ThenBy(t => t.Id)
+                .Select(t => new
+                {
+                    taskId = t.Id, title = t.Title, forName = For(views[t.Id]), remainingHours = views[t.Id].RemainingHours,
+                    needsWorkType = t.ProjectId == null && t.DepartmentId == null && t.WorkType == null
+                }),
             dayStart = days.FirstOrDefault()?.DayStart.ToString(@"hh\:mm") ?? "08:00",
             dayEnd = days.FirstOrDefault()?.DayEnd.ToString(@"hh\:mm") ?? "16:30",
             days = days.Select(d =>

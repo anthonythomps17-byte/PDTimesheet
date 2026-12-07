@@ -60,7 +60,7 @@ public static class PlannerTools
 
     [McpServerTool(Name = "pd_get_my_schedule", ReadOnly = true, Title = "My planned week")]
     [Description(McpText.Intro + "The caller's planned week from the PD week planner: per working day the hours available, planned blocks " +
-                 "(#block id, time, task #id and title, project), meetings and blocked-out time, time off (holidays, bank holidays), and the free time " +
+                 "(#block id, time, task #id and title, project), meetings and blocked-out time (#meeting id, and what each is allocated to), time off (holidays, bank holidays), and the free time " +
                  "left from now on. Also lists missed blocks (ended, not logged) to catch up with pd_resolve_missed. Use it for \"what's my week like\" " +
                  "or \"how much time do I have before my holiday\". " + McpText.Scope)]
     public static Task<string> GetMySchedule(IHttpContextAccessor http, AppDbContext db, FeatureService features, ILoggerFactory logs, IConfiguration config,
@@ -77,9 +77,16 @@ public static class PlannerTools
             var blocks = await db.TaskSchedules.AsNoTracking()
                 .Where(b => b.UserId == c.UserId && b.Start >= monday && b.Start < monday.AddDays(7) && b.Status != PlannerCodes.Returned)
                 .Join(db.Tasks.AsNoTracking(), b => b.TaskId, t => t.Id, (b, t) => new { b, t }).OrderBy(x => x.b.Start).ToListAsync();
-            var projectIds = blocks.Where(x => x.t.ProjectId != null).Select(x => x.t.ProjectId!.Value).Distinct().ToList();
-            var projects = await db.Projects.AsNoTracking().Where(x => projectIds.Contains(x.ProjectId)).ToDictionaryAsync(x => x.ProjectId, x => x.ProjectName);
             var busy = await db.CalendarBusy.AsNoTracking().Where(b => b.UserId == c.UserId && b.Start >= monday && b.Start < monday.AddDays(7)).ToListAsync();
+            var projectIds = blocks.Where(x => x.t.ProjectId != null).Select(x => x.t.ProjectId!.Value)
+                .Concat(busy.Where(b => b.ProjectId != null).Select(b => b.ProjectId!.Value)).Distinct().ToList();
+            var projects = await db.Projects.AsNoTracking().Where(x => projectIds.Contains(x.ProjectId)).ToDictionaryAsync(x => x.ProjectId, x => x.ProjectName);
+            var busyTaskIds = busy.Where(b => b.TaskId != null).Select(b => b.TaskId!.Value).Distinct().ToList();
+            var busyTasks = await db.Tasks.AsNoTracking().Where(t => busyTaskIds.Contains(t.Id)).ToDictionaryAsync(t => t.Id, t => t.Title);
+            string BusyFor(CalendarBusy b) =>
+                b.TaskId != null ? $" → task #{b.TaskId} {busyTasks.GetValueOrDefault(b.TaskId.Value)}"
+                : b.ProjectId != null ? $" → {projects.GetValueOrDefault(b.ProjectId.Value) ?? "a project"}"
+                : b.DepartmentId != null ? " → department support" : b.WorkType != null ? $" → {b.WorkType}" : "";
 
             var lines = new List<string> { $"Week of {monday.ToString("ddd d MMM yyyy", Uk)}{(onlyToday ? " (today only)" : "")}:" };
             if (days.Count == 0) lines.Add(onlyToday ? "Today isn't one of your working days." : "No working days that week.");
@@ -98,7 +105,8 @@ public static class PlannerTools
                             : x.b.End <= now && x.t.Status != TaskCodes.Done ? " – MISSED (not logged)"
                             : x.t.Status == TaskCodes.Done ? " – task done" : "") +
                         (x.b.Pinned ? "" : " [from Plan my week]")))
-                    .Concat(dayBusy.Select(b => (b.Start, Text: $"  {Hm(b.Start)}–{Hm(b.End)} busy: {b.Label}")))
+                    .Concat(dayBusy.Select(b => (b.Start, Text: $"  {Hm(b.Start)}–{Hm(b.End)} meeting #{b.Id}: {b.Label}{BusyFor(b)}" +
+                        (b.TimesheetEntryId != null ? $" – logged {H(b.LoggedHours ?? 0)}" : b.TaskId != null || b.ProjectId != null || b.DepartmentId != null || b.WorkType != null ? " (allocated, not logged yet)" : ""))))
                     .OrderBy(x => x.Start).Select(x => x.Text);
                 lines.AddRange(items);
                 lines.Add(free.Count == 0 ? "  No free time left" : $"  Free from now: {string.Join(", ", free.Select(f => $"{Hm(f.Start)}–{Hm(f.End)}"))}");
@@ -228,11 +236,29 @@ public static class PlannerTools
                 meetings.Add(new IcsBusy(date + s, date + e, b.Label ?? "Meeting"));
             }
             if (meetings.Count == 0 && !replaceWeek) return McpReply.Fail("Give at least one meeting.");
-            var (added, days, clashes) = await PlannerOps.SetBusy(db, config, c.UserId, meetings, monday, monday.AddDays(6), "Photo",
+            var (added, days, clashes, lost) = await PlannerOps.SetBusy(db, config, c.UserId, meetings, monday, monday.AddDays(6), "Photo",
                 keepTitles, replaceWeek ? new[] { "Ics", "Photo" } : Array.Empty<string>());
             var skipped = meetings.Count > 0 && added == 0 ? " None fell inside your working hours on working days." : "";
             return new McpReply($"Added {added} busy block{(added == 1 ? "" : "s")} for the week of {monday.ToString("d MMM", Uk)}" +
                 (days.Count > 0 ? $" ({string.Join(", ", days.Select(d => d.ToString("ddd", Uk)))})" : "") + "." + skipped +
-                (clashes.Count > 0 ? $"\nThese planned blocks now clash with a meeting (not moved): {string.Join("; ", clashes)}." : ""));
+                (clashes.Count > 0 ? $"\nThese planned blocks now clash with a meeting (not moved): {string.Join("; ", clashes)}." : "") +
+                (lost.Count > 0 ? $"\nThese allocated meetings are gone, so their time is back to plan: {string.Join("; ", lost)}." : ""));
+        });
+
+    [McpServerTool(Name = "pd_allocate_meeting", Title = "Allocate a meeting's time")]
+    [Description(McpText.Intro + "Says ahead of a meeting what its time will go to, so the week can be planned around it: one of the caller's open tasks " +
+                 "(the meeting then counts as time planned for that task, so Plan my week plans that much less for it), or Admin, Training, Reporting or Other. " +
+                 "Nothing goes on the timesheet: the meeting is logged on the day, with this already picked. Get the #meeting id from pd_get_my_schedule. " +
+                 "Projects and departments are picked on the Week page. Give neither taskId nor workType to clear it. " + McpText.Scope)]
+    public static Task<string> AllocateMeeting(IHttpContextAccessor http, AppDbContext db, FeatureService features, ILoggerFactory logs,
+        [Description("The meeting number from pd_get_my_schedule")] int meetingId,
+        [Description("The task the meeting's time goes to")] int? taskId = null,
+        [Description("Admin, Training, Reporting or Other, for a meeting that isn't time on a task")] string? workType = null) =>
+        McpAccess.Run(http, db, features, Log(logs), "pd_allocate_meeting", FeatureKeys.Planner, async c =>
+        {
+            if (await NeedsTasks(features, c) is { } no) return no;
+            if (taskId != null && !string.IsNullOrWhiteSpace(workType)) return McpReply.Fail("Give a task or a work type, not both.");
+            var (error, message) = await PlannerOps.AllocateBusy(db, c.UserId, meetingId, new PlannerBusyLogRequest { TaskId = taskId, WorkType = workType });
+            return error != null ? McpReply.Fail(error) : new McpReply(message);
         });
 }

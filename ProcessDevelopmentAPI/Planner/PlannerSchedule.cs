@@ -140,8 +140,9 @@ public static partial class PlannerOps
 
     // Rounds meetings out to half hours inside working hours on working days, joins overlapping ones,
     // replaces what was there (from the same kind of source) on the days covered, and lists any planned
-    // blocks they now clash with (never moved automatically)
-    public static async Task<(int Added, List<DateTime> Days, List<string> Clashes)> SetBusy(AppDbContext db, IConfiguration config, int me,
+    // blocks they now clash with (never moved automatically). A meeting allocated ahead keeps its
+    // allocation when it's still there (the new meeting it overlaps most); Lost lists those that aren't.
+    public static async Task<(int Added, List<DateTime> Days, List<string> Clashes, List<string> Lost)> SetBusy(AppDbContext db, IConfiguration config, int me,
         IEnumerable<IcsBusy> meetings, DateTime coverFrom, DateTime coverTo, string source, bool keepTitles, string[] replaceSources)
     {
         var weeks = new Dictionary<DateTime, List<PlannerDay>>();
@@ -172,7 +173,19 @@ public static partial class PlannerOps
                 .Select(p => new CalendarBusy { UserId = me, Start = p.Start, End = p.End, Label = r.Label, Source = r.Source })).ToList();
         var batch = Guid.NewGuid().ToString("N");
         rows.ForEach(r => r.ImportBatchId = batch);
-        db.CalendarBusy.RemoveRange(db.CalendarBusy.Where(b => b.UserId == me && b.TimesheetEntryId == null && replaceSources.Contains(b.Source) && b.Start >= coverFrom.Date && b.Start < coverTo.Date.AddDays(1)));
+        var replaced = await db.CalendarBusy.Where(b => b.UserId == me && b.TimesheetEntryId == null && replaceSources.Contains(b.Source)
+            && b.Start >= coverFrom.Date && b.Start < coverTo.Date.AddDays(1)).ToListAsync();
+        var allocated = replaced.Where(b => b.Allocated).ToList();
+        var kept = new HashSet<int>();
+        foreach (var r in rows)
+        {
+            var i = PlannerRules.MatchMeeting((r.Start, r.End), allocated.Select(a => (a.Start, a.End)).ToList());
+            if (i < 0) continue;
+            (r.TaskId, r.ProjectId, r.DepartmentId, r.WorkType) = (allocated[i].TaskId, allocated[i].ProjectId, allocated[i].DepartmentId, allocated[i].WorkType);
+            kept.Add(allocated[i].Id);
+        }
+        var lost = allocated.Where(a => !kept.Contains(a.Id)).Select(a => $"{a.Label} ({When(a.Start, a.End)})").ToList();
+        db.CalendarBusy.RemoveRange(replaced);
         db.CalendarBusy.AddRange(rows);
         await db.SaveChangesAsync();
 
@@ -181,23 +194,103 @@ public static partial class PlannerOps
             .Join(db.Tasks.AsNoTracking(), b => b.TaskId, t => t.Id, (b, t) => new { b.Start, b.End, t.Title }).ToListAsync();
         var clashes = planned.Where(p => rows.Any(r => PlannerRules.Overlaps(p.Start, p.End, r.Start, r.End)))
             .Select(p => $"{p.Title} ({When(p.Start, p.End)})").ToList();
-        return (rows.Count, rows.Select(r => r.Start.Date).Distinct().OrderBy(d => d).ToList(), clashes);
+        return (rows.Count, rows.Select(r => r.Start.Date).Distinct().OrderBy(d => d).ToList(), clashes, lost);
     }
 
+    // ── What a meeting's time goes to ────────────────────────────────────────
+    // One of the person's open tasks, a project, a department (Department support) or Admin /
+    // Training / Reporting / Other: checks the choice and returns the task, if it's one
+    static async Task<(string? Error, TaskItem? Task)> CheckFor(AppDbContext db, int me, PlannerBusyLogRequest r, bool forLogging)
+    {
+        if (r.TaskId != null)
+        {
+            if (r.ProjectId != null || r.DepartmentId != null) return ("Pick a task, a project, a department or a work type, only one.", null);
+            var task = await db.Tasks.FirstOrDefaultAsync(t => t.Id == r.TaskId);
+            if (task == null || task.IsDraft) return ("That task wasn't found.", null);
+            if (task.AssigneeId != me) return ("Only your own tasks can have meeting time.", null);
+            // A task that has closed since can still take the time that went on it, once it's spent
+            if (!forLogging && !TaskCodes.IsOpen(task.Status)) return ("That task is closed.", null);
+            return (null, task);
+        }
+        var picked = (r.ProjectId != null ? 1 : 0) + (r.DepartmentId != null ? 1 : 0) + (string.IsNullOrWhiteSpace(r.WorkType) ? 0 : 1);
+        if (picked == 0) return ("Pick a task, a project, a department, or Admin, Training, Reporting or Other.", null);
+        if (picked > 1) return ("Pick a task, a project, a department or a work type, only one.", null);
+        var error = await TaskOps.CheckProjectAndPhase(db, r.ProjectId, null, null) ?? await TaskOps.CheckDepartment(db, r.ProjectId, r.DepartmentId, null);
+        if (error == null && !forLogging && r.WorkType != null && TaskOps.WorkTypeOf(r.WorkType) == null) error = "Pick Admin, Training, Reporting or Other.";
+        return (error, null);
+    }
+
+    // ── Allocating a meeting before it happens ───────────────────────────────
+    // Says now what the meeting's time will go to, so the week can be planned around it: a meeting
+    // allocated to a task counts as time planned for that task (FuturePlanned), so Plan my week plans
+    // that much less for it and any spare blocks it made come out. Nothing goes on the timesheet until
+    // the meeting is logged, on the day, with this already picked. Nothing picked clears it.
+    public static async Task<(string? Error, string Message)> AllocateBusy(AppDbContext db, int me, int id, PlannerBusyLogRequest r)
+    {
+        var row = await db.CalendarBusy.FirstOrDefaultAsync(b => b.Id == id && b.UserId == me);
+        if (row == null) return ("That meeting wasn't found.", "");
+        if (row.TimesheetEntryId != null) return ("That meeting's time is already logged.", "");
+        var clear = r.TaskId == null && r.ProjectId == null && r.DepartmentId == null && string.IsNullOrWhiteSpace(r.WorkType);
+        if (clear)
+        {
+            (row.TaskId, row.ProjectId, row.DepartmentId, row.WorkType) = (null, null, null, null);
+            await db.SaveChangesAsync();
+            return (null, $"{When(row.Start, row.End)} isn't allocated to anything now.");
+        }
+        var (error, task) = await CheckFor(db, me, r, forLogging: false);
+        if (error != null) return (error, "");
+        // Only one of the four is kept, so logging it later picks exactly what was allocated
+        (row.TaskId, row.ProjectId, row.DepartmentId) = (r.TaskId, task == null ? r.ProjectId : null, task == null ? r.DepartmentId : null);
+        row.WorkType = task == null && r.ProjectId == null && r.DepartmentId == null ? TaskOps.WorkTypeOf(r.WorkType) : null;
+        await db.SaveChangesAsync();
+
+        var hours = PlannerRules.Hours(row.Start, row.End);
+        if (task != null)
+        {
+            var view = (await TaskEndpoints.Views(db, new List<TaskItem> { task }, me, false))[0];
+            var left = view.RemainingHours is { } rem
+                ? $" {PlannerRules.ToPlan(rem, (await FuturePlanned(db, new List<int> { task.Id }, DateTime.Now)).GetValueOrDefault(task.Id)):0.##}h of it still to plan."
+                : "";
+            return (null, $"{When(row.Start, row.End)} is {hours:0.##}h on {task.Title}.{left}");
+        }
+        var against = await AgainstText(db, row.ProjectId, row.DepartmentId, row.WorkType);
+        return (null, $"{When(row.Start, row.End)} will go to {against} when you log it.");
+    }
+
+    static async Task<string> AgainstText(AppDbContext db, int? projectId, int? departmentId, string? workType) =>
+        projectId != null
+            ? await db.Projects.AsNoTracking().Where(p => p.ProjectId == projectId).Select(p => p.ProjectName).FirstOrDefaultAsync() ?? "the project"
+            : departmentId != null
+                ? "Department support · " + await db.Departments.AsNoTracking().Where(d => d.DepartmentId == departmentId).Select(d => d.DepartmentName).FirstOrDefaultAsync()
+                : workType ?? "";
+
     // ── Logging a meeting's time ─────────────────────────────────────────────
-    // To a project, a department (Department support) or Admin / Training / Reporting / Other, on
-    // the meeting's day. A logged meeting stays put when the calendar is imported again.
+    // To one of the person's tasks (its hours left go down), a project, a department (Department
+    // support) or Admin / Training / Reporting / Other, on the meeting's day. Nothing picked: what it
+    // was allocated to. A logged meeting stays put when the calendar is imported again.
     public static async Task<(string? Error, string Message)> LogBusy(AppDbContext db, AllocatedHoursForWeek allocated, int me, int id, PlannerBusyLogRequest r)
     {
         var row = await db.CalendarBusy.FirstOrDefaultAsync(b => b.Id == id && b.UserId == me);
         if (row == null) return ("That meeting wasn't found.", "");
         if (row.TimesheetEntryId != null) return ("That meeting's time is already logged.", "");
         if (row.Start.Date > DateTime.Today) return ("That meeting hasn't happened yet. Log it on the day.", "");
-        var picked = (r.ProjectId != null ? 1 : 0) + (r.DepartmentId != null ? 1 : 0) + (string.IsNullOrWhiteSpace(r.WorkType) ? 0 : 1);
-        if (picked == 0) return ("Pick a project, a department, or Admin, Training, Reporting or Other.", "");
-        if (picked > 1) return ("Log a meeting to a project, a department or a work type, only one.", "");
-        var error = await TaskOps.CheckProjectAndPhase(db, r.ProjectId, null, null) ?? await TaskOps.CheckDepartment(db, r.ProjectId, r.DepartmentId, null);
+        if (r.TaskId == null && r.ProjectId == null && r.DepartmentId == null && string.IsNullOrWhiteSpace(r.WorkType))
+            (r.TaskId, r.ProjectId, r.DepartmentId, r.WorkType) = (row.TaskId, row.ProjectId, row.DepartmentId, row.TaskId != null ? r.WorkType : row.WorkType);
+        var (error, task) = await CheckFor(db, me, r, forLogging: true);
         if (error != null) return (error, "");
+
+        if (task != null)
+        {
+            var hoursOnTask = Math.Round(r.Hours ?? PlannerRules.Hours(row.Start, row.End), 2);
+            var result = await TaskOps.LogTime(db, allocated, task, me, hoursOnTask, row.Start.Date, r.WorkType, TaskOps.Clean(r.Notes, 1000) ?? TaskOps.Clean(row.Label, 1000));
+            if (result.Error != null) return (result.Error, "");
+            row.TaskId = task.Id;
+            (row.ProjectId, row.DepartmentId, row.WorkType) = (task.ProjectId, task.DepartmentId, null);
+            row.LoggedHours = hoursOnTask;
+            row.TimesheetEntryId = result.EntryId;
+            await db.SaveChangesAsync();
+            return (null, result.Message);
+        }
 
         var workType = r.ProjectId != null ? "Project" : r.DepartmentId != null ? TaskCodes.DepartmentSupport
             : TaskOps.WorkTypeOf(r.WorkType) ?? r.WorkType!.Trim();
@@ -206,6 +299,7 @@ public static partial class PlannerOps
             TaskOps.Clean(r.Notes, 1000) ?? TaskOps.Clean(row.Label, 1000), null);
         if (logError != null) return (logError, "");
         await db.SaveChangesAsync();
+        row.TaskId = null;
         row.WorkType = workType;
         row.ProjectId = r.ProjectId;
         row.DepartmentId = r.DepartmentId;
@@ -213,11 +307,7 @@ public static partial class PlannerOps
         row.TimesheetEntryId = entry!.TimesheetEntryId;
         await db.SaveChangesAsync();
 
-        var against = r.ProjectId != null
-            ? await db.Projects.AsNoTracking().Where(p => p.ProjectId == r.ProjectId).Select(p => p.ProjectName).FirstOrDefaultAsync()
-            : r.DepartmentId != null
-                ? "Department support · " + await db.Departments.AsNoTracking().Where(d => d.DepartmentId == r.DepartmentId).Select(d => d.DepartmentName).FirstOrDefaultAsync()
-                : workType;
+        var against = await AgainstText(db, r.ProjectId, r.DepartmentId, workType);
         return (null, $"Logged {hours:0.##}h to {against} on {TaskOps.DayText(row.Start)}. You have {dayHours + hours:0.##}h on the timesheet that day.");
     }
 
@@ -307,14 +397,15 @@ public static partial class PlannerOps
             if (meetings.Count == 0) return Bad("No timed meetings in that file between last week and eight weeks ahead.");
             var keep = string.Equals(form["keepTitles"], "true", StringComparison.OrdinalIgnoreCase);
             var me = FeatureAuth.UserId(user)!.Value;
-            var (added, days, clashes) = await SetBusy(db, config, me, meetings,
+            var (added, days, clashes, lost) = await SetBusy(db, config, me, meetings,
                 meetings.Min(m => m.Start).Date, meetings.Max(m => m.Start).Date, "Ics", keep, new[] { "Ics" });
             return Results.Ok(new
             {
                 success = true,
                 message = $"Imported {added} meeting block{(added == 1 ? "" : "s")} over {days.Count} day{(days.Count == 1 ? "" : "s")}" +
-                          (clashes.Count > 0 ? $". {clashes.Count} planned block{(clashes.Count == 1 ? " now clashes" : "s now clash")} with a meeting: move {(clashes.Count == 1 ? "it" : "them")} yourself." : "."),
-                clashes
+                          (clashes.Count > 0 ? $". {clashes.Count} planned block{(clashes.Count == 1 ? " now clashes" : "s now clash")} with a meeting: move {(clashes.Count == 1 ? "it" : "them")} yourself." : ".") +
+                          (lost.Count > 0 ? $" {lost.Count} allocated meeting{(lost.Count == 1 ? " is" : "s are")} no longer in the calendar, so {(lost.Count == 1 ? "its" : "their")} time is back to plan: {string.Join("; ", lost)}." : ""),
+                clashes, lost
             });
         }).DisableAntiforgery();
 
@@ -328,9 +419,20 @@ public static partial class PlannerOps
             if (!PlannerRules.OnSlot(r.Start.Value) || !PlannerRules.OnSlot(r.End.Value) || r.End <= r.Start || r.End.Value.Date != r.Start.Value.Date)
                 return Bad("Block whole half hours on one day.");
             if (r.Start < day.Opens || r.End > day.Closes) return Bad("Block time inside your working hours.");
-            db.CalendarBusy.Add(new CalendarBusy { UserId = me, Start = r.Start.Value, End = r.End.Value, Label = TaskOps.Clean(r.Label, 200) ?? "Busy", Source = "Manual" });
+            var row = new CalendarBusy { UserId = me, Start = r.Start.Value, End = r.End.Value, Label = TaskOps.Clean(r.Label, 200) ?? "Busy", Source = "Manual" };
+            db.CalendarBusy.Add(row);
             await db.SaveChangesAsync();
-            return Results.Ok(new { success = true, message = $"Blocked out {When(r.Start.Value, r.End.Value)}." });
+            // Undo of a removed meeting puts back what it was allocated to (when that's still allowed)
+            if (r.TaskId != null || r.ProjectId != null || r.DepartmentId != null || !string.IsNullOrWhiteSpace(r.WorkType))
+                await AllocateBusy(db, me, row.Id, new PlannerBusyLogRequest { TaskId = r.TaskId, ProjectId = r.ProjectId, DepartmentId = r.DepartmentId, WorkType = r.WorkType });
+            return Results.Ok(new { success = true, message = $"Blocked out {When(r.Start.Value, r.End.Value)}.", id = row.Id });
+        });
+
+        // Say what a meeting's time will go to before it happens (nothing picked clears it)
+        planner.MapPost("/busy/{id:int}/allocate", async (int id, PlannerBusyLogRequest r, ClaimsPrincipal user, AppDbContext db) =>
+        {
+            var (error, message) = await AllocateBusy(db, FeatureAuth.UserId(user)!.Value, id, r);
+            return error != null ? Bad(error) : Results.Ok(new { success = true, message });
         });
 
         planner.MapPost("/busy/{id:int}/log", async (int id, PlannerBusyLogRequest r, ClaimsPrincipal user, AppDbContext db,
@@ -347,8 +449,15 @@ public static partial class PlannerOps
             if (row == null) return Results.NotFound(new { success = false, message = "That busy time wasn't found." });
             db.CalendarBusy.Remove(row);
             await db.SaveChangesAsync();
-            var message = row.LoggedHours != null ? $"Removed. The {row.LoggedHours:0.##}h logged stays on your timesheet." : "Removed.";
-            return Results.Ok(new { success = true, message, removed = new { start = Local(row.Start), end = Local(row.End), label = row.Label } });
+            var message = row.LoggedHours != null ? $"Removed. The {row.LoggedHours:0.##}h logged stays on your timesheet."
+                : row.TaskId != null ? "Removed. Its time on the task is back to plan." : "Removed.";
+            var keep = row.TimesheetEntryId == null;   // a logged one comes back as plain busy time
+            return Results.Ok(new { success = true, message, removed = new
+            {
+                start = Local(row.Start), end = Local(row.End), label = row.Label,
+                taskId = keep ? row.TaskId : null, projectId = keep ? row.ProjectId : null,
+                departmentId = keep ? row.DepartmentId : null, workType = keep ? row.WorkType : null
+            } });
         });
 
         // ── Outlook ──────────────────────────────────────────────────────────
@@ -449,4 +558,9 @@ public class PlannerBusyRequest
     public DateTime? Start { get; set; }
     public DateTime? End   { get; set; }
     public string?   Label { get; set; }
+    // Undo of a removed meeting: what it was allocated to
+    public int?      TaskId       { get; set; }
+    public int?      ProjectId    { get; set; }
+    public int?      DepartmentId { get; set; }
+    public string?   WorkType     { get; set; }
 }
