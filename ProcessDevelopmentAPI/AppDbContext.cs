@@ -183,6 +183,7 @@ public class AppDbContext : DbContext
             entity.Property(e => e.Status).HasMaxLength(50);
             entity.Property(e => e.BudgetHours).HasPrecision(18, 2);
             entity.Property(e => e.BudgetCost).HasPrecision(18, 2);
+            entity.Property(e => e.ForecastEndDate).HasColumnType("date");
         });
 
         // PROJECT ALLOCATIONS (team members + their allocated hours)
@@ -502,6 +503,9 @@ public class Project
     public string? InternalOrderNumber { get; set; }
     public DateTime? StartDate { get; set; }
     public DateTime? TargetEndDate { get; set; }
+    // When an overrunning project is now expected to finish (set with an estimate to complete).
+    // TargetEndDate stays as the plan; null = no forecast (add_project_forecast_end.sql)
+    public DateTime? ForecastEndDate { get; set; }
     public string? Status { get; set; }
     public string? ProjectFolderUrl { get; set; }
     public string? LifecycleStage { get; set; }   // Concept / Development / Delivery

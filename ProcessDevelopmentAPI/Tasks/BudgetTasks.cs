@@ -95,7 +95,8 @@ public static class BudgetOps
             .ToListAsync();
 
         // Hours each person has per week, from this week to the last week anyone's on a project (max 3 years)
-        var lastEnd = projects.Values.Select(p => p.TargetEndDate!.Value).Concat(phases.Select(ph => ph.EndDate)).DefaultIfEmpty(monday).Max();
+        var lastEnd = projects.Values.Select(p => p.ForecastEndDate ?? p.TargetEndDate!.Value).Concat(projects.Values.Select(p => p.TargetEndDate!.Value))
+            .Concat(phases.Select(ph => ph.EndDate)).DefaultIfEmpty(monday).Max();
         var weekCount = Math.Clamp((int)((BudgetRules.Monday(lastEnd) - monday).TotalDays / 7) + 1, 1, 156);
         var avail = await PlannerOps.AvailableByWeek(db, config ?? NoConfig, people, monday, weekCount);
         bool Working(int u, DateTime w) => w < monday || !avail.TryGetValue((u, w), out var h) || h > 0;
@@ -131,13 +132,19 @@ public static class BudgetOps
             }
 
             // An estimate to complete replaces the lot: the hours they still need from its date on,
-            // spread over all their weeks on the project, counted down by time booked since
+            // spread over all their weeks on the project, plus the weeks up to the forecast finish
+            // when the project has one past its end, counted down by time booked since
             if (estimates.TryGetValue((userId, projectId), out var est))
             {
                 var asOf = est.AsOfDate.Date;
                 var since = mineBooked.Where(b => b.EntryDate.Date >= asOf).ToList();
-                var weeks = mine.Count > 0 ? mine.SelectMany(ph => WeeksOf(ph)) : BudgetRules.Weeks(p.StartDate!.Value, p.TargetEndDate!.Value);
-                var plan = BudgetRules.Spread(est.HoursToComplete!.Value, weeks.Where(w => w >= BudgetRules.Monday(asOf) && Working(userId, w)).ToList(),
+                var weeks = (mine.Count > 0 ? mine.SelectMany(ph => WeeksOf(ph)) : BudgetRules.Weeks(p.StartDate!.Value, p.TargetEndDate!.Value)).ToList();
+                var planEnd = mine.Select(ph => Win(ph).E).Append(p.TargetEndDate!.Value.Date).Max();
+                if (p.ForecastEndDate?.Date > planEnd)
+                    weeks = weeks.Concat(BudgetRules.Weeks(planEnd.AddDays(1), p.ForecastEndDate.Value.Date)).Distinct().OrderBy(w => w).ToList();
+                // Only weeks from this one on get hours; earlier ones are passed so that an estimate
+                // with none left is flagged past the end (a risk) rather than quietly dropped
+                var plan = BudgetRules.Spread(est.HoursToComplete!.Value, weeks.Where(w => Working(userId, w)).ToList(),
                     since.Where(b => b.EntryDate < monday).Sum(b => b.Hours), since.Where(b => b.EntryDate >= monday).Sum(b => b.Hours), monday);
                 lines.Add(new BudgetLine(userId, projectId, code, p.ProjectName, phaseNow, plan,
                     since.Where(b => b.EntryDate >= monday).Sum(b => b.Hours), EstimateAsOf: asOf));
@@ -393,7 +400,9 @@ public static class BudgetOps
                 id = pid, code = project.ProjectNumber ?? project.ProjectCode ?? $"#{pid}", name = project.ProjectName,
                 start = project.StartDate.HasValue ? Ymd(project.StartDate.Value) : null,
                 end = project.TargetEndDate.HasValue ? Ymd(project.TargetEndDate.Value) : null,
-                ended = project.TargetEndDate.HasValue && project.TargetEndDate.Value.Date < today,
+                forecastEnd = project.ForecastEndDate.HasValue ? Ymd(project.ForecastEndDate.Value) : null,
+                // No weeks left to spread an estimate over: past the end, with no forecast finish ahead
+                ended = project.TargetEndDate.HasValue && (project.ForecastEndDate ?? project.TargetEndDate).Value.Date < today,
                 budgetHours = project.BudgetHours
             },
             canEdit, today = Ymd(today), maxWeeklyHours = MaxWeeklyHours(config),

@@ -112,6 +112,11 @@
 .et-share, .et-save { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
 .et-share label { display: grid; gap: 4px; font-size: 12px; font-weight: 800; color: #64748b; }
 .et-share input { width: 120px; min-height: 32px; }
+.et-fc { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: flex-end; padding: 10px 12px; border-radius: 10px; background: #f8fafc; border: 1px solid #e2e8f0; }
+.et-fc label { display: grid; gap: 4px; font-size: 12px; font-weight: 800; color: #64748b; }
+.et-fc input { width: auto; min-height: 32px; }
+.et-fc #etSlip { font-weight: 800; color: #b45309; padding-bottom: 8px; }
+.et-fc .et-sub:last-child { flex-basis: 100%; }
 .et-save input { flex: 1 1 240px; min-height: 34px; }
 .et-table td, .et-table th { vertical-align: middle; }
 .et-num { text-align: right; white-space: nowrap; }

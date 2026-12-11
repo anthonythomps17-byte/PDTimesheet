@@ -284,7 +284,25 @@ function toProjectItems(p) {
       editable: editable && !p.phases.length ? TO_ITEM_EDIT : false, title: toProjectTooltip(p, per)
     }));
   }
-  return out.concat(toOverrunItems(p));
+  return out.concat(toSlipItems(p), toOverrunItems(p));
+}
+
+// Hatched extension from the target end to the forecast finish (set with an estimate to complete):
+// the slip. Not draggable; the target end date stays as the plan.
+function toSlipItems(p) {
+  if (!p.fcEnd || p.fcEnd <= p.end) return [];
+  const weeks = Math.round((toMonday(p.fcEnd) - toMonday(p.end)) / (7 * TO_DAY));
+  const phased = toPhased(p);
+  const lanes = [...(phased ? toOnProject(p) : new Set(p.team))].filter(per => toState.people.has(per));
+  return lanes.map(per => ({
+    id: `slip|${p.id}|${per}`, group: per, type: "range", start: p.tlEnd, end: toTimelineEnd(p.fcEnd),
+    ...(phased && p.phases.some(ph => ph.members.includes(per)) ? toRow(p, 0) : toRow(p)),
+    kind: "slip", projectId: p.id, editable: false, selectable: false, className: `slip to-pj-${p.ci}`,
+    content: `Forecast ${toFmt(p.fcEnd)}`,
+    title: `<div class="to-tt"><b>${toEsc(p.code)} ${toEsc(p.name)}: forecast finish ${toFmt(p.fcEnd, true)}</b>
+      <div class="to-tt-m">Target end ${toFmt(p.end, true)} · ${weeks} week${weeks === 1 ? "" : "s"} late</div>
+      <div class="to-tt-who">The estimate to complete is spread up to the forecast finish. Change it on the project card's Estimate to complete tab.</div></div>`
+  }));
 }
 
 // Amber blocks: hours logged in weeks outside the project's dates, or (with phases) in weeks the
@@ -846,6 +864,7 @@ function toRenderShell(host) {
         <span><i class="to-lg-plan to-lg-red"></i>Not enough time that week</span>
         <span><i class="to-lg-bud">5h/wk</i>Budget hours a week (planned hours spread over the weeks left, less time booked)</span>
         <span><i class="to-lg-over"></i>Time logged outside project dates or phases</span>
+        <span><i class="to-lg-slip"></i>Slip: target end to forecast finish</span>
         <span><i class="to-lg-hold"></i>Project on hold</span>
         <span><i class="to-lg-done"></i>Project complete</span>
         <span><i class="to-lg-hol"></i>Holiday</span>
@@ -931,6 +950,7 @@ function toBuild(data) {
   toState.projects = new Map(data.projects.map((p, i) => {   // API returns them in start-date order
     const start = toD(p.start), end = toD(p.end);
     return [p.id, { ...p, start, end, tlEnd: toTimelineEnd(end), ci: p.id % TO_PALETTE, row: i,
+      fcEnd: p.forecastEnd ? toD(p.forecastEnd) : null,   // forecast finish (estimate to complete), past the end
       phases: (p.phases || []).map(toParsePhase) }];
   }));
   toState.hours = new Map();

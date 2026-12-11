@@ -858,6 +858,10 @@ const projectsModule = {
                     </optgroup>
                   </select>
                 </label>
+                <label style="display:flex;gap:6px;align-items:center;font-size:12px;font-weight:800;color:var(--muted);padding-bottom:8px;cursor:pointer;">
+                  <input type="checkbox" id="reportHideOnHold" />
+                  Leave out On Hold projects
+                </label>
                 <button type="button" id="reportGenerateBtn" class="primary-btn">Generate PDF</button>
               </div>
               <p style="margin:10px 0 0;color:var(--muted);font-size:11px;">Choosing both a project and a person filters to that person's time on that project.</p>
@@ -1075,6 +1079,7 @@ const projectsModule = {
           if (stageVal) params.set("stage", stageVal);
           if (typeVal)  params.set("type", typeVal);
           if (fyVal)    params.set("fy", fyVal);
+          if (document.getElementById("reportHideOnHold")?.checked) params.set("onHold", "false");
           // whoVal: "" = all, "g{id}" = holiday group, "{id}" = individual
           if (whoVal && whoVal.startsWith("g")) {
             params.set("groupId", whoVal.slice(1));

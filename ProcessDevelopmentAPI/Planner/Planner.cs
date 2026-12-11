@@ -302,7 +302,7 @@ public static partial class PlannerOps
         // Only tasks with a due date are planned for you, between their start and due dates: work with no
         // due date is dragged in by hand when you want it, so it never fills the week ahead of real deadlines
         var wanted = tasks.Where(t => views[t.Id].RemainingHours != null && t.DueDate != null)
-            .Select(t => new PlanTask(t.Id, t.Title, t.DueDate, PlannerRules.ToPlan(views[t.Id].RemainingHours, planned.GetValueOrDefault(t.Id)), t.StartDate))
+            .Select(t => new PlanTask(t.Id, t.Title, t.DueDate, PlannerRules.ToPlan(views[t.Id].RemainingHours, planned.GetValueOrDefault(t.Id)), t.StartDate, t.Source == BudgetRules.Source))
             .Where(p => p.Hours > 0).ToList();
         var noEstimate = tasks.Count(t => views[t.Id].RemainingHours == null && planned.GetValueOrDefault(t.Id) <= 0);
         var noDueDate = tasks.Count(t => views[t.Id].RemainingHours != null && t.DueDate == null

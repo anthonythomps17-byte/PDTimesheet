@@ -24,10 +24,63 @@ async function projLoadEstimateTab(content, projectId, onChange) {
   etRender(content);
 }
 
-// What the hours would ask for a week: spread over the weeks the person has left on the project
-function etPerWeek(p, hours) {
-  if (hours == null || hours === "") return p.estimate ? p.perWeek : null;
-  return p.weeksLeft > 0 ? Number(hours) / p.weeksLeft : null;
+// Dates as local midnight (never new Date("yyyy-mm-dd"), which is UTC)
+const etDate   = s => { const [y, m, d] = String(s).slice(0, 10).split("-").map(Number); return new Date(y, m - 1, d); };
+const etMonday = d => { const x = new Date(d); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; };
+const etKey    = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+// Weeks from this week to the week holding the date (0 if it's before this week)
+function etWeeksTo(s) {
+  if (!s) return 0;
+  const thisMon = etMonday(etDate(etState.view.today));
+  return Math.max(0, Math.round((etMonday(etDate(s)) - thisMon) / (7 * 86400000)) + 1);
+}
+
+// The project's last day for spreading: the forecast finish if past the target end, else the end
+function etLastDay(forecast) {
+  const end = etState.view.project.end;
+  return forecast && end && forecast > end ? forecast : end;
+}
+
+// The weeks a person has left, as if the forecast finish in the box were saved. The server's count
+// (holidays and phases allowed for) moved by the weeks the new forecast adds or takes away.
+function etWeeksLeft(p, forecast) {
+  const v = etState.view;
+  const delta = etWeeksTo(etLastDay(forecast)) - etWeeksTo(etLastDay(v.project.forecastEnd));
+  return Math.max(0, Number(p.weeksLeft) + delta);
+}
+
+// What the box's hours would ask for a week. raw: the hours box ("" = no estimate); forecast: the
+// forecast finish box. As saved, the server's figure; otherwise the hours still needed (the saved
+// estimate less time booked since, or a new figure from today) over the weeks left.
+function etPerWeek(p, raw, forecast) {
+  if (raw === "" || raw == null) return null;
+  const sameHours = p.estimate && Number(raw) === Number(p.estimate.hours);
+  const sameForecast = (forecast || null) === (etState.view.project.forecastEnd || null);
+  if (sameHours && sameForecast) return p.perWeek;
+  const weeks = sameForecast ? Number(p.weeksLeft) : etWeeksLeft(p, forecast);
+  const hours = sameHours ? Number(p.estimate.left) : Number(raw);
+  return weeks > 0 ? hours / weeks : null;
+}
+
+// Recalculate every row's "A week" from the hours and forecast finish in the boxes
+function etRefreshRows(content) {
+  const v = etState.view, max = Number(v.maxWeeklyHours || 25);
+  const forecast = content.querySelector("#etForecast")?.value || null;
+  v.people.forEach(p => {
+    const cell = content.querySelector(`[data-et-pw="${p.id}"]`);
+    const raw = content.querySelector(`[data-et-in="${p.id}"]`)?.value ?? "";
+    if (!cell) return;
+    const pw = etPerWeek(p, raw, forecast);
+    cell.textContent = pw != null ? `${etH(pw)}/wk` : raw !== "" ? "no weeks left" : "—";
+    cell.classList.toggle("et-hot", pw != null && pw > max);
+  });
+  const slip = content.querySelector("#etSlip");
+  if (slip) {
+    const end = v.project.end;
+    const weeks = forecast && end && forecast > end ? Math.round((etMonday(etDate(forecast)) - etMonday(etDate(end))) / (7 * 86400000)) : 0;
+    slip.textContent = end ? `Target end ${etDay(end)}${weeks > 0 ? ` · ${weeks} week${weeks === 1 ? "" : "s"} late` : ""}` : "";
+  }
 }
 
 function etRender(content) {
@@ -40,8 +93,6 @@ function etRender(content) {
   const anyEst = v.people.some(p => p.estimate);
 
   const rows = v.people.map(p => {
-    const pw = etPerWeek(p, null);
-    const hot = pw != null && pw > max;
     return `<tr data-et-row="${p.id}">
       <td><b>${etEsc(p.name)}</b>${p.phaseHours > 0 ? `<div class="et-sub">+${etH(p.phaseHours)} on phases</div>` : ""}</td>
       <td class="et-num">${etH(p.planned)}</td>
@@ -51,14 +102,19 @@ function etRender(content) {
           value="${p.estimate ? Number(p.estimate.hours) : ""}" placeholder="—" ${ro ? "disabled" : ""}
           aria-label="Hours ${etEsc(p.name)} still needs">
       </td>
-      <td class="et-num ${hot ? "et-hot" : ""}" data-et-pw="${p.id}">${pw != null ? `${etH(pw)}/wk` : p.pastEnd ? "no weeks left" : "—"}</td>
+      <td class="et-num" data-et-pw="${p.id}">—</td>
       <td class="et-sub">${p.estimate ? `Set ${etDay(p.estimate.asOf)}${p.estimate.setBy ? ` by ${etEsc(p.estimate.setBy)}` : ""} · ${etH(p.estimate.bookedSince)} booked since, ${etH(p.estimate.left)} left` : "Planned hours less booked"}</td>
     </tr>`;
   }).join("");
 
   content.innerHTML = `<div class="et-wrap">
     <p class="et-help">How many more hours each person needs to finish this project, counting from today. Once set, it replaces their planned hours less booked: the Team Overview spreads it over the weeks they have left, and their weekly task in My Work asks for it. Time they book from today on counts it down. Leave a box blank to go back to planned hours.</p>
-    ${v.project.ended ? `<div class="et-warn">The target end date (${etDay(v.project.end)}) has passed, so there are no weeks to spread these hours over. Move the end date with <b>Edit project</b>, drag it on the Team Overview, or add a phase.</div>` : ""}
+    ${v.project.ended ? `<div class="et-warn">The ${v.project.forecastEnd ? "forecast finish" : "target end date"} (${etDay(v.project.forecastEnd || v.project.end)}) has passed, so there are no weeks to spread these hours over. Set a forecast finish below for when the work will now be done.</div>` : ""}
+    ${v.project.end ? `<div class="et-fc">
+      <label>Forecast finish <input type="date" id="etForecast" value="${etEsc(v.project.forecastEnd || "")}" min="${etKey(new Date(Math.max(etDate(v.project.end).getTime() + 86400000, etDate(v.today).getTime())))}" ${ro ? "disabled" : ""}></label>
+      <span class="et-sub" id="etSlip"></span>
+      <span class="et-sub">When the work will now finish, if later than the target end date. The estimate is spread up to it; the target end date stays as the plan, and Team Overview shows the slip.</span>
+    </div>` : ""}
     ${anyEst ? `<div class="et-total">Estimate left: <b>${etH(totalLeft)}</b> across the team</div>` : ""}
     ${ro ? "" : `<div class="et-share">
       <label>Total hours to complete <input type="number" id="etTotal" min="0" step="1" inputmode="decimal" placeholder="e.g. 120"></label>
@@ -77,16 +133,8 @@ function etRender(content) {
       `<li>${etDay(h.asOf)} · ${etEsc(h.person)}: ${h.hours == null ? "cleared" : etH(h.hours)}${h.setBy ? ` · by ${etEsc(h.setBy)}` : ""}${h.notes ? ` · ${etEsc(h.notes)}` : ""}</li>`).join("")}</ul></details>` : ""}
   </div>`;
 
-  content.oninput = e => {
-    const id = e.target.dataset?.etIn;
-    if (!id) return;
-    const p = v.people.find(x => String(x.id) === id);
-    const cell = content.querySelector(`[data-et-pw="${id}"]`);
-    if (!p || !cell) return;
-    const pw = etPerWeek(p, e.target.value);
-    cell.textContent = pw != null ? `${etH(pw)}/wk` : e.target.value !== "" ? "no weeks left" : "—";
-    cell.classList.toggle("et-hot", pw != null && pw > max);
-  };
+  content.oninput = e => { if (e.target.dataset?.etIn || e.target.id === "etForecast") etRefreshRows(content); };
+  etRefreshRows(content);
   content.querySelector("#etShare")?.addEventListener("click", () => etShare(content));
   content.querySelector("#etSave")?.addEventListener("click", () => etSave(content));
 }
@@ -117,11 +165,15 @@ async function etSave(content) {
     return { userId: p.id, hours: raw === "" || raw == null ? null : Number(raw) };
   });
   if (people.some(p => p.hours != null && !(p.hours >= 0 && p.hours <= 99999))) { showToast("Hours must be between 0 and 99,999.", "error"); return; }
+  const forecast = content.querySelector("#etForecast")?.value || null;
+  const setForecast = forecast !== (etState.view.project.forecastEnd || null);
+  const end = etState.view.project.end;
+  if (setForecast && forecast && end && forecast <= end) { showToast(`The forecast finish must be after the target end date (${etDay(end)}).`, "error"); return; }
   const btn = content.querySelector("#etSave");
   btn.disabled = true; btn.textContent = "Saving…";
   try {
     const res = await apiRequest(`/api/projects/${etState.projectId}/estimate`, {
-      method: "POST", body: JSON.stringify({ people, notes: content.querySelector("#etNotes")?.value.trim() || null })
+      method: "POST", body: JSON.stringify({ people, notes: content.querySelector("#etNotes")?.value.trim() || null, forecastEnd: forecast, setForecast })
     });
     etState.view = res.view;
     etState.onChange?.();

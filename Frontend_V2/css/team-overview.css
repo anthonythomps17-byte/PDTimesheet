@@ -398,3 +398,15 @@
 .to-pk-x { width: 32px; height: 32px; border: 1px solid #e2e8f0; border-radius: 999px; background: #f8fafc; color: #64748b; cursor: pointer; }
 #teamOverviewPage .vis-item .to-nm, #teamOverviewPage .vis-item .to-code { cursor: pointer; }
 #teamOverviewPage .vis-item .to-nm:hover { text-decoration: underline; }
+
+/* Slip: target end to forecast finish (estimate to complete) */
+#teamOverviewPage .vis-item.vis-range.slip {
+  background: repeating-linear-gradient(135deg, var(--pc-bg) 0 6px, #fff 6px 10px);
+  border: 1px dashed var(--pc);
+  border-left: 0;
+  border-radius: 0 6px 6px 0;
+  min-height: 40px;
+  color: var(--pc-ink);
+}
+#teamOverviewPage .vis-item.slip .vis-item-content { font-size: 11px; font-weight: 800; padding: 4px 8px; white-space: nowrap; }
+.to-lg-slip { width: 16px; height: 12px; border-radius: 0 3px 3px 0; border: 1px dashed var(--to-c0); background: repeating-linear-gradient(135deg, var(--to-c0-bg) 0 4px, #fff 4px 7px); }

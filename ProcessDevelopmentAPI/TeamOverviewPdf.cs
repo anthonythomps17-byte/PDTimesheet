@@ -16,7 +16,7 @@ public record TeamOverviewMemberDates(int Id, string Start, string End);
 public record TeamOverviewPhase(int Id, string Name, string Start, string End, int SortOrder, List<int> Members,
     List<TeamOverviewMemberDates>? MemberDates = null);
 public record TeamOverviewProject(int Id, string Code, string Name, string Start, string End, string? Stage, string? Status,
-    List<int> Team, bool CanEdit, List<TeamOverviewPhase> Phases);
+    List<int> Team, bool CanEdit, List<TeamOverviewPhase> Phases, string? ForecastEnd = null);
 public record TeamOverviewActual(int PersonId, int ProjectId, string WeekStart, decimal Hours);
 public record TeamOverviewHoliday(int PersonId, string Start, string End, bool IsHalfDay);
 public record TeamOverviewData(string Today, string From, string To, bool CanEdit,

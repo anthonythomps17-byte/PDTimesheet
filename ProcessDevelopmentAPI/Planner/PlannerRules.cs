@@ -199,11 +199,14 @@ public static class PlannerRules
         return free;
     }
 
-    // Fills free time with each task's hours to plan: earliest due first (then smallest), on or before
-    // its due date first, in blocks of 1h to 4h (less only for a task with under 1h left), never past a
-    // day's available hours. Work that only fits
-    // after its due date is still placed but reported as short; work that doesn't fit at all comes back
-    // as unplaced. Tasks overdue before the plan starts aren't reported short: they're already late.
+    // Fills free time with each task's hours to plan, in blocks of 1h to 4h (less only for a task with
+    // under 1h left), never past a day's available hours. Spread tasks (a project's hours for the week)
+    // go in first, as an even share of each working day between their start and due dates, first thing
+    // in the day: that's time you spend on the project every day, so other work is planned round it
+    // rather than the project getting whatever's left on Friday. Then everything else, earliest due
+    // first (then smallest), on or before its due date first. Work that only fits after its due date
+    // is still placed but reported as short; work that doesn't fit at all comes back as unplaced.
+    // Tasks overdue before the plan starts aren't reported short: they're already late.
     // Nothing is placed before a task's start date.
     public static PlanResult PlanWeek(IEnumerable<PlanTask> tasks, IReadOnlyList<PlannerDay> days,
         IEnumerable<(DateTime Start, DateTime End)> taken, DateTime from)
@@ -215,42 +218,68 @@ public static class PlannerRules
             d => Math.Max(0, d.AvailableHours - takenList.Where(t => t.Start.Date == d.Date).Sum(t => Hours(t.Start, t.End))));
         var result = new PlanResult(new(), new(), new());
 
-        foreach (var t in tasks.Where(t => t.Hours > 0).OrderBy(t => t.Due ?? DateTime.MaxValue).ThenBy(t => t.Hours).ThenBy(t => t.TaskId))
+        // Up to `want` hours of the task on the day, in its earliest free time; the hours placed
+        decimal Fill(PlanTask t, DateTime date, decimal want)
         {
-            var left = Math.Ceiling(t.Hours * 2) / 2;
+            var list = free[date];
+            var placed = 0m;
+            var i = 0;
+            while (i < list.Count && want > 0)
+            {
+                var (s, e) = list[i];
+                var min = Math.Min(MinPlanHours, want);
+                var len = Math.Floor(Math.Min(Math.Min(want, MaxDefaultHours), Math.Min(Hours(s, e), room[date])) * 2) / 2;
+                // Don't leave a crumb shorter than the minimum for later: 4.5h goes 3.5h + 1h, not 4h + 0.5h
+                if (len < want && want - len < MinPlanHours) len -= MinPlanHours - (want - len);
+                if (len < min)
+                {
+                    if (room[date] < min) break;
+                    i++;
+                    continue;
+                }
+                var end = s.AddMinutes((double)(len * 60));
+                result.Blocks.Add(new PlanBlock(t.TaskId, s, end));
+                want -= len;
+                placed += len;
+                room[date] -= len;
+                if (end >= e) list.RemoveAt(i); else list[i] = (end, e);
+            }
+            return placed;
+        }
+
+        bool InWindow(PlanTask t, PlannerDay d) => (t.Start == null || d.Date >= t.Start.Value.Date) && (t.Due == null || d.Date <= t.Due.Value.Date);
+
+        var all = tasks.Where(t => t.Hours > 0).OrderBy(t => t.Due ?? DateTime.MaxValue).ThenBy(t => t.Hours).ThenBy(t => t.TaskId).ToList();
+        var left = all.ToDictionary(t => t.TaskId, t => Math.Ceiling(t.Hours * 2) / 2);
+
+        // Spread tasks first: what's left shared over the working days left in their window, worked out
+        // again each day so a day with less room (meetings, a half day) passes its hours on to the next
+        foreach (var t in all.Where(t => t.Spread))
+        {
+            var spreadDays = ordered.Where(d => InWindow(t, d) && d.Date >= from.Date && free[d.Date].Count > 0 && room[d.Date] > 0).ToList();
+            for (var n = 0; n < spreadDays.Count && left[t.TaskId] > 0; n++)
+            {
+                var share = Math.Ceiling(left[t.TaskId] / (spreadDays.Count - n) * 2) / 2;
+                share = Math.Min(left[t.TaskId], Math.Max(share, MinPlanHours));
+                left[t.TaskId] -= Fill(t, spreadDays[n].Date, share);
+            }
+        }
+
+        foreach (var t in all.Where(t => t.Spread).Concat(all.Where(t => !t.Spread)))
+        {
             foreach (var beforeDue in new[] { true, false })
             {
                 foreach (var d in ordered)
                 {
-                    if (left <= 0) break;
+                    if (left[t.TaskId] <= 0) break;
                     if ((t.Due == null || d.Date <= t.Due.Value.Date) != beforeDue) continue;
                     if (t.Start != null && d.Date < t.Start.Value.Date) continue;
-                    var list = free[d.Date];
-                    var i = 0;
-                    while (i < list.Count && left > 0)
-                    {
-                        var (s, e) = list[i];
-                        var min = Math.Min(MinPlanHours, left);
-                        var len = Math.Floor(Math.Min(Math.Min(left, MaxDefaultHours), Math.Min(Hours(s, e), room[d.Date])) * 2) / 2;
-                        // Don't leave a crumb shorter than the minimum for later: 4.5h goes 3.5h + 1h, not 4h + 0.5h
-                        if (len < left && left - len < MinPlanHours) len -= MinPlanHours - (left - len);
-                        if (len < min)
-                        {
-                            if (room[d.Date] < min) break;
-                            i++;
-                            continue;
-                        }
-                        var end = s.AddMinutes((double)(len * 60));
-                        result.Blocks.Add(new PlanBlock(t.TaskId, s, end));
-                        left -= len;
-                        room[d.Date] -= len;
-                        if (end >= e) list.RemoveAt(i); else list[i] = (end, e);
-                    }
+                    left[t.TaskId] -= Fill(t, d.Date, left[t.TaskId]);
                 }
-                if (beforeDue && left > 0 && t.Due != null && t.Due.Value.Date >= from.Date)
-                    result.Shortfalls.Add(new PlanShortfall(t.TaskId, t.Title, left, t.Due.Value.Date));
+                if (beforeDue && left[t.TaskId] > 0 && t.Due != null && t.Due.Value.Date >= from.Date)
+                    result.Shortfalls.Add(new PlanShortfall(t.TaskId, t.Title, left[t.TaskId], t.Due.Value.Date));
             }
-            if (left > 0) result.Unplaced.Add(new PlanUnplaced(t.TaskId, t.Title, left));
+            if (left[t.TaskId] > 0) result.Unplaced.Add(new PlanUnplaced(t.TaskId, t.Title, left[t.TaskId]));
         }
         return result;
     }
@@ -259,7 +288,8 @@ public static class PlannerRules
     public static string ShortfallText(PlanShortfall s) => $"{s.Title}: {s.Hours:0.##}h short before {s.Due.ToString("ddd d MMM", Uk)}";
 }
 
-public record PlanTask(int TaskId, string Title, DateTime? Due, decimal Hours, DateTime? Start = null);
+// Spread: planned first, as a share of every working day up to its due date (a project's weekly hours)
+public record PlanTask(int TaskId, string Title, DateTime? Due, decimal Hours, DateTime? Start = null, bool Spread = false);
 public record PlanBlock(int TaskId, DateTime Start, DateTime End);
 public record PlanShortfall(int TaskId, string Title, decimal Hours, DateTime Due);
 public record PlanUnplaced(int TaskId, string Title, decimal Hours);

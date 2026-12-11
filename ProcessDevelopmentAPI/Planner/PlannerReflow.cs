@@ -61,7 +61,7 @@ public static partial class PlannerOps
 
     // ── Moving work forward ──────────────────────────────────────────────────
 
-    // Places hours (task → hours) in the next free time, this week and next, earliest due first.
+    // Places hours (task → hours) in the next free time, this week and next, project hours first, spread over the days, then earliest due.
     // Blocks Plan my week made that haven't started shuffle to make room; blocks placed by hand stay.
     // Says where each task went. Pending changes must be saved first; saves.
     static async Task<List<string>> PlaceForward(AppDbContext db, IConfiguration config, int me, DateTime now, Dictionary<int, decimal> extra)
@@ -90,7 +90,7 @@ public static partial class PlannerOps
             var hours = extra.GetValueOrDefault(t.Id) + remove.Where(b => b.TaskId == t.Id).Sum(b => PlannerRules.Hours(b.Start, b.End));
             // Never more than the task has left
             if (views[t.Id].RemainingHours != null) hours = Math.Min(hours, PlannerRules.ToPlan(views[t.Id].RemainingHours, Math.Max(0, planned.GetValueOrDefault(t.Id))));
-            if (hours > 0) wanted.Add(new PlanTask(t.Id, t.Title, t.DueDate, hours, t.StartDate));
+            if (hours > 0) wanted.Add(new PlanTask(t.Id, t.Title, t.DueDate, hours, t.StartDate, t.Source == BudgetRules.Source));
         }
         var plan = PlannerRules.PlanWeek(wanted, days, taken, now);
 

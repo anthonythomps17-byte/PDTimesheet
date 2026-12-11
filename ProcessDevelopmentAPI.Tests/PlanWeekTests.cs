@@ -128,4 +128,62 @@ public class PlanWeekTests
         var r = PlannerRules.PlanWeek(new[] { new PlanTask(1, "Leftover", null, 2m) }, nextWeek, None, At(9, 8));
         Assert.Equal(new PlanBlock(1, At(9, 8), At(9, 10)), r.Blocks.Single());
     }
+
+    // ── Project hours spread over the week ───────────────────────────────────
+
+    static decimal On(PlanResult r, int taskId, int day) =>
+        r.Blocks.Where(b => b.TaskId == taskId && b.Start.Day == day).Sum(b => PlannerRules.Hours(b.Start, b.End));
+
+    [Fact]
+    public void Project_hours_go_in_first_thing_as_a_share_of_every_day()
+    {
+        var tasks = new[]
+        {
+            new PlanTask(1, "Report", At(2, 0), 4m),
+            new PlanTask(2, "PD-003-26 Line trials", At(6, 0), 15m, At(2, 0), Spread: true)
+        };
+        var r = PlannerRules.PlanWeek(tasks, Week(), None, At(2, 7));
+        foreach (var d in Enumerable.Range(2, 5))
+            Assert.Contains(new PlanBlock(2, At(d, 8), At(d, 11)), r.Blocks);
+        // The report due Monday still fits round it on Monday
+        Assert.Equal(4m, On(r, 1, 2));
+        Assert.Empty(r.Shortfalls);
+        Assert.Empty(r.Unplaced);
+    }
+
+    [Fact]
+    public void Project_hours_come_before_work_due_sooner()
+    {
+        var tasks = new[]
+        {
+            new PlanTask(1, "Trial prep", At(2, 0), 6m),
+            new PlanTask(2, "Project", At(6, 0), 20m, Spread: true)
+        };
+        var r = PlannerRules.PlanWeek(tasks, Week(), None, At(2, 7));
+        Assert.All(Enumerable.Range(2, 5), d => Assert.Equal(4m, On(r, 2, d)));
+        // Monday has 3.5h left for the trial prep, so it's reported short and finished on Tuesday
+        Assert.Equal(3.5m, On(r, 1, 2));
+        Assert.Equal(2.5m, r.Shortfalls.Single(s => s.TaskId == 1).Hours);
+        Assert.Equal(2.5m, On(r, 1, 3));
+    }
+
+    [Fact]
+    public void Project_hours_planned_mid_week_share_the_days_left()
+    {
+        var r = PlannerRules.PlanWeek(new[] { new PlanTask(1, "Project", At(6, 0), 9m, At(2, 0), Spread: true) }, Week(), None, At(4, 10, 12));
+        Assert.Equal(new[] { new PlanBlock(1, At(4, 10, 30), At(4, 12, 30)), new PlanBlock(1, At(4, 13), At(4, 14)) },
+            r.Blocks.Where(b => b.Start.Day == 4));
+        Assert.Equal(3m, On(r, 1, 5));
+        Assert.Equal(3m, On(r, 1, 6));
+    }
+
+    [Fact]
+    public void A_short_day_passes_its_project_hours_on_to_the_rest()
+    {
+        var days = Week();
+        days[0] = Day(2, 2m);
+        var r = PlannerRules.PlanWeek(new[] { new PlanTask(1, "Project", At(6, 0), 15m, Spread: true) }, days, None, At(2, 7));
+        Assert.Equal(new[] { 2m, 3.5m, 3.5m, 3m, 3m }, Enumerable.Range(2, 5).Select(d => On(r, 1, d)));
+        Assert.Empty(r.Unplaced);
+    }
 }

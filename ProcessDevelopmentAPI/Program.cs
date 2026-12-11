@@ -3428,8 +3428,11 @@ app.MapPost("/api/priorities/delete", async (PriorityActionRequest request, Clai
 // PDF PERIOD REPORT
 // ============================================================
 
-app.MapGet("/api/reports/pdf", async (AppDbContext db, DateTime? from, DateTime? to, int? projectId, int? userId, int? groupId, string? stage, string? type, string? fy) =>
+// onHold: false leaves On Hold projects out of every project section (unless that one project is chosen)
+app.MapGet("/api/reports/pdf", async (AppDbContext db, DateTime? from, DateTime? to, int? projectId, int? userId, int? groupId, string? stage, string? type, string? fy, bool? onHold) =>
 {
+    bool hideOnHold = onHold == false;
+    bool IsOnHold(Project p) => string.Equals(p.Status, "On Hold", StringComparison.OrdinalIgnoreCase);
     var dateFrom = (from ?? new DateTime(DateTime.Today.Year, 4, 1)).Date;
     var dateTo   = (to   ?? DateTime.Today).Date;
     var dateToInc = dateTo.AddDays(1).AddTicks(-1);
@@ -3587,6 +3590,7 @@ app.MapGet("/api/reports/pdf", async (AppDbContext db, DateTime? from, DateTime?
         .Where(p => string.IsNullOrEmpty(stage) || p.LifecycleStage == stage)
         .Where(p => string.IsNullOrEmpty(type)  || p.ProjectType == type)
         .Where(p => string.IsNullOrEmpty(fy)    || FyInSpan(fy, p.StartFY, p.EndFY))
+        .Where(p => !hideOnHold || !IsOnHold(p))
         .Select(p => p.ProjectId).ToHashSet();
 
     // Monthly updates in range (submitted only), restricted to projects the scope
@@ -3730,7 +3734,8 @@ app.MapGet("/api/reports/pdf", async (AppDbContext db, DateTime? from, DateTime?
     var deptProjects = projects
         .Where(p => p.IsActive
                  && p.ProjectManagerUserId.HasValue
-                 && scopeUserIds.Contains(p.ProjectManagerUserId.Value))
+                 && scopeUserIds.Contains(p.ProjectManagerUserId.Value)
+                 && (!hideOnHold || !IsOnHold(p)))
         .ToList();
     var deptStageCounts = new[] { "Concept", "Development", "Delivery" }
         .Select(s => new { Label = StageLabel(s), Count = deptProjects.Count(p => p.LifecycleStage == s) }).ToList();
@@ -3777,6 +3782,11 @@ app.MapGet("/api/reports/pdf", async (AppDbContext db, DateTime? from, DateTime?
         .ToListAsync();
     if (projectId.HasValue && projectId.Value > 0)
         costsInRange = costsInRange.Where(c => c.ProjectId == projectId.Value).ToList();
+    else if (hideOnHold)
+    {
+        var onHoldIds = projects.Where(IsOnHold).Select(p => p.ProjectId).ToHashSet();
+        costsInRange = costsInRange.Where(c => c.ProjectId == null || !onHoldIds.Contains(c.ProjectId.Value)).ToList();
+    }
     decimal totalCostPeriod = costsInRange.Sum(c => c.Amount);
     var largestCost = costsInRange.OrderByDescending(c => c.Amount).FirstOrDefault();
 
@@ -3837,6 +3847,8 @@ app.MapGet("/api/reports/pdf", async (AppDbContext db, DateTime? from, DateTime?
                 col.Item().Text($"{dateTo:MMMM yyyy} Report").FontSize(13).FontColor(teal).Bold();
                 col.Item().PaddingTop(4).Text($"Period: {dateFrom:dd MMM yyyy} – {dateTo:dd MMM yyyy}").FontColor(grey);
                 col.Item().Text($"Scope: {scopeLabel}").FontColor(grey);
+                if (hideOnHold && !(projectId.HasValue && projectId.Value > 0))
+                    col.Item().Text("On Hold projects not included").FontColor(grey).Italic();
                 // Roster — who's included (whole-department or group views)
                 if (!(userId.HasValue && userId.Value > 0) && !(projectId.HasValue && projectId.Value > 0) && roster.Any())
                 {
@@ -4898,6 +4910,23 @@ app.MapPost("/api/projects/{projectId:int}/estimate", async (int projectId, Save
     if (await db.Users.CountAsync(u => ids.Contains(u.UserId)) != ids.Count)
         return Results.BadRequest(new { success = false, message = "One of the people wasn't found." });
 
+    // Forecast finish: when the work is now expected to end, past the target end date (kept as the plan)
+    var forecast = request.SetForecast ? request.ForecastEnd?.Date : project.ForecastEndDate?.Date;
+    if (request.SetForecast && forecast != null)
+    {
+        if (project.TargetEndDate == null)
+            return Results.BadRequest(new { success = false, message = "Give the project an end date first." });
+        if (forecast <= project.TargetEndDate.Value.Date)
+            return Results.BadRequest(new { success = false, message = $"The forecast finish must be after the target end date ({project.TargetEndDate.Value:d MMM yyyy}). To finish earlier, change the end date." });
+        if (forecast < DateTime.Today)
+            return Results.BadRequest(new { success = false, message = "The forecast finish can't be in the past." });
+        if (forecast > DateTime.Today.AddYears(3))
+            return Results.BadRequest(new { success = false, message = "Choose a forecast finish within three years." });
+    }
+    var forecastChanged = request.SetForecast && project.ForecastEndDate?.Date != forecast;
+    var oldForecast = project.ForecastEndDate;
+    if (forecastChanged) project.ForecastEndDate = forecast;
+
     var current = (await db.ProjectEstimates.Where(e => e.ProjectId == projectId && ids.Contains(e.UserId)).ToListAsync())
         .GroupBy(e => e.UserId).ToDictionary(g => g.Key, g => g.OrderByDescending(e => e.SetAt).ThenByDescending(e => e.ProjectEstimateId).First().HoursToComplete);
     var changed = new List<int>();
@@ -4919,10 +4948,19 @@ app.MapPost("/api/projects/{projectId:int}/estimate", async (int projectId, Save
             new { People = wanted.Where(p => changed.Contains(p.UserId)).Select(p => new { p.UserId, p.Hours }), Notes = notes });
         BudgetSyncQueue.PeopleChanged(changed);
     }
+    if (forecastChanged)
+    {
+        await TryAudit(db, app.Logger, userClaims, http, "SetForecastEnd", "Project", projectId.ToString(),
+            new { ForecastEndDate = oldForecast }, new { ForecastEndDate = forecast });
+        await BudgetSyncQueue.ProjectChanged(db, projectId);   // re-spread everyone's estimate over the new weeks
+    }
+    var saved = new List<string>();
+    if (changed.Count > 0) saved.Add($"estimate for {changed.Count} {(changed.Count == 1 ? "person" : "people")}");
+    if (forecastChanged) saved.Add(forecast == null ? "forecast finish cleared" : $"forecast finish {forecast:d MMM yyyy}");
     return Results.Ok(new
     {
         success = true,
-        message = changed.Count == 0 ? "Nothing changed." : $"Estimate saved for {changed.Count} {(changed.Count == 1 ? "person" : "people")}.",
+        message = saved.Count == 0 ? "Nothing changed." : $"Saved {string.Join(" and ", saved)}.",
         view = await BudgetOps.EstimateView(db, config, project, true, DateTime.Today)
     });
 }).RequireAuthorization();
@@ -5435,7 +5473,7 @@ static async Task<TeamOverviewData> BuildTeamOverview(AppDbContext db, ClaimsPri
         .ToList();
     var projects = listed
         .Where(p => p.StartDate.HasValue && p.TargetEndDate.HasValue
-                 && p.StartDate.Value.Date <= dateTo && p.TargetEndDate.Value.Date >= dateFrom)
+                 && p.StartDate.Value.Date <= dateTo && (p.ForecastEndDate ?? p.TargetEndDate).Value.Date >= dateFrom)
         .OrderBy(p => p.StartDate).ThenBy(p => p.ProjectId)
         .ToList();
     var withoutDates = listed.Count(p => IsProjectOpen(p) && (!p.StartDate.HasValue || !p.TargetEndDate.HasValue));
@@ -5505,7 +5543,8 @@ static async Task<TeamOverviewData> BuildTeamOverview(AppDbContext db, ClaimsPri
             phaseMembers.Where(m => m.ProjectPhaseId == ph.ProjectPhaseId).Select(m => m.UserId).OrderBy(id => id).ToList(),
             phaseMembers.Where(m => m.ProjectPhaseId == ph.ProjectPhaseId && m.StartDate != null && m.EndDate != null)
                 .Select(m => new TeamOverviewMemberDates(m.UserId, Ymd(m.StartDate!.Value), Ymd(m.EndDate!.Value))).ToList()
-        )).ToList()
+        )).ToList(),
+        p.ForecastEndDate > p.TargetEndDate ? Ymd(p.ForecastEndDate!.Value) : null
     )).ToList();
 
     return new TeamOverviewData(
@@ -6540,6 +6579,9 @@ public class SaveEstimateRequest
 {
     public List<EstimateHours>? People { get; set; }
     public string?              Notes  { get; set; }
+    // Forecast finish (after the target end date); null clears it. Left alone unless SetForecast.
+    public DateTime?            ForecastEnd { get; set; }
+    public bool                 SetForecast { get; set; }
 }
 
 public class EstimateHours
