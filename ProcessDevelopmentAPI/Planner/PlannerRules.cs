@@ -181,22 +181,59 @@ public static class PlannerRules
     // ── Plan my week from now ────────────────────────────────────────────────
 
     // A day's free time from `from` on (the next half hour after now): working hours less time off
-    // and blocks already there
+    // and blocks already there. Each piece is whole half hours, so a meeting ending at 09:15 leaves
+    // free time from 09:30 (blocks are planned in half-hour steps)
     public static List<(DateTime Start, DateTime End)> FreeTime(PlannerDay day, IEnumerable<(DateTime Start, DateTime End)> taken, DateTime from)
     {
         var free = new List<(DateTime Start, DateTime End)>();
         if (!day.Working || day.Date < from.Date) return free;
+        void Add(DateTime s, DateTime e) { s = CeilSlot(s); e = FloorSlot(e); if (e > s) free.Add((s, e)); }
         var cursor = day.Date == from.Date && CeilSlot(from) > day.Opens ? CeilSlot(from) : day.Opens;
         var busy = day.Off.Select(o => (o.Start, o.End)).Concat(taken.Where(t => t.Start.Date == day.Date)).OrderBy(b => b.Start);
         foreach (var (start, end) in busy)
         {
             if (cursor >= day.Closes) break;
             if (end <= cursor) continue;
-            if (start > cursor) free.Add((cursor, start < day.Closes ? start : day.Closes));
+            if (start > cursor) Add(cursor, start < day.Closes ? start : day.Closes);
             if (end > cursor) cursor = end;
         }
-        if (cursor < day.Closes) free.Add((cursor, day.Closes));
+        if (cursor < day.Closes) Add(cursor, day.Closes);
         return free;
+    }
+
+    // ── Contractors on site (HS App) ─────────────────────────────────────────
+
+    // Permit prep and the like for the contractors you host on a day: the first takes `first` hours,
+    // each one more adds `extra`
+    public static decimal ContractorPrepHours(int contractors, decimal first, decimal extra) =>
+        contractors <= 0 ? 0 : first + extra * (contractors - 1);
+
+    // Whether a visit's host (typed in the HS App) is this person: the same name, case and dots aside,
+    // or their first initial and surname ("A. Lowe" for Andy Lowe)
+    public static bool IsHost(string? host, string? fullName)
+    {
+        static string[] Words(string? s) => (s ?? "").ToLowerInvariant().Split(new[] { ' ', '.', ',' }, StringSplitOptions.RemoveEmptyEntries);
+        var h = Words(host);
+        var n = Words(fullName);
+        if (h.Length == 0 || n.Length == 0) return false;
+        if (h.SequenceEqual(n)) return true;
+        return h.Length == 2 && n.Length >= 2 && h[0].Length == 1 && n[0].StartsWith(h[0]) && h[1] == n[^1];
+    }
+
+    // The day's contractor block: from `start` (or when the day opens, if later), as long as the
+    // contractors need, ending by the close. Null on a day off or with no contractors.
+    // Companies are counted once each, whatever their case or spacing.
+    public static ContractorPrepBlock? ContractorPrep(PlannerDay day, IEnumerable<string> companies, TimeSpan start, decimal first, decimal extra)
+    {
+        var names = companies.Select(c => string.Join(' ', (c ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries)))
+            .Where(c => c.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(c => c, StringComparer.OrdinalIgnoreCase).ToList();
+        if (!day.Working || day.AvailableHours <= 0 || names.Count == 0) return null;
+        var s = day.Date + (start < day.DayStart ? day.DayStart : start);
+        var e = s.AddMinutes((double)(ContractorPrepHours(names.Count, first, extra) * 60));
+        if (e > day.Closes) e = day.Closes;
+        if (e <= s) return null;
+        var label = "Contractors on site · " + string.Join(", ", names);
+        return new ContractorPrepBlock(s, e, label.Length > 200 ? label[..199] + "…" : label);
     }
 
     // Fills free time with each task's hours to plan, in blocks of 1h to 4h (less only for a task with
@@ -291,6 +328,7 @@ public static class PlannerRules
 // Spread: planned first, as a share of every working day up to its due date (a project's weekly hours)
 public record PlanTask(int TaskId, string Title, DateTime? Due, decimal Hours, DateTime? Start = null, bool Spread = false);
 public record PlanBlock(int TaskId, DateTime Start, DateTime End);
+public record ContractorPrepBlock(DateTime Start, DateTime End, string Label);
 public record PlanShortfall(int TaskId, string Title, decimal Hours, DateTime Due);
 public record PlanUnplaced(int TaskId, string Title, decimal Hours);
 public record PushResult(Dictionary<int, (DateTime Start, DateTime End)> Moves, List<int> Overflow);

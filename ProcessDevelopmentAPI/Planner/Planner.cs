@@ -288,6 +288,8 @@ public static partial class PlannerOps
         var now = DateTime.Now;
         var from = monday > now ? monday : now;
         var days = await Week(db, config, me, monday);
+        // Contractors on site (HS App) up to date first; blocks they displace are planned again below
+        await SyncContractors(db, config, me, now);
         var existing = await db.TaskSchedules.AsNoTracking()
             .Where(b => b.UserId == me && b.Start >= monday && b.Start < monday.AddDays(7) && b.Status != PlannerCodes.Returned && b.Status != PlannerCodes.Missed).ToListAsync();
         var remove = replan ? existing.Where(b => !b.Pinned && b.Status == PlannerCodes.Planned && b.Start >= PlannerRules.CeilSlot(now)).ToList() : new();

@@ -127,6 +127,9 @@ public static partial class PlannerOps
     public static async Task<List<string>> Reflow(AppDbContext db, IConfiguration config, int me, DateTime now, Dictionary<int, decimal>? seed = null)
     {
         var extra = seed ?? new Dictionary<int, decimal>();
+        // Contractors on site first (HS App): planned work under new contractor time moves on with the rest
+        foreach (var (taskId, hours) in await SyncContractors(db, config, me, now))
+            extra[taskId] = extra.GetValueOrDefault(taskId) + hours;
         var passed = await db.TaskSchedules
             .Where(b => b.UserId == me && b.Status == PlannerCodes.Planned && b.End <= now && b.Start >= now.Date.AddDays(-CatchUpDays)).ToListAsync();
         if (passed.Count > 0)

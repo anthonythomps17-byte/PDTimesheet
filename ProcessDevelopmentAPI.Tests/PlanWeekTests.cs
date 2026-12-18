@@ -177,6 +177,50 @@ public class PlanWeekTests
         Assert.Equal(3m, On(r, 1, 6));
     }
 
+    // ── Contractors on site (HS App) ─────────────────────────────────────────
+
+    [Fact]
+    public void Free_time_after_a_quarter_hour_meeting_starts_on_the_half_hour()
+    {
+        var taken = new List<(DateTime, DateTime)> { (At(2, 8, 15), At(2, 9, 15)) };
+        Assert.Equal((At(2, 9, 30), At(2, 12, 30)), PlannerRules.FreeTime(Day(2), taken, At(2, 7)).First());
+        var r = PlannerRules.PlanWeek(new[] { new PlanTask(1, "Report", At(2, 0), 2m) }, Week(), taken, At(2, 7));
+        Assert.Equal(new PlanBlock(1, At(2, 9, 30), At(2, 11, 30)), r.Blocks.Single());
+    }
+
+    [Fact]
+    public void Contractor_prep_is_three_quarters_of_an_hour_then_a_quarter_for_each_more()
+    {
+        Assert.Equal(0m, PlannerRules.ContractorPrepHours(0, 0.75m, 0.25m));
+        Assert.Equal(0.75m, PlannerRules.ContractorPrepHours(1, 0.75m, 0.25m));
+        Assert.Equal(1.25m, PlannerRules.ContractorPrepHours(3, 0.75m, 0.25m));
+    }
+
+    [Theory]
+    [InlineData("Anthony Thompson", true)]
+    [InlineData("  anthony  thompson ", true)]
+    [InlineData("A. Thompson", true)]
+    [InlineData("A Thompson", true)]
+    [InlineData("J. Thompson", false)]
+    [InlineData("Anthony", false)]
+    [InlineData("Andy Lowe", false)]
+    [InlineData(null, false)]
+    public void A_visit_host_matches_by_full_name_or_initial_and_surname(string? host, bool match) =>
+        Assert.Equal(match, PlannerRules.IsHost(host, "Anthony Thompson"));
+
+    [Fact]
+    public void A_day_with_contractors_gets_one_block_from_quarter_past_eight()
+    {
+        var b = PlannerRules.ContractorPrep(Day(2), new[] { "Shalon Plant Hire", "Applied Integration", "applied  integration" },
+            new TimeSpan(8, 15, 0), 0.75m, 0.25m)!;
+        Assert.Equal((At(2, 8, 15), At(2, 9, 15)), (b.Start, b.End));   // two companies: 0.75h + 0.25h
+        Assert.Equal("Contractors on site · Applied Integration, Shalon Plant Hire", b.Label);
+        Assert.Null(PlannerRules.ContractorPrep(Day(2, 0, holiday: true), new[] { "Synergy" }, new TimeSpan(8, 15, 0), 0.75m, 0.25m));
+        Assert.Null(PlannerRules.ContractorPrep(Day(2), Array.Empty<string>(), new TimeSpan(8, 15, 0), 0.75m, 0.25m));
+        // Before the day opens: from the open
+        Assert.Equal(At(2, 8), PlannerRules.ContractorPrep(Day(2), new[] { "Synergy" }, new TimeSpan(7, 0, 0), 0.75m, 0.25m)!.Start);
+    }
+
     [Fact]
     public void A_short_day_passes_its_project_hours_on_to_the_rest()
     {

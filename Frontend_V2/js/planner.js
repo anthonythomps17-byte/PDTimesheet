@@ -149,7 +149,7 @@ function plRender() {
       const tip = logged ? `: ${logged} logged`
         : allocated ? `: allocated to ${b.allocatedTo}${b.taskId ? " (counts as time planned for the task)" : ""}. Click to change it, log it or remove it`
         : ": click to allocate it to a task, log its time or remove it";
-      return `<div class="pl-busy ${logged ? "pl-busy-logged" : allocated ? "pl-busy-allocated" : ""}" data-pl-busy="${b.id}" style="top:${top}px;height:${h}px" title="${mdEsc(b.label)} (${b.source === "Manual" ? "blocked out" : "from Outlook"})${mdEsc(tip)}"><span>${mdEsc(b.label)}</span>${logged || allocated ? `<span>${mdEsc(logged || allocated)}</span>` : ""}</div>`;
+      return `<div class="pl-busy ${logged ? "pl-busy-logged" : allocated ? "pl-busy-allocated" : ""}" data-pl-busy="${b.id}" style="top:${top}px;height:${h}px" title="${mdEsc(b.label)} (${b.source === "Manual" ? "blocked out" : b.source === "HS" ? "contractors you host, from the HS App" : "from Outlook"})${mdEsc(tip)}"><span>${mdEsc(b.label)}</span>${logged || allocated ? `<span>${mdEsc(logged || allocated)}</span>` : ""}</div>`;
     }).join("");
     const moving = new Set(plState.proposal?.removeIds || []);
     const blocks = d.blocks.filter(b => plDate(b.start) === day.date).map(b => plBlockHtml(b, open, slotH, moving.has(b.id))).join("")
@@ -998,7 +998,7 @@ async function plBusyClick(id) {
   const workTypes = mdState.lookups?.nonProjectWorkTypes || ["Admin", "Training", "Reporting", "Other"];
   const m = mdModal(`
     <h3>${mdEsc(b.label)}</h3>
-    <p class="md-muted">${plDayText(day)} ${b.start.slice(11)}–${b.end.slice(11)} · ${b.source === "Manual" ? "blocked out" : "from Outlook"}
+    <p class="md-muted">${plDayText(day)} ${b.start.slice(11)}–${b.end.slice(11)} · ${b.source === "Manual" ? "blocked out" : b.source === "HS" ? "contractors you host, from the HS App" : "from Outlook"}
       ${logged ? `<br>✓ ${mdHours(b.loggedHours)} logged to ${mdEsc(b.loggedTo || "")}.` : ""}
       ${!logged && b.allocatedTo ? `<br>Allocated to <strong>${mdEsc(b.allocatedTo)}</strong>.` : ""}</p>
     ${logged ? "" : `

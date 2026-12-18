@@ -463,7 +463,7 @@ document.getElementById("tkApp").addEventListener("click", async e => {
     const tasks = tp.data.meetingTasks || [];
     const canPick = b.loggedHours == null && (!b.allocatedTo || b.taskId || b.workType);
     const workTypes = ["Admin", "Training", "Reporting", "Other"];
-    const s = tpSheet(`<h3>${tkEsc(b.label)}</h3><p class="tk-hint">${b.start.slice(11)}–${b.end.slice(11)} · ${b.source === "Manual" ? "blocked out" : "from Outlook"}
+    const s = tpSheet(`<h3>${tkEsc(b.label)}</h3><p class="tk-hint">${b.start.slice(11)}–${b.end.slice(11)} · ${b.source === "Manual" ? "blocked out" : b.source === "HS" ? "contractors you host, from the HS App" : "from Outlook"}
         ${b.loggedHours != null ? `<br>✓ ${tkHours(b.loggedHours)} logged to ${tkEsc(b.loggedTo || "")}` : b.allocatedTo ? `<br>Allocated to ${tkEsc(b.allocatedTo)}` : ""}</p>
       ${canPick ? `<form class="tp-form" data-tp-alloc>
         <label>Time goes to<select name="for"><option value="">Not set</option>
