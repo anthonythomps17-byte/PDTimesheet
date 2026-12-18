@@ -108,12 +108,30 @@ function initialiseAuth() {
     document.dispatchEvent(new CustomEvent("pd:logout"));
   });
 
+  // Roles are saved in the browser at sign-in. Reload them from the server so a role
+  // given or taken away in Admin applies on the next page load, not the next sign-in.
+  // If the server can't be reached, the saved session is kept as it was.
+  async function refreshSessionUser() {
+    const api = apiRef();
+    if (!api?.me) return;
+    try {
+      const fresh = await api.me();
+      if (!fresh) return;
+      setSessionSafe(apiStateRef().token, { ...(getSessionUserSafe() || {}), ...fresh });
+      showApp();
+    } catch {
+      /* keep the saved session */
+    }
+  }
+
   const state = apiStateRef();
 
   if (state.token && state.user) {
     showApp();
-    // Delay slightly so app.js listener is registered first
-    setTimeout(() => document.dispatchEvent(new CustomEvent("pd:login")), 100);
+    // Wait for the fresh roles before pages load, and at least briefly so the
+    // app.js listener is registered first.
+    Promise.all([refreshSessionUser(), new Promise(r => setTimeout(r, 100))])
+      .finally(() => document.dispatchEvent(new CustomEvent("pd:login")));
   } else {
     showLogin();
   }

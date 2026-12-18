@@ -1758,7 +1758,9 @@ async function adminOpenEditUser(userId) {
   const roles = adminState.roles || [];
   const pats  = adminState.patterns || [];
   const uRoles = (u.roles || u.Roles || []).map(r => String(r).toLowerCase());
-  const roleOpts = roles.map(r => {
+  // A user with no role saved gets "No role" selected, so the form can't show the
+  // first role in the list as though they had it.
+  const roleOpts = `<option value="" ${uRoles.length ? "" : "selected"}>— No role —</option>` + roles.map(r => {
     const name = adminPick(r, "roleName", "RoleName", "name", "Name");
     return `<option value="${name}" ${uRoles.includes(String(name).toLowerCase()) ? "selected" : ""}>${name}</option>`;
   }).join("");

@@ -110,6 +110,9 @@ const api = {
       body: JSON.stringify({ username, password })
     }),
 
+  // The signed-in user's current details and roles, read fresh from the database.
+  me: () => apiRequest("/api/auth/me"),
+
   // ── Lookups ───────────────────────────────────────────────────────────────
   users:           () => apiRequest("/api/users"),
   departments:     () => apiRequest("/api/departments"),

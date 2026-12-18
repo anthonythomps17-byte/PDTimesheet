@@ -181,6 +181,33 @@ app.MapPost("/api/auth/login", async (LoginRequest request, AppDbContext db) =>
     });
 });
 
+// The signed-in user as the database has them now, so role changes made in Admin
+// apply on the user's next page load instead of only at their next sign-in.
+app.MapGet("/api/auth/me", async (ClaimsPrincipal userClaims, AppDbContext db) =>
+{
+    var userId = GetCurrentUserId(userClaims);
+    if (userId == null) return Results.Unauthorized();
+
+    var user = await db.Users.FirstOrDefaultAsync(u => u.UserId == userId && u.IsActive);
+    if (user == null) return Results.Unauthorized();
+
+    var roles = await db.UserRoles
+        .Where(ur => ur.UserId == user.UserId)
+        .Join(db.Roles, ur => ur.RoleId, r => r.RoleId, (ur, r) => r.RoleName)
+        .ToListAsync();
+
+    return Results.Ok(new
+    {
+        user.UserId,
+        user.Username,
+        user.FullName,
+        user.Email,
+        user.DepartmentId,
+        user.WorkingPatternId,
+        roles
+    });
+});
+
 // ============================================================
 
 app.MapGet("/api/projects/financial-dashboard", async (AppDbContext db) =>
