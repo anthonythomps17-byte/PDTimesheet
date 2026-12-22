@@ -3,7 +3,7 @@
 .project-filter-card {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 20px;
+  border-radius: var(--radius);
   padding: 14px;
   box-shadow: var(--shadow);
   display: grid;

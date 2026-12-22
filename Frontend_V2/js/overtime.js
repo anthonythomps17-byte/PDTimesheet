@@ -13,9 +13,9 @@ function otFmtDate(v) {
 }
 function otStatusPill(status, type) {
   const label = status === "Approved" ? `Approved – ${type || ""}`.trim() : status;
-  const colour = status === "Approved" ? "#16a34a" : status === "Rejected" ? "#c0392b" : "#b45309";
-  const bg     = status === "Approved" ? "#f0fdf4" : status === "Rejected" ? "#fef2f2" : "#fff7ed";
-  return `<span style="font-size:11px;font-weight:800;color:${colour};background:${bg};border:1px solid ${colour}33;border-radius:999px;padding:2px 9px;">${label}</span>`;
+  const colour = status === "Approved" ? "#15916f" : status === "Rejected" ? "#d63a47" : "#8a5a00";
+  const bg     = status === "Approved" ? "#e3f8f3" : status === "Rejected" ? "#ffeff0" : "#fff6de";
+  return `<span style="font-size:11px;font-weight:600;color:${colour};background:${bg};border:1px solid ${colour}33;border-radius:999px;padding:2px 9px;">${label}</span>`;
 }
 
 // ── Engineer page ──────────────────────────────────────────────────────────
@@ -32,7 +32,7 @@ const overtimeModule = {
             <label>Date worked<input type="date" id="otDate" required /></label>
             <label>Hours<input type="number" id="otHours" min="0" step="0.25" required /></label>
             <label style="grid-column:1 / -1;">Reason
-              <textarea id="otReason" rows="3" required placeholder="What was the overtime for?" style="width:100%;border:1px solid #e2e8f0;border-radius:10px;padding:8px;font-family:inherit;"></textarea>
+              <textarea id="otReason" rows="3" required placeholder="What was the overtime for?" style="width:100%;border:1px solid var(--line);border-radius:10px;padding:8px;font-family:inherit;"></textarea>
             </label>
             <button type="submit" class="primary-btn" style="grid-column:1 / -1;">Submit for approval</button>
           </form>
@@ -41,8 +41,8 @@ const overtimeModule = {
 
         <section class="cost-control-card">
           <h3>My credit balance</h3>
-          <div id="otBalance" style="font-size:32px;font-weight:900;color:#1e3a5f;">–</div>
-          <p style="color:#64748b;font-size:12px;margin:2px 0 10px;">Banked credit hours available to take as time off.</p>
+          <div id="otBalance" style="font-size:32px;font-weight:700;color:var(--blue-dark);">–</div>
+          <p style="color:var(--muted);font-size:12px;margin:2px 0 10px;">Banked credit hours available to take as time off.</p>
           <div id="otLedger" style="font-size:12px;"></div>
         </section>
       </div>
@@ -66,11 +66,11 @@ const overtimeModule = {
           msg.textContent = "Date, hours and reason are all required."; return;
         }
         const res = await apiRequest("/api/overtime/log", { method: "POST", body: JSON.stringify(payload) });
-        msg.style.color = "#16a34a"; msg.textContent = res.message || "Submitted.";
+        msg.style.color = "#15916f"; msg.textContent = res.message || "Submitted.";
         document.getElementById("otForm").reset();
         await overtimeModule.refresh();
       } catch (err) {
-        msg.style.color = "#c0392b"; msg.textContent = err.message;
+        msg.style.color = "#d63a47"; msg.textContent = err.message;
       }
     });
 
@@ -87,30 +87,31 @@ const overtimeModule = {
       document.getElementById("otBalance").textContent = `${Number(bal.balance || 0).toFixed(2)}h`;
       const ledger = bal.ledger || [];
       document.getElementById("otLedger").innerHTML = ledger.length
-        ? ledger.map(l => `<div style="display:flex;justify-content:space-between;padding:3px 0;border-bottom:1px solid #f1f5f9;">
+        ? ledger.map(l => `<div style="display:flex;justify-content:space-between;padding:3px 0;border-bottom:1px solid var(--surface-soft);">
              <span>${l.entryType}${l.notes ? " · " + l.notes : ""}</span>
-             <span style="font-weight:800;color:${l.hours < 0 ? "#c0392b" : "#16a34a"};">${l.hours > 0 ? "+" : ""}${Number(l.hours).toFixed(2)}h</span>
+             <span style="font-weight:600;color:${l.hours < 0 ? "#d63a47" : "#15916f"};">${l.hours > 0 ? "+" : ""}${Number(l.hours).toFixed(2)}h</span>
            </div>`).join("")
-        : `<p style="color:#94a3b8;">No credit activity yet.</p>`;
+        : `<p style="color:var(--slate);">No credit activity yet.</p>`;
       // My entries
       document.getElementById("otMine").innerHTML = mine.length
         ? `<table style="width:100%;border-collapse:collapse;font-size:13px;">
-            <thead><tr style="text-align:left;color:#64748b;">
+            <thead><tr style="text-align:left;color:var(--muted);">
               <th style="padding:4px 8px;">Date</th><th style="padding:4px 8px;">Hours</th>
               <th style="padding:4px 8px;">Reason</th><th style="padding:4px 8px;">Status</th></tr></thead>
-            <tbody>${mine.map(o => `<tr style="border-top:1px solid #f1f5f9;">
+            <tbody>${mine.map(o => `<tr style="border-top:1px solid var(--surface-soft);">
               <td style="padding:4px 8px;">${otFmtDate(o.workDate)}</td>
               <td style="padding:4px 8px;">${Number(o.hours).toFixed(2)}</td>
-              <td style="padding:4px 8px;">${o.reason || ""}${o.rejectionReason ? `<br><span style="color:#c0392b;font-size:11px;">Rejected: ${o.rejectionReason}</span>` : ""}</td>
+              <td style="padding:4px 8px;">${o.reason || ""}${o.rejectionReason ? `<br><span style="color:var(--red);font-size:11px;">Rejected: ${o.rejectionReason}</span>` : ""}</td>
               <td style="padding:4px 8px;">${otStatusPill(o.status, o.approvalType)}</td>
             </tr>`).join("")}</tbody></table>`
-        : `<p style="color:#94a3b8;">No overtime logged yet.</p>`;
+        : `<p style="color:var(--slate);">No overtime logged yet.</p>`;
     } catch { /* leave as-is */ }
   }
 };
 
 // Palette + Chart.js helpers for the overtime admin pies
-const OT_PALETTE = ["#1e3a5f","#2a9d8f","#457b9d","#6a4c93","#e9a23b","#c0392b","#16a34a","#b45309","#0891b2","#7c3aed","#db2777","#65a30d","#9333ea","#0d9488","#e11d48","#4f46e5"];
+// Fixed order; anything past the eighth slice is grey (the key names them all)
+const OT_PALETTE = ["#0f94a8","#d98a00","#6b5bc7","#5b8f1f","#c8457f","#3a74cc","#d2572f","#1a9c76"];
 const otCharts = {};
 async function otEnsureChart() {
   if (window.Chart) return true;
@@ -129,7 +130,7 @@ function otPie(canvasId, labels, values) {
   if (otCharts[canvasId]) otCharts[canvasId].destroy();
   otCharts[canvasId] = new Chart(canvas, {
     type: "doughnut",
-    data: { labels, datasets: [{ data: values, backgroundColor: labels.map((_, i) => OT_PALETTE[i % OT_PALETTE.length]), borderWidth: 2, borderColor: "#fff" }] },
+    data: { labels, datasets: [{ data: values, backgroundColor: labels.map((_, i) => OT_PALETTE[i] || "#a9b7c6"), borderWidth: 2, borderColor: "#fff" }] },
     options: {
       responsive: true, maintainAspectRatio: false, cutout: "55%",
       plugins: {
@@ -168,7 +169,7 @@ const overtimeAdminModule = {
             <button type="button" id="otStatBtn" class="secondary-btn">Update summary</button>
           </div>
         </div>
-        <div id="otStats" style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:16px;"></div>
+        <div id="otStats" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-top:16px;"></div>
         <div id="otStatsByType" style="margin-top:12px;"></div>
       </section>
 
@@ -214,15 +215,15 @@ const overtimeAdminModule = {
             <button type="button" id="otPayXlsx" class="secondary-btn" title="Export pay hours to Excel">⬇ Excel</button>
           </div>
         </div>
-        <p style="color:#64748b;font-size:12px;margin:10px 0 0;">Approved <b>Pay Hours</b> accrued per person over the selected period, for submission to HR.</p>
+        <p style="color:var(--muted);font-size:12px;margin:10px 0 0;">Approved <b>Pay Hours</b> accrued per person over the selected period, for submission to HR.</p>
         <div id="otPayTable" style="margin-top:12px;"></div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:16px;">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:16px;margin-top:16px;">
           <div>
-            <div style="font-size:12px;font-weight:800;color:#94a3b8;text-transform:uppercase;margin-bottom:6px;">Pay hours by area</div>
+            <div style="font-size:12px;font-weight:600;color:var(--slate);text-transform:uppercase;margin-bottom:6px;">Pay hours by area</div>
             <div style="height:260px;position:relative;"><canvas id="otPieArea"></canvas></div>
           </div>
           <div>
-            <div style="font-size:12px;font-weight:800;color:#94a3b8;text-transform:uppercase;margin-bottom:6px;">Pay hours by activity category</div>
+            <div style="font-size:12px;font-weight:600;color:var(--slate);text-transform:uppercase;margin-bottom:6px;">Pay hours by activity category</div>
             <div style="height:260px;position:relative;"><canvas id="otPieCategory"></canvas></div>
           </div>
         </div>
@@ -319,17 +320,17 @@ const overtimeAdminModule = {
       const s = await apiRequest(`/api/overtime/stats?${p.toString()}`).catch(() => null);
       if (!s) { el.innerHTML = ""; return; }
       const tile = (label, value, sub) => `
-        <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:14px;">
-          <div style="font-size:11px;font-weight:800;color:#94a3b8;text-transform:uppercase;">${label}</div>
-          <div style="font-size:24px;font-weight:900;color:#1e3a5f;margin-top:4px;">${value}</div>
-          ${sub ? `<div style="font-size:12px;color:#64748b;margin-top:2px;">${sub}</div>` : ""}
+        <div style="background:var(--surface-soft);border:1px solid var(--line);border-radius:12px;padding:14px;">
+          <div style="font-size:11px;font-weight:600;color:var(--slate);text-transform:uppercase;">${label}</div>
+          <div style="font-size:24px;font-weight:700;color:var(--blue-dark);margin-top:4px;">${value}</div>
+          ${sub ? `<div style="font-size:12px;color:var(--muted);margin-top:2px;">${sub}</div>` : ""}
         </div>`;
       el.innerHTML =
         tile("Overtime worked", `${Number(s.totalHours).toFixed(1)}h`, `${s.entryCount} entr${s.entryCount===1?"y":"ies"}`) +
         tile("Total cost (pay hours)", `£${Number(s.totalCost).toLocaleString("en-GB",{minimumFractionDigits:2})}`, "") +
         tile("Biggest area", s.biggestArea ? s.biggestArea.area : "—", s.biggestArea ? `${Number(s.biggestArea.hours).toFixed(1)}h` : "");
       byTypeEl.innerHTML = (s.byType||[]).length
-        ? `<div style="display:flex;gap:10px;flex-wrap:wrap;font-size:12px;color:#475569;">${s.byType.map(t=>`<span><b>${t.timeType}:</b> ${Number(t.hours).toFixed(1)}h</span>`).join("")}</div>`
+        ? `<div style="display:flex;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--muted);">${s.byType.map(t=>`<span><b>${t.timeType}:</b> ${Number(t.hours).toFixed(1)}h</span>`).join("")}</div>`
         : "";
     } catch { el.innerHTML = ""; }
   },
@@ -338,14 +339,14 @@ const overtimeAdminModule = {
     const el = document.getElementById("otPending");
     try {
       const list = await apiRequest("/api/overtime/pending").catch(() => []);
-      if (!list.length) { el.innerHTML = `<p style="color:#94a3b8;">Nothing awaiting approval.</p>`; return; }
+      if (!list.length) { el.innerHTML = `<p style="color:var(--slate);">Nothing awaiting approval.</p>`; return; }
       el.innerHTML = list.map(o => `
-        <div style="border:1px solid #e2e8f0;border-radius:12px;padding:12px;margin-bottom:10px;">
-          <div style="display:flex;justify-content:space-between;font-weight:800;">
-            <span>${o.userName}${o.salaryNo ? ` <span style="font-weight:400;color:#94a3b8;">#${o.salaryNo}</span>` : ""}</span><span>${Number(o.hours).toFixed(2)}h · ${otFmtDate(o.workDate)}</span>
+        <div style="border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px;">
+          <div style="display:flex;justify-content:space-between;font-weight:600;">
+            <span>${o.userName}${o.salaryNo ? ` <span style="font-weight:400;color:var(--slate);">#${o.salaryNo}</span>` : ""}</span><span>${Number(o.hours).toFixed(2)}h · ${otFmtDate(o.workDate)}</span>
           </div>
-          <div style="font-size:12px;color:#64748b;margin:4px 0;">${[o.timeType, o.areaName, o.chargeCode, o.activityName].filter(Boolean).join(" · ")}${o.pay != null ? ` · £${Number(o.pay).toFixed(2)}` : ""}</div>
-          <p style="color:#475569;font-size:13px;margin:6px 0;">${o.reason || ""}</p>
+          <div style="font-size:12px;color:var(--muted);margin:4px 0;">${[o.timeType, o.areaName, o.chargeCode, o.activityName].filter(Boolean).join(" · ")}${o.pay != null ? ` · £${Number(o.pay).toFixed(2)}` : ""}</div>
+          <p style="color:var(--muted);font-size:13px;margin:6px 0;">${o.reason || ""}</p>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             <button class="primary-btn" style="font-size:12px;padding:4px 16px;" data-ot-approve="${o.overtimeEntryId}">Approve</button>
             <button class="danger-btn" style="font-size:12px;padding:4px 16px;" data-ot-reject="${o.overtimeEntryId}">Reject</button>
@@ -360,7 +361,7 @@ const overtimeAdminModule = {
         if (reason === null) return;
         await overtimeAdminModule.decide(btn.dataset.otReject, "reject", null, reason);
       }));
-    } catch { el.innerHTML = `<p style="color:#c0392b;">Could not load approvals.</p>`; }
+    } catch { el.innerHTML = `<p style="color:var(--red);">Could not load approvals.</p>`; }
   },
 
   async decide(id, decision, approvalType, rejectionReason) {
@@ -379,12 +380,12 @@ const overtimeAdminModule = {
       const rows = await apiRequest("/api/overtime/balances").catch(() => []);
       el.innerHTML = rows.length
         ? `<table style="width:100%;border-collapse:collapse;font-size:13px;">
-            <tbody>${rows.map(r => `<tr style="border-top:1px solid #f1f5f9;">
+            <tbody>${rows.map(r => `<tr style="border-top:1px solid var(--surface-soft);">
               <td style="padding:4px 8px;">${r.userName}</td>
-              <td style="padding:4px 8px;text-align:right;font-weight:800;color:${r.balance < 0 ? "#c0392b" : "#1e3a5f"};">${Number(r.balance).toFixed(2)}h</td>
+              <td style="padding:4px 8px;text-align:right;font-weight:600;color:${r.balance < 0 ? "#d63a47" : "#086575"};">${Number(r.balance).toFixed(2)}h</td>
             </tr>`).join("")}</tbody></table>`
-        : `<p style="color:#94a3b8;">No credit balances yet.</p>`;
-    } catch { el.innerHTML = `<p style="color:#c0392b;">Could not load balances.</p>`; }
+        : `<p style="color:var(--slate);">No credit balances yet.</p>`;
+    } catch { el.innerHTML = `<p style="color:var(--red);">Could not load balances.</p>`; }
   },
 
   async loadAll() {
@@ -427,18 +428,18 @@ const overtimeAdminModule = {
       (!person || o.userName === person) &&
       (!type   || o.timeType === type) &&
       (!area   || o.areaName === area));
-    if (!list.length) { el.innerHTML = `<p style="color:#94a3b8;">No overtime for this filter.</p>`; return; }
+    if (!list.length) { el.innerHTML = `<p style="color:var(--slate);">No overtime for this filter.</p>`; return; }
     const paidTotal = list.filter(o => o.status === "Approved" && o.approvalType === "Paid").reduce((s, o) => s + Number(o.hours), 0);
     const creditTotal = list.filter(o => o.status === "Approved" && o.approvalType === "Credit").reduce((s, o) => s + Number(o.hours), 0);
     el.innerHTML = `
-      <div style="display:flex;gap:16px;font-size:12px;color:#475569;margin-bottom:8px;">
+      <div style="display:flex;gap:16px;font-size:12px;color:var(--muted);margin-bottom:8px;">
         <span>Showing <b>${list.length}</b> entr${list.length===1?"y":"ies"}</span>
         <span>Approved paid: <b>${paidTotal.toFixed(2)}h</b></span>
         <span>Approved credit: <b>${creditTotal.toFixed(2)}h</b></span>
       </div>
       <div style="overflow-x:auto;">
       <table style="width:100%;border-collapse:collapse;font-size:13px;white-space:nowrap;">
-        <thead><tr style="text-align:left;color:#64748b;">
+        <thead><tr style="text-align:left;color:var(--muted);">
           <th style="padding:4px 8px;">Date</th><th style="padding:4px 8px;">Who</th>
           <th style="padding:4px 8px;">Salary&nbsp;No</th>
           <th style="padding:4px 8px;">Type</th><th style="padding:4px 8px;">Hours</th>
@@ -447,7 +448,7 @@ const overtimeAdminModule = {
           <th style="padding:4px 8px;">Activity</th><th style="padding:4px 8px;">Reason</th>
           <th style="padding:4px 8px;">Auth</th>
           <th style="padding:4px 8px;">Status</th></tr></thead>
-        <tbody>${list.map(o => `<tr style="border-top:1px solid #f1f5f9;">
+        <tbody>${list.map(o => `<tr style="border-top:1px solid var(--surface-soft);">
           <td style="padding:4px 8px;">${otFmtDate(o.workDate)}</td>
           <td style="padding:4px 8px;">${o.userName}</td>
           <td style="padding:4px 8px;">${o.salaryNo || ""}</td>
@@ -473,27 +474,27 @@ const overtimeAdminModule = {
     const tableEl = document.getElementById("otPayTable");
     let s;
     try { s = await apiRequest(`/api/overtime/pay-summary?${p.toString()}`); }
-    catch { if (tableEl) tableEl.innerHTML = `<p style="color:#c0392b;">Could not load pay hours.</p>`; return; }
+    catch { if (tableEl) tableEl.innerHTML = `<p style="color:var(--red);">Could not load pay hours.</p>`; return; }
 
     const people = s.byPerson || [];
     tableEl.innerHTML = people.length
       ? `<table style="width:100%;border-collapse:collapse;font-size:13px;">
-          <thead><tr style="text-align:left;color:#64748b;">
+          <thead><tr style="text-align:left;color:var(--muted);">
             <th style="padding:4px 8px;">Name</th><th style="padding:4px 8px;">Salary&nbsp;No</th>
             <th style="padding:4px 8px;text-align:right;">Pay hours</th>
             <th style="padding:4px 8px;text-align:right;">Pay £</th></tr></thead>
-          <tbody>${people.map(r => `<tr style="border-top:1px solid #f1f5f9;">
+          <tbody>${people.map(r => `<tr style="border-top:1px solid var(--surface-soft);">
             <td style="padding:4px 8px;">${r.name}</td>
             <td style="padding:4px 8px;">${r.salaryNo || ""}</td>
             <td style="padding:4px 8px;text-align:right;font-weight:700;">${Number(r.hours).toFixed(2)}</td>
-            <td style="padding:4px 8px;text-align:right;font-weight:800;color:#1e3a5f;">£${Number(r.pay).toLocaleString("en-GB",{minimumFractionDigits:2})}</td>
+            <td style="padding:4px 8px;text-align:right;font-weight:600;color:var(--blue-dark);">£${Number(r.pay).toLocaleString("en-GB",{minimumFractionDigits:2})}</td>
           </tr>`).join("")}</tbody>
-          <tfoot><tr style="border-top:2px solid #e2e8f0;font-weight:800;">
+          <tfoot><tr style="border-top:2px solid var(--line);font-weight:600;">
             <td style="padding:6px 8px;" colspan="2">Total</td>
             <td style="padding:6px 8px;text-align:right;">${Number(s.totalHours).toFixed(2)}</td>
-            <td style="padding:6px 8px;text-align:right;color:#1e3a5f;">£${Number(s.totalPay).toLocaleString("en-GB",{minimumFractionDigits:2})}</td>
+            <td style="padding:6px 8px;text-align:right;color:var(--blue-dark);">£${Number(s.totalPay).toLocaleString("en-GB",{minimumFractionDigits:2})}</td>
           </tr></tfoot></table>`
-      : `<p style="color:#94a3b8;">No approved pay hours in this period.</p>`;
+      : `<p style="color:var(--slate);">No approved pay hours in this period.</p>`;
 
     // Pies (pay £ by area / by category)
     if (await otEnsureChart()) {

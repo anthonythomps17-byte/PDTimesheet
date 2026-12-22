@@ -167,10 +167,9 @@ function projCurrentUserPatternId() {
   return Number(u.workingPatternId || u.WorkingPatternId || 0) || null;
 }
 
-const PROJ_PALETTE = [
-  "#1e3a5f","#1d6fa4","#2a9d8f","#457b9d","#6a4c93",
-  "#264653","#2196a6","#3a86ff","#0077b6","#48cae4"
-];
+// Project colours in a fixed order; from the ninth on they're grey (each has its name in the key)
+const PROJ_PALETTE = ["#0f94a8","#d98a00","#6b5bc7","#5b8f1f","#c8457f","#3a74cc","#d2572f","#1a9c76"];
+const projColour = i => PROJ_PALETTE[i] || "#a9b7c6";
 
 // Project lifecycle stages and benefit types
 const PROJ_LIFECYCLE_STAGES = ["Concept", "Development", "Delivery"];
@@ -181,16 +180,16 @@ const PROJ_TYPES = [
 ];
 function projStageColour(stage) {
   switch (stage) {
-    case "Concept":     return { bg: "#eff6ff", border: "#93c5fd", text: "#1d4ed8" };
-    case "Development": return { bg: "#fffbeb", border: "#fcd34d", text: "#b45309" };
-    case "Delivery":    return { bg: "#ecfdf5", border: "#6ee7b7", text: "#047857" };
-    default:            return { bg: "#f1f5f9", border: "#cbd5e1", text: "#64748b" };
+    case "Concept":     return { bg: "#e4f7fa", border: "#b5e4eb", text: "#086575" };
+    case "Development": return { bg: "#fff6de", border: "#f7dc95", text: "#8a5a00" };
+    case "Delivery":    return { bg: "#e3f8f3", border: "#b4e6d8", text: "#0c6a51" };
+    default:            return { bg: "#f7fafd", border: "#c9d7e5", text: "#5b6e84" };
   }
 }
 function projStageBadge(stage) {
   if (!stage) return "";
   const c = projStageColour(stage);
-  return `<span style="font-size:10px;font-weight:900;color:${c.text};background:${c.bg};border:1px solid ${c.border};border-radius:999px;padding:2px 8px;white-space:nowrap;">${stage}</span>`;
+  return `<span style="font-size:10px;font-weight:700;color:${c.text};background:${c.bg};border:1px solid ${c.border};border-radius:999px;padding:2px 8px;white-space:nowrap;">${stage}</span>`;
 }
 function projStageOptions(sel) {
   return `<option value="">— stage —</option>` +
@@ -276,7 +275,7 @@ function projLoadingCard(managerName, projectsForManager, netAvailable, allocDet
   const overloaded = remainingTotal > avail;
   const loadPct    = avail > 0 ? Math.min((remainingTotal / avail) * 100, 100) : 0;
 
-  const statusColour = overloaded ? "#c0392b" : loadPct >= 90 ? "#e67e22" : loadPct >= 70 ? "#1d6fa4" : "#2a9d8f";
+  const statusColour = overloaded ? "#d63a47" : loadPct >= 90 ? "#f0a51f" : loadPct >= 70 ? "#0a7b8e" : "#15916f";
   const statusLabel  = overloaded ? "Over capacity" : loadPct >= 90 ? "Near capacity" : loadPct >= 70 ? "Well loaded" : "Capacity available";
 
   // Bar sized against GROSS capacity so standing allocations show as their own blocks,
@@ -289,7 +288,7 @@ function projLoadingCard(managerName, projectsForManager, netAvailable, allocDet
     return `<div class="proj-seg"
       data-label="${a.label} (reserved)" data-hours="${projectHours(a.hours)}" data-pct="${a.pct.toFixed(1)}"
       style="flex:0 0 ${w}%;height:100%;cursor:pointer;
-             background:repeating-linear-gradient(45deg,#94a3b8,#94a3b8 4px,#cbd5e1 4px,#cbd5e1 8px);
+             background:repeating-linear-gradient(45deg,var(--slate),var(--slate) 4px,var(--border-strong) 4px,var(--border-strong) 8px);
              border-right:1.5px solid rgba(255,255,255,0.5);transition:filter .15s;"
       onmouseover="this.style.filter='brightness(1.1)'" onmouseout="this.style.filter=''"></div>`;
   }).join("");
@@ -297,13 +296,13 @@ function projLoadingCard(managerName, projectsForManager, netAvailable, allocDet
   // Remaining-work segments
   const segments = work.filter(p => p.remaining > 0).map((p, i) => {
     const w   = Math.min((p.remaining / barBase) * 100, 100);
-    const col = PROJ_PALETTE[i % PROJ_PALETTE.length];
+    const col = projColour(i);
     const nm  = p.name || p.projectName || "";
     const pct = barBase > 0 ? ((p.remaining / barBase) * 100).toFixed(1) : "0.0";
     const tip = `${projectHours(p.remaining)} left of ${projectHours(p.budget)} (${projectHours(p.spent)} spent)`;
     return `<div class="proj-seg"
       data-label="${nm}" data-hours="${tip}" data-pct="${pct}"
-      style="flex:0 0 ${w}%;height:100%;background:linear-gradient(135deg,${col}ee,${col});box-shadow:inset 0 1px 0 rgba(255,255,255,0.15);border-right:1.5px solid rgba(255,255,255,0.35);cursor:pointer;transition:filter .15s;"
+      style="flex:0 0 ${w}%;height:100%;background:${col};border-right:2px solid #fff;cursor:pointer;transition:filter .15s;"
       onmouseover="this.style.filter='brightness(1.15)'" onmouseout="this.style.filter=''"></div>`;
   }).join("");
 
@@ -315,67 +314,63 @@ function projLoadingCard(managerName, projectsForManager, netAvailable, allocDet
     return `<div class="proj-seg"
       data-label="⚠ ${nm} over budget" data-hours="${tip}" data-pct="${((p.over/barBase)*100).toFixed(1)}"
       style="flex:0 0 ${w}%;height:100%;cursor:pointer;
-             background:repeating-linear-gradient(45deg,#c0392b,#c0392b 5px,#e74c3c 5px,#e74c3c 10px);
+             background:repeating-linear-gradient(45deg,var(--red),var(--red) 5px,var(--red) 5px,var(--red) 10px);
              border-right:1.5px solid rgba(255,255,255,0.4);transition:filter .15s;"
       onmouseover="this.style.filter='brightness(1.1)'" onmouseout="this.style.filter=''"></div>`;
   }).join("");
 
   const standLegend = standSorted.map(a =>
-    `<span style="display:inline-flex;align-items:center;gap:5px;background:#f1f5f9;border:1px dashed #94a3b8;border-radius:999px;padding:3px 9px 3px 6px;font-size:11px;font-weight:700;color:#475569;white-space:nowrap;">
-      <span style="width:8px;height:8px;border-radius:2px;background:repeating-linear-gradient(45deg,#94a3b8,#94a3b8 2px,#cbd5e1 2px,#cbd5e1 4px);flex-shrink:0;"></span>
-      ${a.label}<span style="color:#475569;font-weight:900;margin-left:2px;">${a.pct}%</span>
+    `<span style="display:inline-flex;align-items:center;gap:5px;background:var(--surface-soft);border:1px dashed var(--slate);border-radius:999px;padding:3px 9px 3px 6px;font-size:11px;font-weight:700;color:var(--muted);white-space:nowrap;">
+      <span style="width:8px;height:8px;border-radius:2px;background:repeating-linear-gradient(45deg,var(--slate),var(--slate) 2px,var(--border-strong) 2px,var(--border-strong) 4px);flex-shrink:0;"></span>
+      ${a.label}<span style="color:var(--muted);font-weight:700;margin-left:2px;">${a.pct}%</span>
     </span>`
   ).join("");
 
   const legend = work.filter(p => p.remaining > 0).map((p, i) => {
-    const col = PROJ_PALETTE[i % PROJ_PALETTE.length];
+    const col = projColour(i);
     const pct = avail > 0 ? ((p.remaining / avail) * 100).toFixed(0) : "0";
     const nm  = p.name || p.projectName || "";
-    return `<span style="display:inline-flex;align-items:center;gap:5px;background:${col}14;border:1px solid ${col}33;border-radius:999px;padding:3px 9px 3px 6px;font-size:11px;font-weight:700;color:#1e293b;white-space:nowrap;">
-      <span style="width:7px;height:7px;border-radius:50%;background:${col};flex-shrink:0;box-shadow:0 0 0 2px ${col}33;"></span>
-      ${nm}<span style="color:${col};font-weight:900;margin-left:2px;">${pct}% (${projectHours(p.remaining)})</span>
+    return `<span style="display:inline-flex;align-items:center;gap:5px;background:${col}14;border:1px solid ${col}33;border-radius:999px;padding:3px 9px 3px 6px;font-size:11px;font-weight:700;color:var(--text);white-space:nowrap;">
+      <span style="width:7px;height:7px;border-radius:50%;background:${col};flex-shrink:0;"></span>
+      ${nm}<span style="font-weight:700;margin-left:2px;">${pct}% (${projectHours(p.remaining)})</span>
     </span>`;
   }).join("");
 
   // Overspend legend pills
   const overLegend = work.filter(p => p.over > 0).map(p => {
     const nm = p.name || p.projectName || "";
-    return `<span style="display:inline-flex;align-items:center;gap:5px;background:#fef2f2;border:1px solid #c0392b;border-radius:999px;padding:3px 9px 3px 6px;font-size:11px;font-weight:700;color:#c0392b;white-space:nowrap;">
-      <span style="width:8px;height:8px;border-radius:2px;background:repeating-linear-gradient(45deg,#c0392b,#c0392b 2px,#e74c3c 2px,#e74c3c 4px);flex-shrink:0;"></span>
+    return `<span style="display:inline-flex;align-items:center;gap:5px;background:var(--red-soft);border:1px solid var(--red);border-radius:999px;padding:3px 9px 3px 6px;font-size:11px;font-weight:700;color:var(--red);white-space:nowrap;">
+      <span style="width:8px;height:8px;border-radius:2px;background:repeating-linear-gradient(45deg,var(--red),var(--red) 2px,var(--red) 2px,var(--red) 4px);flex-shrink:0;"></span>
       ${nm} ⚠ ${projectHours(p.over)} over
     </span>`;
   }).join("");
 
   const anyContent = (segments || overSegments);
   const legendContent = (standLegend + legend + overLegend) ||
-    `<span style="font-size:11px;color:#94a3b8;">No outstanding project work.</span>`;
+    `<span style="font-size:11px;color:var(--slate);">No outstanding project work.</span>`;
 
   return `
-    <div class="project-loading-card" style="
-      background:linear-gradient(145deg,#ffffff,#f8fafc);border:1px solid #e2e8f0;border-radius:18px;
-      padding:16px 18px;box-shadow:0 2px 12px rgba(15,23,42,0.06),0 1px 3px rgba(15,23,42,0.04);"
-      onmouseover="this.style.boxShadow='0 8px 28px rgba(15,23,42,0.10)';this.style.transform='translateY(-1px)'"
-      onmouseout="this.style.boxShadow='0 2px 12px rgba(15,23,42,0.06)';this.style.transform=''">
+    <div class="project-loading-card" style="padding:16px 18px;">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
-        <span style="font-size:14px;font-weight:900;color:#0f172a;">${managerName}</span>
-        <span style="font-size:11px;font-weight:800;color:${statusColour};background:${statusColour}14;border:1px solid ${statusColour}33;border-radius:999px;padding:2px 10px;">
+        <span style="font-size:14px;font-weight:700;color:var(--text);">${managerName}</span>
+        <span style="font-size:11px;font-weight:600;color:${statusColour};background:${statusColour}14;border:1px solid ${statusColour}33;border-radius:999px;padding:2px 10px;">
           ${overloaded ? "⚠ " : ""}${statusLabel}
         </span>
       </div>
-      <div style="display:flex;justify-content:space-between;font-size:11px;font-weight:700;color:#94a3b8;margin-bottom:5px;">
-        <span>${projectHours(remainingTotal)} <span style="color:#64748b;">still to do</span>${standTotal>0?` · ${projectHours(Math.round(standTotal*10)/10)} reserved`:""}</span>
-        <span style="font-size:13px;font-weight:900;color:${statusColour};">${Math.round(loadPct)}%</span>
-        <span>${projectHours(Math.round(gross*10)/10)} <span style="color:#64748b;">left this year</span></span>
+      <div style="display:flex;justify-content:space-between;font-size:11px;font-weight:700;color:var(--slate);margin-bottom:5px;">
+        <span>${projectHours(remainingTotal)} <span style="color:var(--muted);">still to do</span>${standTotal>0?` · ${projectHours(Math.round(standTotal*10)/10)} reserved`:""}</span>
+        <span style="font-size:13px;font-weight:700;color:${statusColour};">${Math.round(loadPct)}%</span>
+        <span>${projectHours(Math.round(gross*10)/10)} <span style="color:var(--muted);">left this year</span></span>
       </div>
-      <div style="height:14px;background:#f1f5f9;border-radius:999px;overflow:hidden;display:flex;border:1px solid #e2e8f0;box-shadow:inset 0 1px 3px rgba(15,23,42,0.08);">
+      <div style="height:14px;background:var(--surface-soft);border-radius:999px;overflow:hidden;display:flex;border:1px solid var(--line);">
         ${standSegments}${segments}${overSegments}
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:10px;">${legendContent}</div>
-      <div style="margin-top:8px;font-size:11px;color:#94a3b8;font-weight:600;">
+      <div style="margin-top:8px;font-size:11px;color:var(--slate);font-weight:600;">
         ${overloaded
-          ? `<span style="color:#c0392b;font-weight:800;">⚠ ${projectHours(Math.round((remainingTotal-avail)*10)/10)} more work remaining than capacity left</span>`
+          ? `<span style="color:var(--red);font-weight:600;">⚠ ${projectHours(Math.round((remainingTotal-avail)*10)/10)} more work remaining than capacity left</span>`
           : `${projectHours(Math.round(unalloc*10)/10)} spare capacity this year`}
-        ${overTotal>0?`<span style="color:#c0392b;font-weight:700;"> · ${projectHours(Math.round(overTotal*10)/10)} already over budget</span>`:""}
+        ${overTotal>0?`<span style="color:var(--red);font-weight:700;"> · ${projectHours(Math.round(overTotal*10)/10)} already over budget</span>`:""}
       </div>
     </div>
   `;
@@ -393,46 +388,42 @@ function projSpentCard(managerName, projectsForManager) {
 
   if (totalSpent <= 0) {
     return `
-      <div class="project-loading-card" style="background:linear-gradient(145deg,#ffffff,#f8fafc);border:1px solid #e2e8f0;border-radius:18px;padding:16px 18px;box-shadow:0 2px 12px rgba(15,23,42,0.06);">
-        <div style="font-size:14px;font-weight:900;color:#0f172a;margin-bottom:6px;">${managerName}</div>
-        <div style="font-size:12px;color:#94a3b8;">No time booked to projects yet this financial year.</div>
+      <div class="project-loading-card" style="padding:16px 18px;">
+        <div style="font-size:14px;font-weight:700;color:var(--text);margin-bottom:6px;">${managerName}</div>
+        <div style="font-size:12px;color:var(--slate);">No time booked to projects yet this financial year.</div>
       </div>`;
   }
 
   const segments = spentProjects.map((p, i) => {
     const w   = (p.spent / totalSpent) * 100;
-    const col = PROJ_PALETTE[i % PROJ_PALETTE.length];
+    const col = projColour(i);
     const nm  = p.name || p.projectName || "";
     const pct = (w).toFixed(1);
     return `<div class="proj-seg"
       data-label="${nm}" data-hours="${projectHours(p.spent)} spent" data-pct="${pct}"
-      style="flex:0 0 ${w}%;height:100%;background:linear-gradient(135deg,${col}ee,${col});box-shadow:inset 0 1px 0 rgba(255,255,255,0.15);border-right:1.5px solid rgba(255,255,255,0.35);cursor:pointer;transition:filter .15s;"
+      style="flex:0 0 ${w}%;height:100%;background:${col};border-right:2px solid #fff;cursor:pointer;transition:filter .15s;"
       onmouseover="this.style.filter='brightness(1.15)'" onmouseout="this.style.filter=''"></div>`;
   }).join("");
 
   const legend = spentProjects.map((p, i) => {
-    const col = PROJ_PALETTE[i % PROJ_PALETTE.length];
+    const col = projColour(i);
     const pct = ((p.spent / totalSpent) * 100).toFixed(0);
     const nm  = p.name || p.projectName || "";
-    return `<span style="display:inline-flex;align-items:center;gap:5px;background:${col}14;border:1px solid ${col}33;border-radius:999px;padding:3px 9px 3px 6px;font-size:11px;font-weight:700;color:#1e293b;white-space:nowrap;">
-      <span style="width:7px;height:7px;border-radius:50%;background:${col};flex-shrink:0;box-shadow:0 0 0 2px ${col}33;"></span>
-      ${nm}<span style="color:${col};font-weight:900;margin-left:2px;">${projectHours(p.spent)}</span>
+    return `<span style="display:inline-flex;align-items:center;gap:5px;background:${col}14;border:1px solid ${col}33;border-radius:999px;padding:3px 9px 3px 6px;font-size:11px;font-weight:700;color:var(--text);white-space:nowrap;">
+      <span style="width:7px;height:7px;border-radius:50%;background:${col};flex-shrink:0;"></span>
+      ${nm}<span style="font-weight:700;margin-left:2px;">${projectHours(p.spent)}</span>
     </span>`;
   }).join("");
 
   return `
-    <div class="project-loading-card" style="
-      background:linear-gradient(145deg,#ffffff,#f8fafc);border:1px solid #e2e8f0;border-radius:18px;
-      padding:16px 18px;box-shadow:0 2px 12px rgba(15,23,42,0.06),0 1px 3px rgba(15,23,42,0.04);"
-      onmouseover="this.style.boxShadow='0 8px 28px rgba(15,23,42,0.10)';this.style.transform='translateY(-1px)'"
-      onmouseout="this.style.boxShadow='0 2px 12px rgba(15,23,42,0.06)';this.style.transform=''">
+    <div class="project-loading-card" style="padding:16px 18px;">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
-        <span style="font-size:14px;font-weight:900;color:#0f172a;">${managerName}</span>
-        <span style="font-size:11px;font-weight:800;color:#1d6fa4;background:#1d6fa414;border:1px solid #1d6fa433;border-radius:999px;padding:2px 10px;">
+        <span style="font-size:14px;font-weight:700;color:var(--text);">${managerName}</span>
+        <span style="font-size:11px;font-weight:600;color:var(--blue);background:#1d6fa414;border:1px solid #1d6fa433;border-radius:999px;padding:2px 10px;">
           ${projectHours(totalSpent)} booked
         </span>
       </div>
-      <div style="height:14px;background:#f1f5f9;border-radius:999px;overflow:hidden;display:flex;border:1px solid #e2e8f0;box-shadow:inset 0 1px 3px rgba(15,23,42,0.08);">
+      <div style="height:14px;background:var(--surface-soft);border-radius:999px;overflow:hidden;display:flex;border:1px solid var(--line);">
         ${segments}
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:10px;">${legend}</div>
@@ -704,7 +695,7 @@ const projectsModule = {
       ])].sort();
 
       const personSelectorHtml = canViewAll ? `
-        <label style="display:grid;gap:6px;color:var(--muted);font-size:12px;font-weight:900;">
+        <label style="display:grid;gap:6px;color:var(--muted);font-size:12px;font-weight:700;">
           View person
           <select id="projectPersonSelect">
             <option value="">All people</option>
@@ -713,7 +704,7 @@ const projectsModule = {
             ).join("")}
           </select>
         </label>` : `
-        <div style="display:flex;align-items:center;min-height:38px;border:1px solid var(--border);border-radius:14px;background:#f8fafc;padding:8px 11px;font-weight:900;font-size:13px;">
+        <div style="display:flex;align-items:center;min-height:38px;border:1px solid var(--border);border-radius:14px;background:var(--surface-soft);padding:8px 11px;font-weight:700;font-size:13px;">
           ${currentName || "My projects"}
         </div>`;
 
@@ -798,12 +789,12 @@ const projectsModule = {
               </div>
               <button type="button" id="reportToggleBtn" class="secondary-btn">Report options ▾</button>
             </div>
-            <div id="reportPanel" style="display:none;margin-top:14px;padding-top:14px;border-top:1px solid #e2e8f0;">
-              <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;margin-bottom:12px;padding:10px 12px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:10px;">
-                <label style="display:grid;gap:4px;font-size:12px;font-weight:800;color:#0369a1;">📅 Report month
-                  <input type="month" id="reportMonth" style="padding:7px 10px;border:1px solid #bae6fd;border-radius:8px;" />
+            <div id="reportPanel" style="display:none;margin-top:14px;padding-top:14px;border-top:1px solid var(--line);">
+              <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;margin-bottom:12px;padding:10px 12px;background:var(--brand-soft);border:1px solid var(--brand-line);border-radius:10px;">
+                <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--blue-dark);">📅 Report month
+                  <input type="month" id="reportMonth" style="padding:7px 10px;border:1px solid var(--brand-line);border-radius:8px;" />
                 </label>
-                <span style="font-size:11px;color:#0369a1;padding-bottom:8px;">Pick a month for a full-month report, or use the options below for a custom range.</span>
+                <span style="font-size:11px;color:var(--blue-dark);padding-bottom:8px;">Pick a month for a full-month report, or use the options below for a custom range.</span>
               </div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
                 <button type="button" class="report-preset secondary-btn" data-preset="month">This month</button>
@@ -811,38 +802,38 @@ const projectsModule = {
                 <button type="button" class="report-preset secondary-btn" data-preset="lastfy">Last financial year</button>
               </div>
               <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;">
-                <label style="display:grid;gap:4px;font-size:12px;font-weight:800;color:var(--muted);">From
-                  <input type="date" id="reportFrom" style="padding:7px 10px;border:1px solid #e2e8f0;border-radius:8px;" />
+                <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted);">From
+                  <input type="date" id="reportFrom" style="padding:7px 10px;border:1px solid var(--line);border-radius:8px;" />
                 </label>
-                <label style="display:grid;gap:4px;font-size:12px;font-weight:800;color:var(--muted);">To
-                  <input type="date" id="reportTo" style="padding:7px 10px;border:1px solid #e2e8f0;border-radius:8px;" />
+                <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted);">To
+                  <input type="date" id="reportTo" style="padding:7px 10px;border:1px solid var(--line);border-radius:8px;" />
                 </label>
-                <label style="display:grid;gap:4px;font-size:12px;font-weight:800;color:var(--muted);">Project (optional)
-                  <select id="reportProject" style="padding:7px 10px;border:1px solid #e2e8f0;border-radius:8px;min-width:180px;">
+                <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted);">Project (optional)
+                  <select id="reportProject" style="padding:7px 10px;border:1px solid var(--line);border-radius:8px;min-width:180px;">
                     <option value="">All projects</option>
                     ${allProjects.map(p => `<option value="${adminPick(p.raw,'projectId','ProjectId')}">${p.name}</option>`).join("")}
                   </select>
                 </label>
-                <label style="display:grid;gap:4px;font-size:12px;font-weight:800;color:var(--muted);">Stage (optional)
-                  <select id="reportStage" style="padding:7px 10px;border:1px solid #e2e8f0;border-radius:8px;min-width:140px;">
+                <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted);">Stage (optional)
+                  <select id="reportStage" style="padding:7px 10px;border:1px solid var(--line);border-radius:8px;min-width:140px;">
                     <option value="">All stages</option>
                     ${PROJ_LIFECYCLE_STAGES.map(s => `<option value="${s}">${s}</option>`).join("")}
                   </select>
                 </label>
-                <label style="display:grid;gap:4px;font-size:12px;font-weight:800;color:var(--muted);">Type (optional)
-                  <select id="reportType" style="padding:7px 10px;border:1px solid #e2e8f0;border-radius:8px;min-width:160px;">
+                <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted);">Type (optional)
+                  <select id="reportType" style="padding:7px 10px;border:1px solid var(--line);border-radius:8px;min-width:160px;">
                     <option value="">All types</option>
                     ${PROJ_TYPES.map(t => `<option value="${t}">${t}</option>`).join("")}
                   </select>
                 </label>
-                <label style="display:grid;gap:4px;font-size:12px;font-weight:800;color:var(--muted);">Financial year (optional)
-                  <select id="reportFY" style="padding:7px 10px;border:1px solid #e2e8f0;border-radius:8px;min-width:130px;">
+                <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted);">Financial year (optional)
+                  <select id="reportFY" style="padding:7px 10px;border:1px solid var(--line);border-radius:8px;min-width:130px;">
                     <option value="">All years</option>
                     ${projAvailableFYs(allProjects).map(fy => `<option value="${fy}">${fy}</option>`).join("")}
                   </select>
                 </label>
-                <label style="display:grid;gap:4px;font-size:12px;font-weight:800;color:var(--muted);">Who (optional)
-                  <select id="reportPerson" style="padding:7px 10px;border:1px solid #e2e8f0;border-radius:8px;min-width:200px;">
+                <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted);">Who (optional)
+                  <select id="reportPerson" style="padding:7px 10px;border:1px solid var(--line);border-radius:8px;min-width:200px;">
                     <option value="">All department</option>
                     ${(projectDashboardState.allGroups||[]).length ? `
                     <optgroup label="── Holiday Groups ──">
@@ -858,7 +849,7 @@ const projectsModule = {
                     </optgroup>
                   </select>
                 </label>
-                <label style="display:flex;gap:6px;align-items:center;font-size:12px;font-weight:800;color:var(--muted);padding-bottom:8px;cursor:pointer;">
+                <label style="display:flex;gap:6px;align-items:center;font-size:12px;font-weight:600;color:var(--muted);padding-bottom:8px;cursor:pointer;">
                   <input type="checkbox" id="reportHideOnHold" />
                   Leave out On Hold projects
                 </label>
@@ -886,48 +877,48 @@ const projectsModule = {
                       ${p.riskClass === "red" ? "At risk" : p.riskClass === "amber" ? "Potential risk" : "No risk"}
                     </span>
                     ${projStageBadge(p.stage)}
-                    ${p.status === "On Hold" ? `<span title="Project paused — excluded from planned capacity" style="font-size:10px;font-weight:900;color:#9a3412;background:#fff7ed;border:1px solid #fed7aa;border-radius:999px;padding:2px 8px;white-space:nowrap;">⏸ On Hold</span>` : ""}
-                    ${p.status === "Complete" ? `<span title="Project complete" style="font-size:10px;font-weight:900;color:#166534;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:999px;padding:2px 8px;white-space:nowrap;">✓ Complete</span>` : ""}
+                    ${p.status === "On Hold" ? `<span title="Project paused — excluded from planned capacity" style="font-size:10px;font-weight:700;color:var(--amber-dark);background:var(--amber-soft);border:1px solid var(--amber-line);border-radius:999px;padding:2px 8px;white-space:nowrap;">⏸ On Hold</span>` : ""}
+                    ${p.status === "Complete" ? `<span title="Project complete" style="font-size:10px;font-weight:700;color:var(--green-dark);background:var(--green-soft);border:1px solid var(--green-line);border-radius:999px;padding:2px 8px;white-space:nowrap;">✓ Complete</span>` : ""}
                   </div>
                   <div style="display:flex;align-items:center;gap:6px;">
                     ${(p.isActive && !p.currentMonthUpdated && projInLastWeekOfMonth())
-                      ? `<span title="This month's update hasn't been submitted" style="font-size:10px;font-weight:900;color:#b45309;background:#fef3c7;border:1px solid #fde68a;border-radius:999px;padding:2px 8px;white-space:nowrap;">⚠ Update needed</span>`
+                      ? `<span title="This month's update hasn't been submitted" style="font-size:10px;font-weight:700;color:var(--amber-dark);background:var(--amber-soft);border:1px solid var(--amber-line);border-radius:999px;padding:2px 8px;white-space:nowrap;">⚠ Update needed</span>`
                       : ""}
                     ${(canViewAll || p.managerId === currentId) ? '<button class="table-action-btn" style="font-size:10px;padding:2px 8px;" data-edit-proj="' + adminPick(p.raw,"projectId","ProjectId") + '">Edit</button>' : ""}
                   </div>
                 </div>
-                <h3>${p.projectNumber ? `<span style="color:#64748b;font-size:12px;font-weight:800;display:block;">${p.projectNumber}</span>` : ""}${p.name}</h3>
-                ${p.projType ? `<p style="margin:2px 0;"><span style="font-size:11px;font-weight:800;color:#64748b;background:#f1f5f9;border-radius:6px;padding:2px 8px;">${p.projType}</span></p>` : ""}
+                <h3>${p.projectNumber ? `<span style="color:var(--muted);font-size:12px;font-weight:600;display:block;">${p.projectNumber}</span>` : ""}${p.name}</h3>
+                ${p.projType ? `<p style="margin:2px 0;"><span style="font-size:11px;font-weight:600;color:var(--muted);background:var(--surface-soft);border-radius:6px;padding:2px 8px;">${p.projType}</span></p>` : ""}
                 ${canViewAll ? `<p><b>Manager:</b> ${p.manager}</p>` : ""}
                 <p><b>Internal order:</b> ${p.order}</p>
-                ${p.folderUrl ? `<p><a href="${p.folderUrl}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation();" style="display:inline-flex;align-items:center;gap:5px;color:#2563eb;font-weight:800;text-decoration:none;font-size:13px;">📁 Open project folder</a></p>` : ""}
+                ${p.folderUrl ? `<p><a href="${p.folderUrl}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation();" style="display:inline-flex;align-items:center;gap:5px;color:var(--blue);font-weight:600;text-decoration:none;font-size:13px;">📁 Open project folder</a></p>` : ""}
                 ${projectProgressBar(p.timePercent, "Time vs budget")}
                 ${projectProgressBar(p.costPercent, "Cost vs budget")}
                 ${p.timeElapsedPct !== null ? (() => {
-                  const col   = p.isPastDue ? "#dc2626" : p.timeElapsedPct >= 90 ? "#f59e0b" : "#2563eb";
+                  const col   = p.isPastDue ? "#d63a47" : p.timeElapsedPct >= 90 ? "#f0a51f" : "#0a7b8e";
                   const label = p.isPastDue
                     ? "Past target end date"
                     : p.daysRemaining === 0
                       ? "Due today"
                       : p.daysRemaining + " days remaining";
                   return `<div style="margin:6px 0 2px;">
-                    <div style="display:flex;justify-content:space-between;font-size:11px;color:#64748b;margin-bottom:3px;">
+                    <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-bottom:3px;">
                       <span>Schedule elapsed</span>
-                      <span style="color:${col};font-weight:900;">${p.timeElapsedPct}% &nbsp;·&nbsp; ${label}</span>
+                      <span style="color:${col};font-weight:700;">${p.timeElapsedPct}% &nbsp;·&nbsp; ${label}</span>
                     </div>
-                    <div style="height:6px;background:#e2e8f0;border-radius:999px;overflow:hidden;">
+                    <div style="height:6px;background:var(--line);border-radius:999px;overflow:hidden;">
                       <div style="height:100%;width:${p.timeElapsedPct}%;background:${col};border-radius:999px;"></div>
                     </div>
                   </div>`;
-                })() : '<div style="font-size:11px;color:#94a3b8;margin:6px 0 2px;font-style:italic;">No dates set — use Edit to add start &amp; end dates</div>'}
+                })() : '<div style="font-size:11px;color:var(--slate);margin:6px 0 2px;font-style:italic;">No dates set — use Edit to add start &amp; end dates</div>'}
                 <div class="project-card-metrics">
-                  <span>${projectHours(p.actualHours)} / ${projectHours(p.budgetHours)}${p.taskHoursLeft > 0 ? `<span title="Hours logged plus the hours left on the project's open tasks" style="display:block;font-size:11px;font-weight:700;color:${p.budgetHours > 0 && p.forecastHours > p.budgetHours ? "#dc2626" : "#64748b"};">Forecast ${projectHours(p.forecastHours)}${p.budgetHours > 0 && p.forecastHours > p.budgetHours ? " ⚠ over budget" : ""}</span>` : ""}</span>
+                  <span>${projectHours(p.actualHours)} / ${projectHours(p.budgetHours)}${p.taskHoursLeft > 0 ? `<span title="Hours logged plus the hours left on the project's open tasks" style="display:block;font-size:11px;font-weight:700;color:${p.budgetHours > 0 && p.forecastHours > p.budgetHours ? "#d63a47" : "#5b6e84"};">Forecast ${projectHours(p.forecastHours)}${p.budgetHours > 0 && p.forecastHours > p.budgetHours ? " ⚠ over budget" : ""}</span>` : ""}</span>
                   <span>${projectMoney(p.actualCost)} / ${projectMoney(p.budgetCost)}</span>
                 </div>
-                ${p.endDate ? `<div style="font-size:11px;color:#64748b;margin-top:6px;display:flex;align-items:center;gap:4px;">
+                ${p.endDate ? `<div style="font-size:11px;color:var(--muted);margin-top:6px;display:flex;align-items:center;gap:4px;">
                   <span>📅</span>
                   <span>Target: <b>${p.endDate.split("-").reverse().join("/")}</b></span>
-                  ${p.isPastDue ? '<span style="color:#dc2626;font-weight:900;margin-left:4px;">⚠ Overdue</span>' : ""}
+                  ${p.isPastDue ? '<span style="color:var(--red);font-weight:700;margin-left:4px;">⚠ Overdue</span>' : ""}
                 </div>` : ""}
               </article>
             `).join("") || `<div class="card">No projects found${viewingManager ? " for " + viewingManager : ""}.</div>`}
@@ -941,14 +932,14 @@ const projectsModule = {
             if (!done.length) return "";
             return `
             <details style="margin-top:16px;">
-              <summary style="cursor:pointer;font-size:14px;font-weight:900;color:#64748b;padding:10px 0;border-top:1px solid #e2e8f0;list-style:none;display:flex;align-items:center;gap:8px;">
-                <span style="background:#dcfce7;color:#166534;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:900;">${done.length}</span>
+              <summary style="cursor:pointer;font-size:14px;font-weight:700;color:var(--muted);padding:10px 0;border-top:1px solid var(--line);list-style:none;display:flex;align-items:center;gap:8px;">
+                <span style="background:var(--green-soft);color:var(--green-dark);border-radius:999px;padding:2px 10px;font-size:12px;font-weight:700;">${done.length}</span>
                 Completed Projects
-                <span style="font-size:11px;color:#94a3b8;margin-left:auto;">▾ click to expand</span>
+                <span style="font-size:11px;color:var(--slate);margin-left:auto;">▾ click to expand</span>
               </summary>
               <div style="margin-top:10px;">
                 <input id="completedProjectSearch" type="search" placeholder="Search completed projects…"
-                  style="width:100%;max-width:320px;margin-bottom:10px;padding:7px 12px;border:1px solid #e2e8f0;border-radius:10px;font-size:13px;" />
+                  style="width:100%;max-width:320px;margin-bottom:10px;padding:7px 12px;border:1px solid var(--line);border-radius:10px;font-size:13px;" />
                 <table class="ledger-table">
                   <thead><tr>
                     <th>Project</th><th>Manager</th><th>Finished</th><th>Budget hrs</th><th>Actual hrs</th><th>Budget cost</th><th>Actual cost</th><th></th>
@@ -956,9 +947,9 @@ const projectsModule = {
                   <tbody>
                     ${done.map(p => `
                     <tr class="completed-proj-row" data-name="${(p.name||"").toLowerCase()} ${(p.code||"").toLowerCase()} ${(p.projectNumber||"").toLowerCase()}">
-                      <td style="font-weight:800;">${p.projectNumber ? `<span style="color:#64748b;font-size:11px;">${p.projectNumber}</span> ` : ""}${p.name}</td>
-                      <td style="color:#64748b;">${p.manager}</td>
-                      <td style="color:#64748b;">${p.endDate ? p.endDate.split("-").reverse().join("/") : "—"}</td>
+                      <td style="font-weight:600;">${p.projectNumber ? `<span style="color:var(--muted);font-size:11px;">${p.projectNumber}</span> ` : ""}${p.name}</td>
+                      <td style="color:var(--muted);">${p.manager}</td>
+                      <td style="color:var(--muted);">${p.endDate ? p.endDate.split("-").reverse().join("/") : "—"}</td>
                       <td>${projectHours(p.budgetHours)}</td>
                       <td>${projectHours(p.actualHours)}</td>
                       <td>${projectMoney(p.budgetCost)}</td>
@@ -972,7 +963,7 @@ const projectsModule = {
                     </tr>`).join("")}
                   </tbody>
                 </table>
-                <p style="margin:8px 0 0;font-size:11px;color:#94a3b8;">To reopen a project, Edit it and set its status back to Active.</p>
+                <p style="margin:8px 0 0;font-size:11px;color:var(--slate);">To reopen a project, Edit it and set its status back to Active.</p>
               </div>
             </details>`;
           })()}
@@ -982,14 +973,14 @@ const projectsModule = {
             if (!inactive.length) return "";
             return `
             <details style="margin-top:16px;">
-              <summary style="cursor:pointer;font-size:14px;font-weight:900;color:#64748b;padding:10px 0;border-top:1px solid #e2e8f0;list-style:none;display:flex;align-items:center;gap:8px;">
-                <span style="background:#fee2e2;color:#c0392b;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:900;">${inactive.length}</span>
+              <summary style="cursor:pointer;font-size:14px;font-weight:700;color:var(--muted);padding:10px 0;border-top:1px solid var(--line);list-style:none;display:flex;align-items:center;gap:8px;">
+                <span style="background:var(--red-soft);color:var(--red);border-radius:999px;padding:2px 10px;font-size:12px;font-weight:700;">${inactive.length}</span>
                 Inactive Projects
-                <span style="font-size:11px;color:#94a3b8;margin-left:auto;">▾ click to expand</span>
+                <span style="font-size:11px;color:var(--slate);margin-left:auto;">▾ click to expand</span>
               </summary>
               <div style="margin-top:10px;">
                 <input id="inactiveProjectSearch" type="search" placeholder="Search inactive projects…"
-                  style="width:100%;max-width:320px;margin-bottom:10px;padding:7px 12px;border:1px solid #e2e8f0;border-radius:10px;font-size:13px;" />
+                  style="width:100%;max-width:320px;margin-bottom:10px;padding:7px 12px;border:1px solid var(--line);border-radius:10px;font-size:13px;" />
                 <table class="ledger-table" id="inactiveProjectTable">
                   <thead><tr>
                     <th>Project</th><th>Manager</th><th>Budget hrs</th><th>Actual hrs</th><th>Budget cost</th><th>Actual cost</th><th></th>
@@ -997,14 +988,14 @@ const projectsModule = {
                   <tbody>
                     ${inactive.map(p => `
                     <tr class="inactive-proj-row" data-name="${(p.name||"").toLowerCase()} ${(p.code||"").toLowerCase()}">
-                      <td style="font-weight:800;">${p.name}</td>
-                      <td style="color:#64748b;">${p.manager}</td>
+                      <td style="font-weight:600;">${p.name}</td>
+                      <td style="color:var(--muted);">${p.manager}</td>
                       <td>${projectHours(p.budgetHours)}</td>
                       <td>${projectHours(p.actualHours)}</td>
                       <td>${projectMoney(p.budgetCost)}</td>
                       <td>${projectMoney(p.actualCost)}</td>
                       <td>
-                        ${canViewAll ? `<button class="table-action-btn" style="font-size:10px;padding:2px 8px;background:#f0fdf4;color:#16a34a;border-color:#bbf7d0;"
+                        ${canViewAll ? `<button class="table-action-btn" style="font-size:10px;padding:2px 8px;background:var(--green-soft);color:var(--green);border-color:var(--green-line);"
                           data-reactivate-proj="${adminPick(p.raw,'projectId','ProjectId')}">Reactivate</button>` : ""}
                         <button class="table-action-btn" style="font-size:10px;padding:2px 8px;"
                           data-detail-proj="${adminPick(p.raw,'projectId','ProjectId')}">View</button>
@@ -1139,7 +1130,7 @@ const projectsModule = {
       const projSegTip = document.getElementById("projSegTooltip") || (() => {
         const t = document.createElement("div");
         t.id = "projSegTooltip";
-        t.style.cssText = "display:none;position:fixed;background:#0f172a;color:#f8fafc;border-radius:10px;padding:6px 12px;font-size:12px;font-weight:900;pointer-events:none;z-index:9999;white-space:nowrap;";
+        t.style.cssText = "display:none;position:fixed;background:var(--text);color:var(--surface-soft);border-radius:10px;padding:6px 12px;font-size:12px;font-weight:700;pointer-events:none;z-index:9999;white-space:nowrap;";
         document.body.appendChild(t);
         return t;
       })();
@@ -1230,7 +1221,7 @@ const projectsModule = {
             rowsEl.innerHTML = single.map(p => teamLoadingCard(p, true)).join("");
           } else if (vm) {
             if (heading) heading.textContent = `Loading — ${viewingManager}`;
-            rowsEl.innerHTML = `<div class="card" style="font-size:13px;color:#64748b;">No planned allocations or booked time for ${viewingManager}.</div>`;
+            rowsEl.innerHTML = `<div class="card" style="font-size:13px;color:var(--muted);">No planned allocations or booked time for ${viewingManager}.</div>`;
           } else {
             if (heading) heading.textContent = "Team Loading — Planned vs Actual (per person)";
             rowsEl.innerHTML = `<div class="project-loading-grid">${teamData.map(p => teamLoadingCard(p, false)).join("")}</div>`;
@@ -1260,17 +1251,16 @@ function teamLoadingCard(person, detailed) {
     actual:  num(l.actual  ?? l.Actual)
   }));
 
-  const PALETTE = ["#457b9d","#2a9d8f","#e9c46a","#f4a261","#8d99ae","#6d597a","#b56576","#355070"];
-  const STANDING_PALETTE = ["#6d597a","#9d4edd","#7209b7","#b56576","#a68a64","#577590"];
+  const STANDING_PALETTE = ["#5b6e84","#7f91a6","#a9b7c6"];
   const fmt = h => `${(Math.round(h * 10) / 10)}h`;
-  // Assign each line a stable colour: projects and standing each cycle their own
-  // palette (so multiple reserved blocks are distinct); worktype/leave fixed.
+  // Assign each line a stable colour: projects take the project colours in order,
+  // reserved time is grey, worktype (support) and leave have their own.
   let projI = 0, standI = 0;
   lines.forEach(l => {
-    l.colour = l.kind === "worktype" ? "#8d99ae"
-             : l.kind === "leave"    ? "#e76f51"
+    l.colour = l.kind === "worktype" ? "#c9d7e5"
+             : l.kind === "leave"    ? "#15916f"
              : l.kind === "standing" ? STANDING_PALETTE[standI++ % STANDING_PALETTE.length]
-             : PALETTE[projI++ % PALETTE.length];
+             : projColour(projI++);
   });
 
   // Planned bar scales to full-year capacity; Actual bar scales to elapsed capacity to date.
@@ -1295,61 +1285,57 @@ function teamLoadingCard(person, detailed) {
     const overspent = key === "actual" && l.kind === "project" && l.planned > 0 && l.actual > l.planned;
     if (overspent) {
       const pctOver = Math.round(((l.actual - l.planned) / l.planned) * 100);
-      return `<span title="${l.label}: ${fmt(l.actual)} actual vs ${fmt(l.planned)} planned — over by ${pctOver}%" style="display:inline-flex;align-items:center;gap:5px;background:#fef2f2;border:1px solid #fecaca;border-radius:999px;padding:3px 9px 3px 6px;font-size:11px;font-weight:700;color:#991b1b;white-space:nowrap;">
-        <span style="width:7px;height:7px;border-radius:50%;background:#dc2626;flex-shrink:0;"></span>
-        ${l.label}<span style="color:#dc2626;font-weight:900;margin-left:2px;">${fmt(l.actual)} ⚠ +${pctOver}%</span>
+      return `<span title="${l.label}: ${fmt(l.actual)} actual vs ${fmt(l.planned)} planned — over by ${pctOver}%" style="display:inline-flex;align-items:center;gap:5px;background:var(--red-soft);border:1px solid var(--red-line);border-radius:999px;padding:3px 9px 3px 6px;font-size:11px;font-weight:700;color:var(--red-dark);white-space:nowrap;">
+        <span style="width:7px;height:7px;border-radius:50%;background:var(--red);flex-shrink:0;"></span>
+        ${l.label}<span style="color:var(--red);font-weight:700;margin-left:2px;">${fmt(l.actual)} ⚠ +${pctOver}%</span>
       </span>`;
     }
-    return `<span style="display:inline-flex;align-items:center;gap:5px;background:${col}14;border:1px solid ${col}33;border-radius:999px;padding:3px 9px 3px 6px;font-size:11px;font-weight:700;color:#1e293b;white-space:nowrap;">
+    return `<span style="display:inline-flex;align-items:center;gap:5px;background:${col}14;border:1px solid ${col}33;border-radius:999px;padding:3px 9px 3px 6px;font-size:11px;font-weight:700;color:var(--text);white-space:nowrap;">
       <span style="width:7px;height:7px;border-radius:50%;background:${col};flex-shrink:0;"></span>
-      ${l.label}<span style="color:${col};font-weight:900;margin-left:2px;">${fmt(l[key])}${tag}</span>
+      ${l.label}<span style="font-weight:700;margin-left:2px;">${fmt(l[key])}${tag}</span>
     </span>`;
   }).join("");
 
   // Status = how much of the annual capacity is committed (planned ÷ full-year).
   const plannedPct = avail > 0 ? Math.round((planned / avail) * 100) : 0;
   const overPlan = planned > avail;
-  const statusColour = overPlan ? "#c0392b" : (plannedPct >= 80 ? "#2a9d8f" : "#457b9d");
+  const statusColour = overPlan ? "#d63a47" : (plannedPct >= 80 ? "#15916f" : "#0a7b8e");
   const statusLabel  = `${plannedPct}% of annual capacity`;
 
   return `
-    <div class="project-loading-card" style="
-      background:linear-gradient(145deg,#ffffff,#f8fafc);border:1px solid #e2e8f0;border-radius:18px;
-      padding:16px 18px;box-shadow:0 2px 12px rgba(15,23,42,0.06),0 1px 3px rgba(15,23,42,0.04);"
-      onmouseover="this.style.boxShadow='0 8px 28px rgba(15,23,42,0.10)';this.style.transform='translateY(-1px)'"
-      onmouseout="this.style.boxShadow='0 2px 12px rgba(15,23,42,0.06)';this.style.transform=''">
+    <div class="project-loading-card" style="padding:16px 18px;">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
-        <span style="font-size:14px;font-weight:900;color:#0f172a;">${name}</span>
-        <span style="font-size:11px;font-weight:800;color:${statusColour};background:${statusColour}14;border:1px solid ${statusColour}33;border-radius:999px;padding:2px 10px;">
+        <span style="font-size:14px;font-weight:700;color:var(--text);">${name}</span>
+        <span style="font-size:11px;font-weight:600;color:${statusColour};background:${statusColour}14;border:1px solid ${statusColour}33;border-radius:999px;padding:2px 10px;">
           ${overPlan ? "⚠ " : ""}${statusLabel}
         </span>
       </div>
 
-      <div style="display:flex;justify-content:space-between;font-size:10px;font-weight:800;color:#94a3b8;text-transform:uppercase;letter-spacing:.04em;margin-bottom:3px;">
-        <span>Planned ${fmt(planned)}</span><span style="color:#cbd5e1;">of ${fmt(avail)}/yr</span>
+      <div style="display:flex;justify-content:space-between;font-size:10px;font-weight:600;color:var(--slate);text-transform:uppercase;letter-spacing:.04em;margin-bottom:3px;">
+        <span>Planned ${fmt(planned)}</span><span style="color:var(--slate);">of ${fmt(avail)}/yr</span>
       </div>
-      <div style="height:13px;background:#f1f5f9;border-radius:999px;overflow:hidden;display:flex;border:1px solid #e2e8f0;box-shadow:inset 0 1px 3px rgba(15,23,42,0.08);">
+      <div style="height:13px;background:var(--surface-soft);border-radius:999px;overflow:hidden;display:flex;border:1px solid var(--line);">
         ${seg(plannedLines, "planned", plannedScale)}
       </div>
       ${plannedLines.length ? (detailed
         ? `<div style="display:flex;flex-wrap:wrap;gap:5px;margin:6px 0 12px;">${legendPills(plannedLines, "planned")}</div>`
         : `<details style="margin:6px 0 12px;">
-        <summary style="cursor:pointer;font-size:11px;font-weight:700;color:#64748b;list-style:none;">▸ ${plannedLines.length} planned item${plannedLines.length > 1 ? "s" : ""}</summary>
+        <summary style="cursor:pointer;font-size:11px;font-weight:700;color:var(--muted);list-style:none;">▸ ${plannedLines.length} planned item${plannedLines.length > 1 ? "s" : ""}</summary>
         <div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:6px;">${legendPills(plannedLines, "planned")}</div>
-      </details>`) : `<div style="margin:6px 0 12px;font-size:11px;color:#94a3b8;">No planned allocations.</div>`}
+      </details>`) : `<div style="margin:6px 0 12px;font-size:11px;color:var(--slate);">No planned allocations.</div>`}
 
-      <div style="display:flex;justify-content:space-between;font-size:10px;font-weight:800;color:#94a3b8;text-transform:uppercase;letter-spacing:.04em;margin-bottom:3px;">
-        <span>Actual ${fmt(actual)}</span><span style="color:#cbd5e1;">of ${fmt(elapsed)} to date</span>
+      <div style="display:flex;justify-content:space-between;font-size:10px;font-weight:600;color:var(--slate);text-transform:uppercase;letter-spacing:.04em;margin-bottom:3px;">
+        <span>Actual ${fmt(actual)}</span><span style="color:var(--slate);">of ${fmt(elapsed)} to date</span>
       </div>
-      <div style="height:13px;background:#f1f5f9;border-radius:999px;overflow:hidden;display:flex;border:1px solid #e2e8f0;box-shadow:inset 0 1px 3px rgba(15,23,42,0.08);">
+      <div style="height:13px;background:var(--surface-soft);border-radius:999px;overflow:hidden;display:flex;border:1px solid var(--line);">
         ${seg(actualLines, "actual", actualScale)}
       </div>
       ${actualLines.length ? (detailed
         ? `<div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:6px;">${legendPills(actualLines, "actual")}</div>`
         : `<details style="margin-top:6px;">
-        <summary style="cursor:pointer;font-size:11px;font-weight:700;color:#64748b;list-style:none;">▸ ${actualLines.length} time entr${actualLines.length > 1 ? "ies" : "y"}</summary>
+        <summary style="cursor:pointer;font-size:11px;font-weight:700;color:var(--muted);list-style:none;">▸ ${actualLines.length} time entr${actualLines.length > 1 ? "ies" : "y"}</summary>
         <div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:6px;">${legendPills(actualLines, "actual")}</div>
-      </details>`) : `<div style="margin-top:6px;font-size:11px;color:#94a3b8;">No time booked yet.</div>`}
+      </details>`) : `<div style="margin-top:6px;font-size:11px;color:var(--slate);">No time booked yet.</div>`}
     </div>
   `;
 }
@@ -1385,72 +1371,72 @@ function projShowEditModal(project, allUsers) {
   modal.id = "projEditModal";
   modal.style.cssText = "position:fixed;inset:0;z-index:9000;display:flex;align-items:center;justify-content:center;";
   modal.innerHTML = `
-    <div id="projEditBackdrop" style="position:absolute;inset:0;background:rgba(15,23,42,0.5);backdrop-filter:blur(3px);"></div>
-    <div style="position:relative;background:#fff;border-radius:20px;box-shadow:0 32px 80px rgba(15,23,42,0.28);width:min(580px,95vw);max-height:85vh;display:flex;flex-direction:column;z-index:1;">
-      <div style="display:flex;align-items:center;justify-content:space-between;padding:20px 24px 16px;border-bottom:1px solid #e2e8f0;">
-        <h3 style="margin:0;font-size:16px;font-weight:900;">${isNew ? "New project" : "Edit project"}</h3>
-        <button id="projEditClose" style="width:32px;height:32px;border:1px solid #e2e8f0;border-radius:999px;background:#f8fafc;cursor:pointer;font-size:14px;color:#64748b;">✕</button>
+    <div id="projEditBackdrop" style="position:absolute;inset:0;background:rgba(27, 43, 61,0.5);backdrop-filter:blur(3px);"></div>
+    <div style="position:relative;background:#fff;border-radius:20px;box-shadow:0 32px 80px rgba(27, 43, 61,0.28);width:min(580px,95vw);max-height:85vh;display:flex;flex-direction:column;z-index:1;">
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:20px 24px 16px;border-bottom:1px solid var(--line);">
+        <h3 style="margin:0;font-size:16px;font-weight:700;">${isNew ? "New project" : "Edit project"}</h3>
+        <button id="projEditClose" style="width:32px;height:32px;border:1px solid var(--line);border-radius:999px;background:var(--surface-soft);cursor:pointer;font-size:14px;color:var(--muted);">✕</button>
       </div>
       <div style="padding:20px 24px;overflow-y:auto;flex:1;">
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
           <input type="hidden" id="peCode" value="${String(code).replace(/"/g,'&quot;')}" />
-          <label style="display:grid;gap:4px;font-size:12px;font-weight:900;color:#64748b;grid-column:1 / -1;">Project name
-            <input id="peName" value="${String(name).replace(/"/g,'&quot;')}" style="min-height:38px;border:1px solid #e2e8f0;border-radius:10px;padding:6px 10px;" />
+          <label style="display:grid;gap:4px;font-size:12px;font-weight:700;color:var(--muted);grid-column:1 / -1;">Project name
+            <input id="peName" value="${String(name).replace(/"/g,'&quot;')}" style="min-height:38px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;" />
           </label>
-          <label style="display:grid;gap:4px;font-size:12px;font-weight:900;color:#64748b;">Lifecycle stage
-            <select id="peStage" style="min-height:38px;border:1px solid #e2e8f0;border-radius:10px;padding:6px 10px;">${projStageOptions(stage)}</select>
+          <label style="display:grid;gap:4px;font-size:12px;font-weight:700;color:var(--muted);">Lifecycle stage
+            <select id="peStage" style="min-height:38px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;">${projStageOptions(stage)}</select>
           </label>
-          <label style="display:grid;gap:4px;font-size:12px;font-weight:900;color:#64748b;">Project type
-            <select id="peType" style="min-height:38px;border:1px solid #e2e8f0;border-radius:10px;padding:6px 10px;">${projTypeOptions(ptype)}</select>
+          <label style="display:grid;gap:4px;font-size:12px;font-weight:700;color:var(--muted);">Project type
+            <select id="peType" style="min-height:38px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;">${projTypeOptions(ptype)}</select>
           </label>
-          <label style="display:grid;gap:4px;font-size:12px;font-weight:900;color:#64748b;" title="A large project can have several internal orders: costs on any of them count against this project">Internal order(s)
-            <input id="peOrder" value="${String(order).replace(/"/g,'&quot;')}" placeholder="600659, 600660" maxlength="100" style="min-height:38px;border:1px solid #e2e8f0;border-radius:10px;padding:6px 10px;" />
-            <span style="font-size:11px;font-weight:600;color:#94a3b8;">Separate several with commas</span>
+          <label style="display:grid;gap:4px;font-size:12px;font-weight:700;color:var(--muted);" title="A large project can have several internal orders: costs on any of them count against this project">Internal order(s)
+            <input id="peOrder" value="${String(order).replace(/"/g,'&quot;')}" placeholder="600659, 600660" maxlength="100" style="min-height:38px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;" />
+            <span style="font-size:11px;font-weight:600;color:var(--slate);">Separate several with commas</span>
           </label>
-          <label style="display:grid;gap:4px;font-size:12px;font-weight:900;color:#64748b;">Project manager
-            <select id="peMgr" style="min-height:38px;border:1px solid #e2e8f0;border-radius:10px;padding:6px 10px;">
+          <label style="display:grid;gap:4px;font-size:12px;font-weight:700;color:var(--muted);">Project manager
+            <select id="peMgr" style="min-height:38px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;">
               <option value="">No manager</option>${mgrOptions}
             </select>
           </label>
-          <label style="display:grid;gap:4px;font-size:12px;font-weight:900;color:#64748b;">Budget hours
-            <input id="peBudgH" type="number" readonly value="${budgH}" placeholder="sum of team hours" style="min-height:38px;border:1px solid #e2e8f0;border-radius:10px;padding:6px 10px;background:#f8fafc;color:#64748b;" />
+          <label style="display:grid;gap:4px;font-size:12px;font-weight:700;color:var(--muted);">Budget hours
+            <input id="peBudgH" type="number" readonly value="${budgH}" placeholder="sum of team hours" style="min-height:38px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;background:var(--surface-soft);color:var(--muted);" />
           </label>
-          <label style="display:grid;gap:4px;font-size:12px;font-weight:900;color:#64748b;">Budget cost (£)
-            <input id="peBudgC" type="number" min="0" step="0.01" value="${budgC}" style="min-height:38px;border:1px solid #e2e8f0;border-radius:10px;padding:6px 10px;" />
+          <label style="display:grid;gap:4px;font-size:12px;font-weight:700;color:var(--muted);">Budget cost (£)
+            <input id="peBudgC" type="number" min="0" step="0.01" value="${budgC}" style="min-height:38px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;" />
           </label>
-          <label style="display:grid;gap:4px;font-size:12px;font-weight:900;color:#64748b;">Start date
-            <input id="peStart" type="date" value="${start}" style="min-height:38px;border:1px solid #e2e8f0;border-radius:10px;padding:6px 10px;" />
+          <label style="display:grid;gap:4px;font-size:12px;font-weight:700;color:var(--muted);">Start date
+            <input id="peStart" type="date" value="${start}" style="min-height:38px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;" />
           </label>
-          <label style="display:grid;gap:4px;font-size:12px;font-weight:900;color:#64748b;">Target end date
-            <input id="peEnd" type="date" value="${end}" style="min-height:38px;border:1px solid #e2e8f0;border-radius:10px;padding:6px 10px;" />
+          <label style="display:grid;gap:4px;font-size:12px;font-weight:700;color:var(--muted);">Target end date
+            <input id="peEnd" type="date" value="${end}" style="min-height:38px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;" />
           </label>
-          <label style="display:grid;gap:4px;font-size:12px;font-weight:900;color:#64748b;">Financial year
-            <input id="peFY" readonly value="${projFYSpan(start, end)}" placeholder="(from dates)" style="min-height:38px;border:1px solid #e2e8f0;border-radius:10px;padding:6px 10px;background:#f8fafc;color:#64748b;" />
+          <label style="display:grid;gap:4px;font-size:12px;font-weight:700;color:var(--muted);">Financial year
+            <input id="peFY" readonly value="${projFYSpan(start, end)}" placeholder="(from dates)" style="min-height:38px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;background:var(--surface-soft);color:var(--muted);" />
           </label>
-          <label style="display:grid;gap:4px;font-size:12px;font-weight:900;color:#64748b;">Status
-            <select id="peStatus" style="min-height:38px;border:1px solid #e2e8f0;border-radius:10px;padding:6px 10px;">
+          <label style="display:grid;gap:4px;font-size:12px;font-weight:700;color:var(--muted);">Status
+            <select id="peStatus" style="min-height:38px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;">
               ${["Active","On Hold","Complete"].map(s => `<option value="${s}" ${status === s ? "selected" : ""}>${s}</option>`).join("")}
             </select>
           </label>
-          <label style="display:grid;gap:4px;font-size:12px;font-weight:900;color:#64748b;grid-column:1 / -1;">Project folder link
-            <input id="peFolderUrl" type="url" placeholder="https://… (SharePoint / OneDrive)" value="${String(folderUrl).replace(/"/g,'&quot;')}" style="min-height:38px;border:1px solid #e2e8f0;border-radius:10px;padding:6px 10px;" />
+          <label style="display:grid;gap:4px;font-size:12px;font-weight:700;color:var(--muted);grid-column:1 / -1;">Project folder link
+            <input id="peFolderUrl" type="url" placeholder="https://… (SharePoint / OneDrive)" value="${String(folderUrl).replace(/"/g,'&quot;')}" style="min-height:38px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;" />
           </label>
-          <label style="display:grid;gap:4px;font-size:12px;font-weight:900;color:#64748b;">Active
-            <select id="peActive" style="min-height:38px;border:1px solid #e2e8f0;border-radius:10px;padding:6px 10px;">
+          <label style="display:grid;gap:4px;font-size:12px;font-weight:700;color:var(--muted);">Active
+            <select id="peActive" style="min-height:38px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;">
               <option value="true"  ${active  ? "selected" : ""}>Active</option>
               <option value="false" ${!active ? "selected" : ""}>Inactive</option>
             </select>
           </label>
-          <div style="grid-column:1 / -1;border-top:1px solid #e2e8f0;padding-top:12px;margin-top:4px;">
+          <div style="grid-column:1 / -1;border-top:1px solid var(--line);padding-top:12px;margin-top:4px;">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-              <strong style="font-size:13px;color:#1e3a5f;">Project team &amp; hours</strong>
+              <strong style="font-size:13px;color:var(--blue-dark);">Project team &amp; hours</strong>
               <button type="button" id="peTeamAddBtn" class="secondary-btn" style="font-size:12px;padding:3px 10px;">+ Add person</button>
             </div>
             <div id="peTeamRows"></div>
-            <div style="font-size:11px;color:#64748b;margin-top:4px;">Budget hours = sum of everyone\'s allocated hours. Add the manager here too if they will spend time on it.</div>
+            <div style="font-size:11px;color:var(--muted);margin-top:4px;">Budget hours = sum of everyone\'s allocated hours. Add the manager here too if they will spend time on it.</div>
           </div>
         </div>
-        <div id="projEditMsg" style="margin-top:10px;font-size:12px;color:#dc2626;display:none;"></div>
+        <div id="projEditMsg" style="margin-top:10px;font-size:12px;color:var(--red);display:none;"></div>
         <div style="display:flex;gap:8px;margin-top:18px;">
           <button id="projEditSave" class="primary-btn">${isNew ? "Create project" : "Save changes"}</button>
           <button id="projEditCancel" class="secondary-btn">Cancel</button>
@@ -1720,7 +1706,7 @@ function adminRenderUserList() {
         const active = adminBool(adminPick(u, "isActive", "IsActive", true));
         return `<tr style="border-top:1px solid var(--border);">
           <td style="padding:5px 8px;font-weight:700;">${name}</td>
-          <td style="padding:5px 8px;">${active ? '<span style="color:#16a34a;">Active</span>' : '<span style="color:#c0392b;">Inactive</span>'}</td>
+          <td style="padding:5px 8px;">${active ? '<span style="color:var(--green);">Active</span>' : '<span style="color:var(--red);">Inactive</span>'}</td>
           <td style="padding:5px 8px;display:flex;gap:6px;flex-wrap:wrap;">
             <button type="button" class="secondary-btn" style="font-size:11px;padding:2px 8px;" data-edit-user="${uid}">Edit</button>
             <button type="button" class="secondary-btn" style="font-size:11px;padding:2px 8px;" data-reset-pw="${uid}">Reset password</button>
@@ -1771,19 +1757,19 @@ async function adminOpenEditUser(userId) {
   }).join("");
 
   const overlay = document.createElement("div");
-  overlay.style.cssText = "position:fixed;inset:0;background:rgba(15,23,42,.5);display:grid;place-items:center;z-index:1000;padding:20px;";
+  overlay.style.cssText = "position:fixed;inset:0;background:rgba(27, 43, 61,.5);display:grid;place-items:center;z-index:1000;padding:20px;";
   overlay.innerHTML = `
     <div style="background:#fff;border-radius:16px;max-width:520px;width:100%;padding:22px;box-shadow:0 20px 60px rgba(0,0,0,.3);max-height:90vh;overflow:auto;">
       <h3 style="margin:0 0 14px;">Edit user — ${u.fullName || u.FullName}</h3>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-        <label style="display:grid;gap:4px;font-size:12px;font-weight:800;color:#64748b;">Full name<input id="euFullName" value="${(u.fullName||u.FullName||'').replace(/"/g,'&quot;')}" /></label>
-        <label style="display:grid;gap:4px;font-size:12px;font-weight:800;color:#64748b;">Username<input id="euUsername" value="${(u.username||u.Username||'').replace(/"/g,'&quot;')}" /></label>
-        <label style="display:grid;gap:4px;font-size:12px;font-weight:800;color:#64748b;">Email<input id="euEmail" value="${(u.email||u.Email||'').replace(/"/g,'&quot;')}" /></label>
-        <label style="display:grid;gap:4px;font-size:12px;font-weight:800;color:#64748b;">New password (blank = keep)<input id="euPassword" type="text" autocomplete="off" /></label>
-        <label style="display:grid;gap:4px;font-size:12px;font-weight:800;color:#64748b;">Role<select id="euRole">${roleOpts}</select></label>
-        <label style="display:grid;gap:4px;font-size:12px;font-weight:800;color:#64748b;">Working pattern<select id="euPattern">${patOpts}</select></label>
-        <label style="display:grid;gap:4px;font-size:12px;font-weight:800;color:#64748b;">Salary number<input id="euSalaryNumber" value="${(u.salaryNumber||u.SalaryNumber||'').replace(/"/g,'&quot;')}" /></label>
-        <label style="display:grid;gap:4px;font-size:12px;font-weight:800;color:#64748b;">Hourly rate (£)<input id="euHourlyRate" type="number" min="0" step="0.01" value="${u.hourlyRate ?? u.HourlyRate ?? ''}" /></label>
+        <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted);">Full name<input id="euFullName" value="${(u.fullName||u.FullName||'').replace(/"/g,'&quot;')}" /></label>
+        <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted);">Username<input id="euUsername" value="${(u.username||u.Username||'').replace(/"/g,'&quot;')}" /></label>
+        <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted);">Email<input id="euEmail" value="${(u.email||u.Email||'').replace(/"/g,'&quot;')}" /></label>
+        <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted);">New password (blank = keep)<input id="euPassword" type="text" autocomplete="off" /></label>
+        <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted);">Role<select id="euRole">${roleOpts}</select></label>
+        <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted);">Working pattern<select id="euPattern">${patOpts}</select></label>
+        <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted);">Salary number<input id="euSalaryNumber" value="${(u.salaryNumber||u.SalaryNumber||'').replace(/"/g,'&quot;')}" /></label>
+        <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted);">Hourly rate (£)<input id="euHourlyRate" type="number" min="0" step="0.01" value="${u.hourlyRate ?? u.HourlyRate ?? ''}" /></label>
       </div>
       <div style="display:flex;gap:8px;margin-top:16px;justify-content:flex-end;">
         <button type="button" class="secondary-btn" id="euCancel">Cancel</button>
@@ -1816,7 +1802,7 @@ async function adminOpenEditUser(userId) {
       close();
       showToast("User updated.", "success");
       await adminModule.load(true);
-    } catch (e) { msg.style.color = "#c0392b"; msg.textContent = e.message; }
+    } catch (e) { msg.style.color = "#d63a47"; msg.textContent = e.message; }
   });
 }
 
@@ -1831,7 +1817,7 @@ async function adminCreateUser() {
   const salaryNumber = document.getElementById("nuSalaryNumber").value.trim();
   const hourlyRateV  = document.getElementById("nuHourlyRate").value;
   if (!fullName || !username || !password) {
-    msg.style.color = "#c0392b"; msg.textContent = "Full name, username and password are required."; return;
+    msg.style.color = "#d63a47"; msg.textContent = "Full name, username and password are required."; return;
   }
   try {
     await api.createUser({
@@ -1842,10 +1828,10 @@ async function adminCreateUser() {
       salaryNumber: salaryNumber || null,
       hourlyRate: hourlyRateV ? Number(hourlyRateV) : null
     });
-    msg.style.color = "#16a34a"; msg.textContent = "User created.";
+    msg.style.color = "#15916f"; msg.textContent = "User created.";
     ["nuFullName","nuUsername","nuPassword","nuEmail","nuSalaryNumber","nuHourlyRate"].forEach(id => document.getElementById(id).value = "");
     await adminModule.load(true);
-  } catch (e) { msg.style.color = "#c0392b"; msg.textContent = e.message; }
+  } catch (e) { msg.style.color = "#d63a47"; msg.textContent = e.message; }
 }
 
 function adminRenderUsers() {  const host = document.getElementById("holidayGroupUserRows");
@@ -1943,8 +1929,8 @@ function projTeamUserOptions(userList, selectedId) {
 }
 function projTeamRowHtml(userList, userId, hours) {
   return `<div class="proj-team-row" style="display:flex;gap:6px;margin-bottom:5px;align-items:center;">
-    <select data-team-user style="flex:1;min-height:34px;border:1px solid #e2e8f0;border-radius:8px;padding:4px 8px;">${projTeamUserOptions(userList, userId)}</select>
-    <input data-team-hours type="number" min="0" step="0.25" value="${hours != null ? hours : ""}" placeholder="hours" style="width:90px;min-height:34px;border:1px solid #e2e8f0;border-radius:8px;padding:4px 8px;" />
+    <select data-team-user style="flex:1;min-height:34px;border:1px solid var(--line);border-radius:8px;padding:4px 8px;">${projTeamUserOptions(userList, userId)}</select>
+    <input data-team-hours type="number" min="0" step="0.25" value="${hours != null ? hours : ""}" placeholder="hours" style="width:90px;min-height:34px;border:1px solid var(--line);border-radius:8px;padding:4px 8px;" />
     <button type="button" data-team-remove class="danger-btn" style="font-size:11px;padding:3px 8px;">×</button>
   </div>`;
 }
@@ -2096,7 +2082,7 @@ const adminModule = {
 
         <!-- MANAGER MESSAGE -->
         <details class="admin-card" open>
-          <summary style="cursor:pointer;font-weight:900;font-size:15px;list-style:none;display:flex;justify-content:space-between;align-items:center;">Manager's Message <span style="color:var(--muted);font-size:12px;">▾</span></summary>
+          <summary style="cursor:pointer;font-weight:700;font-size:15px;list-style:none;display:flex;justify-content:space-between;align-items:center;">Manager's Message <span style="color:var(--muted);font-size:12px;">▾</span></summary>
           <p class="admin-muted" style="margin:8px 0 10px;">Shown at the top of every page for all users. Saved to the database — persists across restarts.</p>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
             <input id="managerMessageInput" style="flex:1;min-width:220px;" placeholder="Enter manager's message…" />
@@ -2106,41 +2092,41 @@ const adminModule = {
 
         <!-- FEATURE ACCESS (admins only; see feature-admin.js) -->
         <details class="admin-card" id="featureAdminCard" open>
-          <summary style="cursor:pointer;font-weight:900;font-size:15px;list-style:none;display:flex;justify-content:space-between;align-items:center;">Feature access <span style="color:var(--muted);font-size:12px;">▾</span></summary>
+          <summary style="cursor:pointer;font-weight:700;font-size:15px;list-style:none;display:flex;justify-content:space-between;align-items:center;">Feature access <span style="color:var(--muted);font-size:12px;">▾</span></summary>
           <p class="admin-muted" style="margin:8px 0 10px;">Switch features on per person. Anyone marked “default” follows the column’s default. Changes apply on their next page load.</p>
           <div id="featureAdminBody"><p class="admin-muted">Loading…</p></div>
         </details>
 
         <!-- USER MANAGEMENT -->
         <details class="admin-card" open>
-          <summary style="cursor:pointer;font-weight:900;font-size:15px;list-style:none;display:flex;justify-content:space-between;align-items:center;">User Management <span style="color:var(--muted);font-size:12px;">▾</span></summary>
+          <summary style="cursor:pointer;font-weight:700;font-size:15px;list-style:none;display:flex;justify-content:space-between;align-items:center;">User Management <span style="color:var(--muted);font-size:12px;">▾</span></summary>
           <p class="admin-muted" style="margin:8px 0 10px;">Create platform and shift-engineer accounts, assign roles, reset passwords and activate/deactivate users.</p>
 
           <div style="border:1px solid var(--border);border-radius:12px;padding:14px;margin-bottom:14px;">
-            <strong style="font-size:13px;color:#1e3a5f;">Add new user</strong>
+            <strong style="font-size:13px;color:var(--blue-dark);">Add new user</strong>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px;">
-              <label style="display:grid;gap:4px;font-size:12px;font-weight:800;color:var(--muted);">Full name
+              <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted);">Full name
                 <input id="nuFullName" placeholder="e.g. John Smith" />
               </label>
-              <label style="display:grid;gap:4px;font-size:12px;font-weight:800;color:var(--muted);">Username
+              <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted);">Username
                 <input id="nuUsername" placeholder="e.g. jsmith" autocomplete="off" />
               </label>
-              <label style="display:grid;gap:4px;font-size:12px;font-weight:800;color:var(--muted);">Password
+              <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted);">Password
                 <input id="nuPassword" type="text" placeholder="Set an initial password" autocomplete="off" />
               </label>
-              <label style="display:grid;gap:4px;font-size:12px;font-weight:800;color:var(--muted);">Email (optional)
+              <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted);">Email (optional)
                 <input id="nuEmail" type="email" placeholder="name@ngfeurope.com" />
               </label>
-              <label style="display:grid;gap:4px;font-size:12px;font-weight:800;color:var(--muted);">Role
+              <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted);">Role
                 <select id="nuRole"></select>
               </label>
-              <label style="display:grid;gap:4px;font-size:12px;font-weight:800;color:var(--muted);">Working pattern
+              <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted);">Working pattern
                 <select id="nuPattern"></select>
               </label>
-              <label style="display:grid;gap:4px;font-size:12px;font-weight:800;color:var(--muted);">Salary number
+              <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted);">Salary number
                 <input id="nuSalaryNumber" placeholder="Payroll / salary no." autocomplete="off" />
               </label>
-              <label style="display:grid;gap:4px;font-size:12px;font-weight:800;color:var(--muted);">Hourly rate (£)
+              <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted);">Hourly rate (£)
                 <input id="nuHourlyRate" type="number" min="0" step="0.01" placeholder="e.g. 18.50" />
               </label>
             </div>
@@ -2150,22 +2136,22 @@ const adminModule = {
             </div>
           </div>
 
-          <strong style="font-size:13px;color:#1e3a5f;">Existing users</strong>
+          <strong style="font-size:13px;color:var(--blue-dark);">Existing users</strong>
           <div id="adminUserList" style="margin-top:8px;"></div>
         </details>
 
 
         <details class="admin-card">
-          <summary style="cursor:pointer;font-weight:900;font-size:15px;list-style:none;display:flex;justify-content:space-between;align-items:center;">Standing Allocations (non-project loading) <span style="color:var(--muted);font-size:12px;">▾</span></summary>
+          <summary style="cursor:pointer;font-weight:700;font-size:15px;list-style:none;display:flex;justify-content:space-between;align-items:center;">Standing Allocations (non-project loading) <span style="color:var(--muted);font-size:12px;">▾</span></summary>
           <p class="admin-muted" style="margin:8px 0 10px;">Allocate a percentage of each person's time to non-project work (e.g. Personal Development, Health &amp; Safety). This is deducted from their available hours before project loading is calculated.</p>
           <div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin-bottom:12px;">
-            <label style="display:grid;gap:4px;font-size:12px;font-weight:800;color:var(--muted);">Person
+            <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted);">Person
               <select id="saUser" style="min-width:160px;"></select>
             </label>
-            <label style="display:grid;gap:4px;font-size:12px;font-weight:800;color:var(--muted);">Label
+            <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted);">Label
               <input id="saLabel" placeholder="e.g. Personal Development" style="min-width:180px;" />
             </label>
-            <label style="display:grid;gap:4px;font-size:12px;font-weight:800;color:var(--muted);">%
+            <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted);">%
               <input id="saPercent" type="number" min="1" max="100" step="1" style="width:80px;" />
             </label>
             <button type="button" id="saAddBtn" class="primary-btn">Add</button>
@@ -2319,17 +2305,17 @@ function saRenderList() {
       const id    = a.standingAllocationId || a.StandingAllocationId;
       const label = a.label || a.Label;
       const pct   = Number(a.percentage || a.Percentage || 0);
-      return `<div style="display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid #f1f5f9;">
-        <span style="flex:1;font-size:13px;color:#0f172a;">${label}</span>
-        <span style="font-weight:900;color:#1d6fa4;font-size:13px;">${pct}%</span>
+      return `<div style="display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid var(--surface-soft);">
+        <span style="flex:1;font-size:13px;color:var(--text);">${label}</span>
+        <span style="font-weight:700;color:var(--blue);font-size:13px;">${pct}%</span>
         <button type="button" class="table-action-btn danger" style="font-size:10px;padding:2px 8px;" data-sa-del="${id}">Remove</button>
       </div>`;
     }).join("");
     const over = total > 100;
-    return `<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:10px 14px;margin-bottom:8px;">
+    return `<div style="background:var(--surface-soft);border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin-bottom:8px;">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-        <strong style="font-size:13px;color:#0f172a;">${name}</strong>
-        <span style="font-size:12px;font-weight:900;color:${over?"#c0392b":"#64748b"};">${over?"⚠ ":""}${total}% allocated</span>
+        <strong style="font-size:13px;color:var(--text);">${name}</strong>
+        <span style="font-size:12px;font-weight:700;color:${over?"#d63a47":"#5b6e84"};">${over?"⚠ ":""}${total}% allocated</span>
       </div>
       ${rows}
     </div>`;
@@ -2426,7 +2412,7 @@ async function projShowDetailPanel(project) {
   const fmtMoney = v => "£" + Number(v||0).toLocaleString("en-GB", {minimumFractionDigits:2, maximumFractionDigits:2});
   const fmtDate  = s => s ? s.split("-").reverse().join("/") : "—";
   const pct      = (a, b) => b > 0 ? Math.min(Math.round((a/b)*100), 100) : 0;
-  const bar      = (p, col) => `<div style="height:8px;background:#e2e8f0;border-radius:999px;overflow:hidden;margin-top:4px;">
+  const bar      = (p, col) => `<div style="height:8px;background:var(--line);border-radius:999px;overflow:hidden;margin-top:4px;">
     <div style="height:100%;width:${p}%;background:${col};border-radius:999px;"></div></div>`;
 
   // Remove existing panel
@@ -2436,18 +2422,18 @@ async function projShowDetailPanel(project) {
   panel.id = "projDetailPanel";
   panel.style.cssText = "position:fixed;inset:0;z-index:9000;display:flex;justify-content:flex-end;";
   panel.innerHTML = `
-    <div id="projDetailBackdrop" style="position:absolute;inset:0;background:rgba(15,23,42,0.35);backdrop-filter:blur(2px);"></div>
-    <div id="projDetailDrawer" style="position:relative;background:#fff;width:min(600px,95vw);height:100%;box-shadow:-8px 0 48px rgba(15,23,42,0.2);display:flex;flex-direction:column;transform:translateX(100%);transition:transform 0.3s cubic-bezier(.22,1,.36,1);">
+    <div id="projDetailBackdrop" style="position:absolute;inset:0;background:rgba(27, 43, 61,0.35);backdrop-filter:blur(2px);"></div>
+    <div id="projDetailDrawer" style="position:relative;background:#fff;width:min(600px,95vw);height:100%;box-shadow:-8px 0 48px rgba(27, 43, 61,0.2);display:flex;flex-direction:column;transform:translateX(100%);transition:transform 0.3s cubic-bezier(.22,1,.36,1);">
       <!-- Header -->
-      <div style="display:flex;align-items:center;justify-content:space-between;padding:20px 24px 16px;border-bottom:1px solid #e2e8f0;flex-shrink:0;">
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:20px 24px 16px;border-bottom:1px solid var(--line);flex-shrink:0;">
         <div>
-          <div style="font-size:11px;font-weight:900;color:#64748b;text-transform:uppercase;letter-spacing:.05em;margin-bottom:2px;">${code} · ${status}</div>
-          <h3 style="margin:0;font-size:17px;font-weight:900;">${name}</h3>
-          ${manager ? `<div style="font-size:12px;color:#64748b;margin-top:2px;">Manager: <b>${manager}</b></div>` : ""}
+          <div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:2px;">${code} · ${status}</div>
+          <h3 style="margin:0;font-size:17px;font-weight:700;">${name}</h3>
+          ${manager ? `<div style="font-size:12px;color:var(--muted);margin-top:2px;">Manager: <b>${manager}</b></div>` : ""}
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-shrink:0;">
           ${projCanEditRaw(project) ? `<button id="projDetailEdit" type="button" class="secondary-btn" style="font-size:12px;padding:5px 12px;">Edit project</button>` : ""}
-          <button id="projDetailClose" style="width:32px;height:32px;border:1px solid #e2e8f0;border-radius:999px;background:#f8fafc;cursor:pointer;font-size:14px;color:#64748b;flex-shrink:0;">✕</button>
+          <button id="projDetailClose" style="width:32px;height:32px;border:1px solid var(--line);border-radius:999px;background:var(--surface-soft);cursor:pointer;font-size:14px;color:var(--muted);flex-shrink:0;">✕</button>
         </div>
       </div>
 
@@ -2456,45 +2442,45 @@ async function projShowDetailPanel(project) {
 
         <!-- KPI row -->
         <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:12px;margin-bottom:20px;">
-          <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;padding:12px 16px;">
-            <div style="font-size:11px;font-weight:900;color:#64748b;text-transform:uppercase;margin-bottom:6px;">Hours</div>
-            <div style="font-size:20px;font-weight:900;">${actH.toFixed(1)}h <span style="font-size:13px;color:#64748b;">/ ${budgH.toFixed(1)}h</span></div>
-            ${bar(pct(actH,budgH), pct(actH,budgH)>=100?"#dc2626":pct(actH,budgH)>=75?"#f59e0b":"#2563eb")}
-            <div style="font-size:11px;color:#64748b;margin-top:4px;">${pct(actH,budgH)}% of budget used</div>
-            ${leftH > 0 ? `<div style="font-size:11px;margin-top:2px;color:${budgH > 0 && foreH > budgH ? "#dc2626;font-weight:800" : "#64748b"};" title="Hours logged plus the hours left on the project's open tasks">Forecast ${foreH.toFixed(1)}h (${leftH.toFixed(1)}h left on tasks)${budgH > 0 && foreH > budgH ? ` · ${(foreH - budgH).toFixed(1)}h over budget` : ""}</div>` : ""}
+          <div style="background:var(--surface-soft);border:1px solid var(--line);border-radius:14px;padding:12px 16px;">
+            <div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;margin-bottom:6px;">Hours</div>
+            <div style="font-size:20px;font-weight:700;">${actH.toFixed(1)}h <span style="font-size:13px;color:var(--muted);">/ ${budgH.toFixed(1)}h</span></div>
+            ${bar(pct(actH,budgH), pct(actH,budgH)>=100?"#d63a47":pct(actH,budgH)>=75?"#f0a51f":"#0a7b8e")}
+            <div style="font-size:11px;color:var(--muted);margin-top:4px;">${pct(actH,budgH)}% of budget used</div>
+            ${leftH > 0 ? `<div style="font-size:11px;margin-top:2px;color:${budgH > 0 && foreH > budgH ? "#d63a47;font-weight:600" : "#5b6e84"};" title="Hours logged plus the hours left on the project's open tasks">Forecast ${foreH.toFixed(1)}h (${leftH.toFixed(1)}h left on tasks)${budgH > 0 && foreH > budgH ? ` · ${(foreH - budgH).toFixed(1)}h over budget` : ""}</div>` : ""}
           </div>
-          <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;padding:12px 16px;">
-            <div style="font-size:11px;font-weight:900;color:#64748b;text-transform:uppercase;margin-bottom:6px;">Cost</div>
-            <div style="font-size:20px;font-weight:900;">${fmtMoney(actC)} <span style="font-size:13px;color:#64748b;">/ ${fmtMoney(budgC)}</span></div>
-            ${bar(pct(actC,budgC), pct(actC,budgC)>=100?"#dc2626":pct(actC,budgC)>=75?"#f59e0b":"#16a34a")}
-            <div style="font-size:11px;color:#64748b;margin-top:4px;">${pct(actC,budgC)}% of budget used</div>
+          <div style="background:var(--surface-soft);border:1px solid var(--line);border-radius:14px;padding:12px 16px;">
+            <div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;margin-bottom:6px;">Cost</div>
+            <div style="font-size:20px;font-weight:700;">${fmtMoney(actC)} <span style="font-size:13px;color:var(--muted);">/ ${fmtMoney(budgC)}</span></div>
+            ${bar(pct(actC,budgC), pct(actC,budgC)>=100?"#d63a47":pct(actC,budgC)>=75?"#f0a51f":"#15916f")}
+            <div style="font-size:11px;color:var(--muted);margin-top:4px;">${pct(actC,budgC)}% of budget used</div>
           </div>
-          <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;padding:12px 16px;">
-            <div style="font-size:11px;font-weight:900;color:#64748b;text-transform:uppercase;margin-bottom:4px;">Dates</div>
-            <div style="font-size:13px;"><span style="color:#64748b;">Start:</span> <b id="projDetailStart">${fmtDate(start)}</b></div>
-            <div style="font-size:13px;margin-top:2px;"><span style="color:#64748b;">Target:</span> <b id="projDetailEnd">${fmtDate(end)}</b></div>
+          <div style="background:var(--surface-soft);border:1px solid var(--line);border-radius:14px;padding:12px 16px;">
+            <div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;margin-bottom:4px;">Dates</div>
+            <div style="font-size:13px;"><span style="color:var(--muted);">Start:</span> <b id="projDetailStart">${fmtDate(start)}</b></div>
+            <div style="font-size:13px;margin-top:2px;"><span style="color:var(--muted);">Target:</span> <b id="projDetailEnd">${fmtDate(end)}</b></div>
           </div>
-          <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;padding:12px 16px;">
-            <div style="font-size:11px;font-weight:900;color:#64748b;text-transform:uppercase;margin-bottom:4px;">Internal Order${projOrderList(order).length > 1 ? "s" : ""}</div>
-            <div style="font-size:16px;font-weight:900;overflow-wrap:anywhere;">${projOrderList(order).join(", ") || "—"}</div>
+          <div style="background:var(--surface-soft);border:1px solid var(--line);border-radius:14px;padding:12px 16px;">
+            <div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;margin-bottom:4px;">Internal Order${projOrderList(order).length > 1 ? "s" : ""}</div>
+            <div style="font-size:16px;font-weight:700;overflow-wrap:anywhere;">${projOrderList(order).join(", ") || "—"}</div>
           </div>
         </div>
 
         <!-- Tabs -->
-        <div style="display:flex;gap:4px;margin-bottom:16px;border-bottom:2px solid #e2e8f0;padding-bottom:0;">
-          <button class="proj-detail-tab active" data-tab="costs" style="padding:8px 16px;border:none;background:none;cursor:pointer;font-size:13px;font-weight:900;color:#2563eb;border-bottom:2px solid #2563eb;margin-bottom:-2px;">Cost Entries</button>
-          <button class="proj-detail-tab" data-tab="time" style="padding:8px 16px;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:#64748b;">Time Entries</button>
-          <button class="proj-detail-tab" data-tab="updates" style="padding:8px 16px;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:#64748b;">Monthly Updates</button>
-          <button class="proj-detail-tab" data-tab="phases" style="padding:8px 16px;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:#64748b;">Phases</button>
-          <button class="proj-detail-tab" data-tab="estimate" style="padding:8px 16px;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:#64748b;">Estimate to complete</button>
-          ${window.hasFeature?.("Meetings") ? `<button class="proj-detail-tab" data-tab="meetings" style="padding:8px 16px;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:#64748b;">Meetings</button>` : ""}
-          ${window.hasFeature?.("Meetings") ? `<button class="proj-detail-tab" data-tab="actions" style="padding:8px 16px;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:#64748b;">Actions</button>` : ""}
-          <button class="proj-detail-tab" data-tab="notes" style="padding:8px 16px;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:#64748b;">Notes</button>
+        <div style="display:flex;flex-wrap:wrap;gap:0 2px;margin-bottom:16px;border-bottom:2px solid var(--line);">
+          <button class="proj-detail-tab active" data-tab="costs" style="padding:8px 10px;white-space:nowrap;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:var(--blue);border-bottom:2px solid var(--blue);margin-bottom:-2px;">Cost Entries</button>
+          <button class="proj-detail-tab" data-tab="time" style="padding:8px 10px;white-space:nowrap;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:var(--muted);">Time Entries</button>
+          <button class="proj-detail-tab" data-tab="updates" style="padding:8px 10px;white-space:nowrap;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:var(--muted);">Monthly Updates</button>
+          <button class="proj-detail-tab" data-tab="phases" style="padding:8px 10px;white-space:nowrap;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:var(--muted);">Phases</button>
+          <button class="proj-detail-tab" data-tab="estimate" style="padding:8px 10px;white-space:nowrap;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:var(--muted);">Estimate to complete</button>
+          ${window.hasFeature?.("Meetings") ? `<button class="proj-detail-tab" data-tab="meetings" style="padding:8px 10px;white-space:nowrap;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:var(--muted);">Meetings</button>` : ""}
+          ${window.hasFeature?.("Meetings") ? `<button class="proj-detail-tab" data-tab="actions" style="padding:8px 10px;white-space:nowrap;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:var(--muted);">Actions</button>` : ""}
+          <button class="proj-detail-tab" data-tab="notes" style="padding:8px 10px;white-space:nowrap;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:var(--muted);">Notes</button>
         </div>
 
         <!-- Tab content -->
         <div id="projDetailContent" style="min-height:200px;">
-          <div style="padding:24px;text-align:center;color:#64748b;">Loading…</div>
+          <div style="padding:24px;text-align:center;color:var(--muted);">Loading…</div>
         </div>
 
       </div>
@@ -2533,14 +2519,14 @@ async function projShowDetailPanel(project) {
   panel.querySelectorAll(".proj-detail-tab").forEach(tab => {
     tab.addEventListener("click", () => {
       panel.querySelectorAll(".proj-detail-tab").forEach(t => {
-        t.style.color = "#64748b";
+        t.style.color = "#5b6e84";
         t.style.fontWeight = "700";
         t.style.borderBottom = "2px solid transparent";
         t.classList.remove("active");
       });
-      tab.style.color       = "#2563eb";
+      tab.style.color       = "#0a7b8e";
       tab.style.fontWeight  = "900";
-      tab.style.borderBottom= "2px solid #2563eb";
+      tab.style.borderBottom= "2px solid var(--blue)";
       tab.classList.add("active");
       projLoadDetailTab(tab.dataset.tab, id, order, fmtMoney, fmtDate, managerUserId);
     });
@@ -2557,7 +2543,7 @@ let projUpdateKeepMonth = null;
 async function projLoadDetailTab(tab, projectId, orderNumber, fmtMoney, fmtDate, managerUserId) {
   const content = document.getElementById("projDetailContent");
   if (!content) return;
-  content.innerHTML = '<div style="padding:24px;text-align:center;color:#64748b;">Loading…</div>';
+  content.innerHTML = '<div style="padding:24px;text-align:center;color:var(--muted);">Loading…</div>';
 
   try {
     if (tab === "costs") {
@@ -2590,7 +2576,7 @@ async function projLoadDetailTab(tab, projectId, orderNumber, fmtMoney, fmtDate,
       const opex     = rows.filter(r => (r.costType||r.CostType) === "OPEX").reduce((s,r) => s + Number(r.amount||r.Amount||0), 0);
 
       if (!rows.length) {
-        content.innerHTML = '<p style="color:#94a3b8;padding:16px 0;">No cost entries linked to this project.</p>';
+        content.innerHTML = '<p style="color:var(--slate);padding:16px 0;">No cost entries linked to this project.</p>';
         return;
       }
 
@@ -2602,16 +2588,16 @@ async function projLoadDetailTab(tab, projectId, orderNumber, fmtMoney, fmtDate,
         .sort((a,b) => new Date(b.requisitionDate||b.RequisitionDate) - new Date(a.requisitionDate||a.RequisitionDate))
         .map(r => {
           const type  = r.costType||r.CostType||"";
-          const col   = type==="CAPEX"?"#f59e0b":"#16a34a";
+          const col   = type==="CAPEX"?"#f0a51f":"#15916f";
           const reqNo = r.requisitionNumber||r.RequisitionNumber||"";
           const desc  = (r.notes||r.Notes||"").replace(/\s*\[req:[^\]]*\]/g, "");
           return `<tr>
             <td style="white-space:nowrap;">${fmtDate((r.requisitionDate||r.RequisitionDate||"").split("T")[0])}</td>
-            <td style="color:#64748b;font-size:11px;">${esc(reqNo)}</td>
+            <td style="color:var(--muted);font-size:11px;">${esc(reqNo)}</td>
             <td style="${wrapCell}">${esc(r.supplierName||r.SupplierName||"")}</td>
             <td style="${wrapCell}">${esc(desc)}</td>
-            <td><span style="background:${col}22;color:${col};border-radius:999px;padding:2px 8px;font-size:10px;font-weight:900;">${esc(type)}</span></td>
-            <td style="font-weight:900;text-align:right;white-space:nowrap;">${fmtMoney(r.amount||r.Amount)}</td>
+            <td><span style="background:${col}22;color:${col};border-radius:999px;padding:2px 8px;font-size:10px;font-weight:700;">${esc(type)}</span></td>
+            <td style="font-weight:700;text-align:right;white-space:nowrap;">${fmtMoney(r.amount||r.Amount)}</td>
           </tr>`;
         }).join("");
 
@@ -2626,25 +2612,25 @@ async function projLoadDetailTab(tab, projectId, orderNumber, fmtMoney, fmtDate,
           sums.get(key).n++; sums.get(key).t += Number(r.amount || r.Amount || 0);
         }
         byOrder = `<div style="display:flex;gap:8px;margin:-6px 0 16px;flex-wrap:wrap;">${[...sums].map(([o, s]) =>
-          `<div style="border:1px solid #e2e8f0;border-radius:10px;padding:6px 12px;font-size:12px;background:#fff;">
-             <span style="color:#64748b;font-weight:800;">${esc(o)}</span>
+          `<div style="border:1px solid var(--line);border-radius:10px;padding:6px 12px;font-size:12px;background:#fff;">
+             <span style="color:var(--muted);font-weight:600;">${esc(o)}</span>
              <b style="margin-left:6px;">${fmtMoney(s.t)}</b>
-             <span style="color:#94a3b8;margin-left:4px;">(${s.n})</span></div>`).join("")}</div>`;
+             <span style="color:var(--slate);margin-left:4px;">(${s.n})</span></div>`).join("")}</div>`;
       }
 
       content.innerHTML = `
         <div style="display:flex;gap:12px;margin-bottom:16px;flex-wrap:wrap;">
-          <div style="background:#fff7ed;border:1px solid #fed7aa;border-radius:12px;padding:10px 16px;flex:1;min-width:100px;">
-            <div style="font-size:11px;font-weight:900;color:#92400e;text-transform:uppercase;">CAPEX</div>
-            <div style="font-size:18px;font-weight:900;color:#92400e;">${fmtMoney(capex)}</div>
+          <div style="background:var(--amber-soft);border:1px solid var(--amber-line);border-radius:12px;padding:10px 16px;flex:1;min-width:100px;">
+            <div style="font-size:11px;font-weight:700;color:var(--amber-dark);text-transform:uppercase;">CAPEX</div>
+            <div style="font-size:18px;font-weight:700;color:var(--amber-dark);">${fmtMoney(capex)}</div>
           </div>
-          <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:12px;padding:10px 16px;flex:1;min-width:100px;">
-            <div style="font-size:11px;font-weight:900;color:#166534;text-transform:uppercase;">OPEX</div>
-            <div style="font-size:18px;font-weight:900;color:#166534;">${fmtMoney(opex)}</div>
+          <div style="background:var(--green-soft);border:1px solid var(--green-line);border-radius:12px;padding:10px 16px;flex:1;min-width:100px;">
+            <div style="font-size:11px;font-weight:700;color:var(--green-dark);text-transform:uppercase;">OPEX</div>
+            <div style="font-size:18px;font-weight:700;color:var(--green-dark);">${fmtMoney(opex)}</div>
           </div>
-          <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:10px 16px;flex:1;min-width:100px;">
-            <div style="font-size:11px;font-weight:900;color:#64748b;text-transform:uppercase;">Total (${rows.length})</div>
-            <div style="font-size:18px;font-weight:900;">${fmtMoney(total)}</div>
+          <div style="background:var(--surface-soft);border:1px solid var(--line);border-radius:12px;padding:10px 16px;flex:1;min-width:100px;">
+            <div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;">Total (${rows.length})</div>
+            <div style="font-size:18px;font-weight:700;">${fmtMoney(total)}</div>
           </div>
         </div>
         ${byOrder}
@@ -2661,7 +2647,7 @@ async function projLoadDetailTab(tab, projectId, orderNumber, fmtMoney, fmtDate,
       const entries = Array.isArray(result) ? result : result?.entries || result?.data || [];
 
       if (!entries.length) {
-        content.innerHTML = '<p style="color:#94a3b8;padding:16px 0;">No timesheet entries recorded against this project.</p>';
+        content.innerHTML = '<p style="color:var(--slate);padding:16px 0;">No timesheet entries recorded against this project.</p>';
         return;
       }
 
@@ -2679,8 +2665,8 @@ async function projLoadDetailTab(tab, projectId, orderNumber, fmtMoney, fmtDate,
         .sort((a,b) => b[1]-a[1])
         .map(([name, hrs]) => `<tr>
           <td><b>${name}</b></td>
-          <td style="font-weight:900;">${hrs.toFixed(1)}h</td>
-          <td style="color:#64748b;">${totalH > 0 ? ((hrs/totalH)*100).toFixed(1) : "0.0"}%</td>
+          <td style="font-weight:700;">${hrs.toFixed(1)}h</td>
+          <td style="color:var(--muted);">${totalH > 0 ? ((hrs/totalH)*100).toFixed(1) : "0.0"}%</td>
         </tr>`).join("");
 
       const entryRows = [...entries]
@@ -2689,24 +2675,24 @@ async function projLoadDetailTab(tab, projectId, orderNumber, fmtMoney, fmtDate,
         .map(e => `<tr>
           <td>${fmtDate((e.entryDate||e.EntryDate||"").split("T")[0])}</td>
           <td>${e.fullName||e.FullName||""}</td>
-          <td style="font-weight:900;">${Number(e.hours||e.Hours||0).toFixed(1)}h</td>
-          <td style="color:#64748b;">${e.notes||e.Notes||""}</td>
+          <td style="font-weight:700;">${Number(e.hours||e.Hours||0).toFixed(1)}h</td>
+          <td style="color:var(--muted);">${e.notes||e.Notes||""}</td>
         </tr>`).join("");
 
       content.innerHTML = `
-        <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:12px;padding:12px 16px;margin-bottom:16px;display:flex;gap:16px;align-items:center;">
-          <div><span style="font-size:11px;font-weight:900;color:#1e40af;text-transform:uppercase;">Total hours</span>
-          <div style="font-size:20px;font-weight:900;color:#1e40af;">${totalH.toFixed(1)}h</div></div>
-          <div style="color:#1e40af;font-size:12px;">${Object.keys(byPerson).length} contributor(s)</div>
+        <div style="background:var(--brand-soft);border:1px solid var(--brand-line);border-radius:12px;padding:12px 16px;margin-bottom:16px;display:flex;gap:16px;align-items:center;">
+          <div><span style="font-size:11px;font-weight:700;color:var(--blue-dark);text-transform:uppercase;">Total hours</span>
+          <div style="font-size:20px;font-weight:700;color:var(--blue-dark);">${totalH.toFixed(1)}h</div></div>
+          <div style="color:var(--blue-dark);font-size:12px;">${Object.keys(byPerson).length} contributor(s)</div>
         </div>
 
-        <h4 style="font-size:13px;font-weight:900;margin:0 0 8px;color:#64748b;text-transform:uppercase;letter-spacing:.04em;">By Person</h4>
+        <h4 style="font-size:13px;font-weight:700;margin:0 0 8px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;">By Person</h4>
         <table class="ledger-table" style="margin-bottom:20px;">
           <thead><tr><th>Name</th><th>Hours</th><th>% of total</th></tr></thead>
           <tbody>${personRows}</tbody>
         </table>
 
-        <h4 style="font-size:13px;font-weight:900;margin:0 0 8px;color:#64748b;text-transform:uppercase;letter-spacing:.04em;">Recent Entries (last 50)</h4>
+        <h4 style="font-size:13px;font-weight:700;margin:0 0 8px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;">Recent Entries (last 50)</h4>
         <div style="overflow-x:auto;">
           <table class="ledger-table">
             <thead><tr><th>Date</th><th>Person</th><th>Hours</th><th>Notes</th></tr></thead>
@@ -2764,28 +2750,28 @@ async function projLoadDetailTab(tab, projectId, orderNumber, fmtMoney, fmtDate,
       };
 
       const editor = canEdit ? `
-        <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;padding:16px;margin-bottom:20px;">
-          <h4 style="font-size:13px;font-weight:900;margin:0 0 10px;color:#0f172a;">Add / edit a monthly update</h4>
+        <div style="background:var(--surface-soft);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:20px;">
+          <h4 style="font-size:13px;font-weight:700;margin:0 0 10px;color:var(--text);">Add / edit a monthly update</h4>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px;">
-            <label style="font-size:12px;font-weight:800;color:#64748b;">Month
-              <select id="projUpdateMonth" style="margin-left:6px;padding:6px 10px;border:1px solid #e2e8f0;border-radius:8px;">${monthOpts.join("")}</select>
+            <label style="font-size:12px;font-weight:600;color:var(--muted);">Month
+              <select id="projUpdateMonth" style="margin-left:6px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;">${monthOpts.join("")}</select>
             </label>
           </div>
-          <label style="display:block;font-size:12px;font-weight:800;color:#2a9d8f;margin-bottom:4px;">Progress this month</label>
+          <label style="display:block;font-size:12px;font-weight:600;color:var(--green);margin-bottom:4px;">Progress this month</label>
           <textarea id="projUpdateText" rows="4" placeholder="What was achieved this month — progress, blockers, decisions…"
-            style="width:100%;padding:10px 12px;border:1px solid #e2e8f0;border-radius:10px;font-size:13px;font-family:inherit;resize:vertical;box-sizing:border-box;margin-bottom:12px;"></textarea>
-          <label style="display:block;font-size:12px;font-weight:800;color:#6a4c93;margin-bottom:4px;">Planned for next month</label>
+            style="width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;font-size:13px;font-family:inherit;resize:vertical;box-sizing:border-box;margin-bottom:12px;"></textarea>
+          <label style="display:block;font-size:12px;font-weight:600;color:var(--purple);margin-bottom:4px;">Planned for next month</label>
           <textarea id="projPlannedText" rows="4" placeholder="What's planned for next month — goals, milestones, focus…"
-            style="width:100%;padding:10px 12px;border:1px solid #e2e8f0;border-radius:10px;font-size:13px;font-family:inherit;resize:vertical;box-sizing:border-box;"></textarea>
+            style="width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;font-size:13px;font-family:inherit;resize:vertical;box-sizing:border-box;"></textarea>
           <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;gap:10px;">
-            <span id="projUpdateStatus" style="font-size:11px;font-weight:700;color:#94a3b8;"></span>
+            <span id="projUpdateStatus" style="font-size:11px;font-weight:700;color:var(--slate);"></span>
             <div style="display:flex;gap:8px;">
               <button type="button" id="projUpdateSaveBtn" class="secondary-btn">Save draft</button>
               <button type="button" id="projUpdateSubmitBtn" class="primary-btn">Submit</button>
             </div>
           </div>
         </div>` : `
-        <div style="background:#fffbeb;border:1px solid #fde68a;border-radius:12px;padding:10px 14px;margin-bottom:16px;font-size:12px;color:#92400e;">
+        <div style="background:var(--amber-soft);border:1px solid var(--amber-line);border-radius:12px;padding:10px 14px;margin-bottom:16px;font-size:12px;color:var(--amber-dark);">
           Only the project manager or an admin can write updates. You can read the history below.
         </div>`;
 
@@ -2798,28 +2784,28 @@ async function projLoadDetailTab(tab, projectId, orderNumber, fmtMoney, fmtDate,
             const when     = fmtWhen(u.updatedAt || u.UpdatedAt || u.createdAt || u.CreatedAt);
             const subd     = (u.isSubmitted ?? u.IsSubmitted) === true;
             const badge    = subd
-              ? `<span style="font-size:10px;font-weight:900;color:#15803d;background:#dcfce7;border:1px solid #86efac;border-radius:999px;padding:2px 8px;">✓ Submitted</span>`
-              : `<span style="font-size:10px;font-weight:900;color:#b45309;background:#fef3c7;border:1px solid #fde68a;border-radius:999px;padding:2px 8px;">Draft</span>`;
-            return `<div style="border:1px solid #e2e8f0;border-radius:14px;padding:14px 16px;margin-bottom:10px;background:#fff;">
+              ? `<span style="font-size:10px;font-weight:700;color:var(--green-dark);background:var(--green-soft);border:1px solid var(--green-line);border-radius:999px;padding:2px 8px;">✓ Submitted</span>`
+              : `<span style="font-size:10px;font-weight:700;color:var(--amber-dark);background:var(--amber-soft);border:1px solid var(--amber-line);border-radius:999px;padding:2px 8px;">Draft</span>`;
+            return `<div style="border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin-bottom:10px;background:#fff;">
               <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;">
-                <strong style="font-size:14px;color:#0f172a;">${fmtMonthLabel(my)} ${badge}</strong>
-                <span style="font-size:11px;color:#94a3b8;">${who} · ${when}</span>
+                <strong style="font-size:14px;color:var(--text);">${fmtMonthLabel(my)} ${badge}</strong>
+                <span style="font-size:11px;color:var(--slate);">${who} · ${when}</span>
               </div>
-              ${prog ? `<div style="font-size:13px;color:#334155;line-height:1.55;margin-bottom:${planned?"8px":"0"};">
-                <span style="font-weight:800;color:#2a9d8f;">Progress:</span> ${prog}</div>` : ""}
-              ${planned ? `<div style="font-size:13px;color:#334155;line-height:1.55;">
-                <span style="font-weight:800;color:#6a4c93;">Planned next:</span> ${planned}</div>` : ""}
+              ${prog ? `<div style="font-size:13px;color:var(--muted);line-height:1.55;margin-bottom:${planned?"8px":"0"};">
+                <span style="font-weight:600;color:var(--green);">Progress:</span> ${prog}</div>` : ""}
+              ${planned ? `<div style="font-size:13px;color:var(--muted);line-height:1.55;">
+                <span style="font-weight:600;color:var(--purple);">Planned next:</span> ${planned}</div>` : ""}
             </div>`;
           }).join("")
-        : `<p style="color:#94a3b8;padding:8px 0;">No updates logged yet.</p>`;
+        : `<p style="color:var(--slate);padding:8px 0;">No updates logged yet.</p>`;
 
       content.innerHTML = `
         ${editor}
         <details ${list.length ? "" : "open"} style="margin-top:4px;">
-          <summary style="cursor:pointer;font-size:13px;font-weight:900;color:#64748b;text-transform:uppercase;letter-spacing:.04em;padding:8px 0;list-style:none;display:flex;align-items:center;gap:8px;">
-            <span style="background:#e2e8f0;color:#475569;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:900;">${list.length}</span>
+          <summary style="cursor:pointer;font-size:13px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;padding:8px 0;list-style:none;display:flex;align-items:center;gap:8px;">
+            <span style="background:var(--line);color:var(--muted);border-radius:999px;padding:2px 10px;font-size:12px;font-weight:700;">${list.length}</span>
             Update History
-            <span style="font-size:11px;color:#94a3b8;font-weight:700;margin-left:auto;text-transform:none;letter-spacing:0;">▾ click to ${list.length ? "expand" : "view"}</span>
+            <span style="font-size:11px;color:var(--slate);font-weight:700;margin-left:auto;text-transform:none;letter-spacing:0;">▾ click to ${list.length ? "expand" : "view"}</span>
           </summary>
           <div style="margin-top:10px;">${history}</div>
         </details>`;
@@ -2835,9 +2821,9 @@ async function projLoadDetailTab(tab, projectId, orderNumber, fmtMoney, fmtDate,
         if (textArea)    textArea.value    = existing ? (existing.updateText  || existing.UpdateText  || "") : "";
         if (plannedArea) plannedArea.value = existing ? (existing.plannedText || existing.PlannedText || "") : "";
         if (statusEl) {
-          if (!existing) { statusEl.textContent = "No update yet for this month."; statusEl.style.color = "#94a3b8"; }
-          else if ((existing.isSubmitted ?? existing.IsSubmitted) === true) { statusEl.textContent = "✓ Submitted — re-submitting will overwrite."; statusEl.style.color = "#15803d"; }
-          else { statusEl.textContent = "Draft saved — not yet submitted."; statusEl.style.color = "#b45309"; }
+          if (!existing) { statusEl.textContent = "No update yet for this month."; statusEl.style.color = "#8fa1b5"; }
+          else if ((existing.isSubmitted ?? existing.IsSubmitted) === true) { statusEl.textContent = "✓ Submitted — re-submitting will overwrite."; statusEl.style.color = "#0c6a51"; }
+          else { statusEl.textContent = "Draft saved — not yet submitted."; statusEl.style.color = "#8a5a00"; }
         }
       };
       if (monthSel) {
@@ -2876,6 +2862,6 @@ async function projLoadDetailTab(tab, projectId, orderNumber, fmtMoney, fmtDate,
       document.getElementById("projUpdateSubmitBtn")?.addEventListener("click", () => saveUpdate(true));
     }
   } catch(err) {
-    content.innerHTML = `<p style="color:#dc2626;">${err.message}</p>`;
+    content.innerHTML = `<p style="color:var(--red);">${err.message}</p>`;
   }
 }

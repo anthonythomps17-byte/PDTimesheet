@@ -2,7 +2,8 @@
 // OFFLINE PREVIEW: a stand-in for the PD server, for looking at the app without it.
 // Everything here is made up. It replaces fetch() completely, so nothing leaves the page, and
 // changes last until the page is reloaded. build.py puts this in front of the real page scripts.
-// It copies enough of the API for My Work and Timesheets; it is not a test of the API's rules.
+// It copies enough of the API for My Work and Timesheets (the other pages' data is in mock-pages.js);
+// it is not a test of the API's rules.
 // ============================================================
 (() => {
   // Some viewers block storage and history for a local file; the app needs both to exist
@@ -26,7 +27,7 @@
   const stamp = s => `${s}T14:30:00`;
 
   // ── Made-up people, projects and work ────────────────────
-  const me = { userId: 1, username: "sample.user", fullName: "Sam Sample", departmentId: 1, workingPatternId: 1, roles: ["Manager"] };
+  const me = { userId: 1, username: "sample.user", fullName: "Sam Sample", departmentId: 1, workingPatternId: 1, roles: ["Admin", "Manager"] };
   const people = [me, ...["Alex Example", "Jo Placeholder", "Robin Demo"].map((fullName, i) => ({ userId: i + 2, fullName }))];
   const departments = ["Engineering", "Production", "Quality"].map((departmentName, i) => ({ departmentId: i + 1, departmentName, isActive: true }));
   const projects = ["Widget line upgrade", "Sample oven trial", "Demo packing cell", "Example dust extraction"]
@@ -40,9 +41,9 @@
   const leaveDay = ahead(8);
   const holidays = [{ status: "Booked", startDate: leaveDay, endDate: leaveDay, usesExtraHoursWorked: false }];
   const extraHours = [
-    { entryDate: back(9), entryType: "Worked", hours: 2, reason: "Late finish for a sample trial" },
-    { entryDate: back(16), entryType: "Worked", hours: 1.5, reason: "Early start for a delivery" },
-    { entryDate: back(23), entryType: "Taken", hours: -1, reason: "Left early" }
+    { entryDate: back(9), entryType: "Accrued", hours: 2, reason: "Late finish for a sample trial" },
+    { entryDate: back(16), entryType: "Accrued", hours: 1.5, reason: "Early start for a delivery" },
+    { entryDate: back(23), entryType: "HolidayUsed", hours: -1, reason: "Left early" }
   ];
 
   let nextId = 100;
@@ -195,18 +196,19 @@
   const describe = r => ({ Day: r.every > 1 ? `Every ${r.every} days` : "Every day", Week: r.every > 1 ? `Every ${r.every} weeks` : "Every week", Month: "Every month" })[r.unit];
 
   // ── The routes My Work and Timesheets use ────────────────
+  const more = window.previewPages({ ymd, day, add, today, monday, workday, back, ahead, stamp, me, people, departments, projects, phases,
+    bankHolidays, holidays, extraHours, tasks, comments, weeks, view, isOpen, name, setStatus, say, oops, id: () => nextId++ });
   const routes = [
     ["GET", "/api/health", () => ({ status: "ok" })],
     ["GET", "/api/auth/me", () => me],
     ["POST", "/api/auth/login", () => ({ token: "preview", user: me })],
-    ["GET", "/api/me/features", () => ({ features: ["MyTasks"] })],
+    ["GET", "/api/me/features", () => ({ features: ["MyTasks", "Planner", "Meetings"] })],
     ["GET", "/api/admin/manager-message", () => ({ message: "Offline preview: all names and figures are made up" })],
-    ["GET", "/api/users", () => people],
     ["GET", "/api/projects", () => projects],
     ["GET", "/api/departments", () => departments],
     ["GET", "/api/bank-holidays", (_, __, q) => bankHolidays.filter(b => b.holidayDate >= q.get("from") && b.holidayDate <= q.get("to"))],
-    ["GET", "/api/holidays/user/:id", () => holidays],
-    ["GET", "/api/extra-hours/user/:id", () => ({ ledger: extraHours })],
+    ["GET", "/api/holidays/user/:id", ([id]) => holidays.filter(h => h.userId === Number(id))],
+    ["GET", "/api/extra-hours/user/:id", () => ({ balance: extraHours.reduce((n, e) => n + e.hours, 0), ledger: extraHours })],
     ["GET", "/api/working-patterns/for-user/:id", () => ({ patternName: "Standard (Mon–Fri)", weeklyHours: 37.5, dailyHours: 7.5, workDays: [1, 2, 3, 4, 5] })],
     ["GET", "/api/notifications/timesheet/:id", () => ({ notifications: [] })],
 
@@ -271,7 +273,8 @@
       if (b.outcome === "back") return setStatus(t, "ToDo");
       Object.assign(t, { chaseCount: t.chaseCount + 1, nextChaseDate: b.nextChase || workday(add(today, chaseDays(t)), 1) });
       return saved(t, `Chase recorded. Next one ${uk(t.nextChaseDate)}.`);
-    }]
+    }],
+    ...more
   ].map(([method, path, run]) => ({ method, run, re: new RegExp(`^${path.replace(/:\w+/g, "([^/]+)")}$`) }));
 
   window.fetch = async (url, options = {}) => {
@@ -293,13 +296,4 @@
   // Signed in from the start, on My Work
   localStorage.setItem("pd_token", "preview");
   localStorage.setItem("pd_user", JSON.stringify(me));
-
-  // The pages that aren't in the preview say so
-  document.addEventListener("DOMContentLoaded", () => {
-    Object.keys(pageModules).filter(k => !["myDay", "timesheets"].includes(k)).forEach(k => {
-      pageModules[k] = { load() {
-        document.getElementById(`${k}Page`).innerHTML = `<div class="card"><h3>Not in this preview yet</h3><p>My Work and Timesheets are the two pages to look at so far.</p></div>`;
-      } };
-    });
-  });
 })();

@@ -89,28 +89,28 @@ function dashDestroyCharts() {
 // ── Colour palettes ───────────────────────────────────────────────────────────
 
 const DP = {
-  project: ["#1d4ed8","#2563eb","#3b82f6","#60a5fa","#93c5fd","#bfdbfe",
-            "#1e40af","#4f46e5","#7c3aed","#8b5cf6","#a78bfa","#c4b5fd"],
-  support: ["#15803d","#16a34a","#22c55e","#4ade80","#86efac",
-            "#065f46","#0d9488","#14b8a6","#2dd4bf","#5eead4"],
-  cost:    ["#f59e0b","#d97706","#b45309","#dc2626","#b91c1c",
-            "#7c3aed","#4f46e5","#2563eb","#0891b2","#0e7490"],
-  inner:   ["#2563eb","#16a34a"],
-  trend:   ["#2563eb","#16a34a","#7c3aed"]
+  // Projects: fixed order, never repeated; from the eighth on they're grey (the names are in the key)
+  project: ["#0f94a8","#6b5bc7","#5b8f1f","#c8457f","#3a74cc","#d2572f","#1a9c76"],
+  // Departments: one family of ambers, as parts of "Department support"
+  support: ["#b87400","#d98a00","#e5a63d","#edbe74","#f3d5a4"],
+  rest:    "#a9b7c6",
+  // Work types, the same colours as on My Dashboard
+  type:    { project: "#0a7b8e", support: "#d98a00", training: "#6b5bc7", admin: "#5b8f1f", reporting: "#c8457f", other: "#8fa1b5" }
 };
+const dpColour = (list, i) => list[i] || DP.rest;
 
 // ── Chart.js default config ───────────────────────────────────────────────────
 
 function dashChartDefaults() {
   if (!window.Chart) return;
-  Chart.defaults.font.family = "'Inter', 'Arial', sans-serif";
+  Chart.defaults.font.family = "ui-sans-serif, system-ui, Segoe UI, Roboto, Arial, sans-serif";
   Chart.defaults.font.size   = 12;
-  Chart.defaults.color       = "#64748b";
+  Chart.defaults.color       = "#5b6e84";
   Chart.defaults.plugins.legend.labels.usePointStyle = true;
   Chart.defaults.plugins.legend.labels.padding       = 16;
-  Chart.defaults.plugins.tooltip.backgroundColor     = "#0f172a";
-  Chart.defaults.plugins.tooltip.titleColor          = "#f8fafc";
-  Chart.defaults.plugins.tooltip.bodyColor           = "#cbd5e1";
+  Chart.defaults.plugins.tooltip.backgroundColor     = "#1b2b3d";
+  Chart.defaults.plugins.tooltip.titleColor          = "#f7fafd";
+  Chart.defaults.plugins.tooltip.bodyColor           = "#c9d7e5";
   Chart.defaults.plugins.tooltip.cornerRadius        = 10;
   Chart.defaults.plugins.tooltip.padding             = 12;
   Chart.defaults.plugins.tooltip.displayColors       = true;
@@ -204,7 +204,7 @@ function dashDonutDrillDown(label, isProject, d) {
         <td>${e.worked > 0 ? dashNum((e.project/e.worked)*100) : "0.0"}%</td>
       </tr>`).join("");
 
-    dashShowModal(`📊 ${label}`, `
+    dashShowModal(`${label}`, `
       <div class="dash-drill-summary">
         <div class="dash-drill-kpi"><span>Total hours</span><strong>${dashNum(hours)}h</strong></div>
         <div class="dash-drill-kpi"><span>Category</span><strong>Project work</strong></div>
@@ -231,7 +231,7 @@ function dashDonutDrillDown(label, isProject, d) {
         <td>${hours > 0 ? dashNum((c.hours/hours)*100) : "0.0"}%</td>
       </tr>`).join("");
 
-    dashShowModal(`🏢 ${label}`, `
+    dashShowModal(`${label}`, `
       <div class="dash-drill-summary">
         <div class="dash-drill-kpi"><span>Support hours</span><strong>${dashNum(hours)}h</strong></div>
         <div class="dash-drill-kpi"><span>Category</span><strong>Department support</strong></div>
@@ -250,7 +250,7 @@ function dashDonutDrillDown(label, isProject, d) {
 // ── Supplier / account detail panel content ───────────────────────────────────
 
 async function dashSupplierPanel(supplierName) {
-  dashShowPanel(`💰 ${supplierName}`,
+  dashShowPanel(`${supplierName}`,
     `<div style="padding:24px;text-align:center;color:var(--muted);">Loading transactions…</div>`);
 
   try {
@@ -269,7 +269,7 @@ async function dashSupplierPanel(supplierName) {
         <td>${r.requisitionNumber || r.RequisitionNumber || ""}</td>
         <td>${r.notes || r.Notes || ""}</td>
         <td><span class="risk-pill ${(r.costType||r.CostType)==="CAPEX"?"amber":"green"}">${r.costType||r.CostType||""}</span></td>
-        <td style="font-weight:900;">${dashMoney(r.amount||r.Amount)}</td>
+        <td style="font-weight:700;">${dashMoney(r.amount||r.Amount)}</td>
       </tr>`).join("");
 
     // Update the already-open panel body
@@ -295,7 +295,7 @@ async function dashSupplierPanel(supplierName) {
 }
 
 async function dashAccountPanel(accountCode) {
-  dashShowPanel(`🧾 Account ${accountCode}`,
+  dashShowPanel(`Account ${accountCode}`,
     `<div style="padding:24px;text-align:center;color:var(--muted);">Loading transactions…</div>`);
 
   try {
@@ -319,7 +319,7 @@ async function dashAccountPanel(accountCode) {
         <td>${r.supplierName || r.SupplierName || ""}</td>
         <td>${r.notes || r.Notes || ""}</td>
         <td><span class="risk-pill ${(r.costType||r.CostType)==="CAPEX"?"amber":"green"}">${r.costType||r.CostType||""}</span></td>
-        <td style="font-weight:900;">${dashMoney(r.amount||r.Amount)}</td>
+        <td style="font-weight:700;">${dashMoney(r.amount||r.Amount)}</td>
       </tr>`).join("");
 
     const body = document.querySelector("#dashPanel .dash-modal-body");
@@ -346,15 +346,15 @@ async function dashAccountPanel(accountCode) {
 // ── KPI tile ──────────────────────────────────────────────────────────────────
 
 function dashKpi(label, value, sub, accent) {
-  return `<article class="kpi-card" style="border-left:5px solid ${accent||"var(--blue)"};">
+  return `<article class="kpi-card" style="--kpi:${accent||"var(--blue)"};">
     <span>${label}</span><strong>${value}</strong>
     ${sub ? `<small style="display:block;margin-top:4px;color:var(--muted);font-size:11px;line-height:1.3;">${sub}</small>` : ""}
   </article>`;
 }
 
-function dashInsight(icon, text) {
+function dashInsight(text) {
   if (!text) return "";
-  return `<div class="dash-insight"><span class="dash-insight-icon">${icon}</span><span>${text}</span></div>`;
+  return `<div class="dash-insight"><span>${text}</span></div>`;
 }
 
 function dashHolRow(h) {
@@ -364,12 +364,12 @@ function dashHolRow(h) {
   const half   = h.isHalfDay || h.IsHalfDay;
   const extra  = h.usesExtraHoursWorked || h.UsesExtraHoursWorked;
   const notes  = h.notes || h.Notes || "";
-  const accent = extra ? "#7c3aed" : "#16a34a";
+  const accent = extra ? "#6b5bc7" : "#15916f";
   const lbl    = extra ? "Extra Hrs" : "Annual";
   return `<tr>
     <td><b>${name}</b></td><td>${start}</td><td>${end}</td>
-    <td><span style="display:inline-flex;border-radius:999px;padding:2px 8px;font-size:10px;font-weight:900;background:${accent}22;color:${accent};">${lbl}</span></td>
-    <td>${half?'<span style="color:#f59e0b;font-weight:900;">Half day</span>':"Full day"}</td>
+    <td><span style="display:inline-flex;border-radius:999px;padding:2px 8px;font-size:10px;font-weight:700;background:${accent}1f;color:${accent};">${lbl}</span></td>
+    <td>${half?'<span style="color:var(--amber-dark);font-weight:700;">Half day</span>':"Full day"}</td>
     <td style="color:var(--muted);">${notes}</td>
   </tr>`;
 }
@@ -383,8 +383,8 @@ function dashExtraRow(e, running) {
   const col    = hours >= 0 ? "var(--green)" : "var(--red)";
   return `<tr>
     <td>${date}</td><td><b>${name}</b></td>
-    <td style="color:${col};font-weight:900;">${hours>=0?"+":""}${hours.toFixed(2)}h</td>
-    <td style="font-weight:900;">${running.toFixed(2)}h</td>
+    <td style="color:${col};font-weight:700;">${hours>=0?"+":""}${hours.toFixed(2)}h</td>
+    <td style="font-weight:700;">${running.toFixed(2)}h</td>
     <td>${type}</td><td style="color:var(--muted);">${reason}</td>
   </tr>`;
 }
@@ -395,44 +395,44 @@ function dashBuildDonut(d) {
   const canvas = document.getElementById("dashDonut");
   if (!canvas || !window.Chart) return;
 
-  // Build inner ring dynamically — Project, Support always; others if present
+  // Build the type-of-work (outer) ring dynamically — Project, Support always; others if present
   const trainingHours  = Number(d.trainingHours || 0);
   const otherHours     = Number(d.otherHours || 0);
   const adminHours     = Number(d.adminHours || 0);
   const reportingHours = Number(d.reportingHours || 0);
   const innerLabels   = ["Project work", "Department support"];
   const innerData     = [d.projectHours, d.supportHours];
-  const innerColours  = [DP.inner[0], DP.inner[1]];
+  const innerColours  = [DP.type.project, DP.type.support];
   if (trainingHours > 0) {
     innerLabels.push("Training");
     innerData.push(trainingHours);
-    innerColours.push("#7c3aed");
+    innerColours.push(DP.type.training);
   }
   if (adminHours > 0) {
     innerLabels.push("Admin");
     innerData.push(adminHours);
-    innerColours.push("#0891b2");
+    innerColours.push(DP.type.admin);
   }
   if (reportingHours > 0) {
     innerLabels.push("Reporting");
     innerData.push(reportingHours);
-    innerColours.push("#d97706");
+    innerColours.push(DP.type.reporting);
   }
   if (otherHours > 0) {
     innerLabels.push("Other");
     innerData.push(otherHours);
-    innerColours.push("#64748b");
+    innerColours.push(DP.type.other);
   }
 
   const projLabels  = (d.projectSplit   || []).map(x => x.name);
   const projData    = (d.projectSplit   || []).map(x => x.hours);
-  const projColours = projLabels.map((_, i) => DP.project[i % DP.project.length]);
+  const projColours = projLabels.map((_, i) => dpColour(DP.project, i));
 
   const suppLabels  = (d.departmentSplit || []).map(x => x.name);
   const suppData    = (d.departmentSplit || []).map(x => x.hours);
-  const suppColours = suppLabels.map((_, i) => DP.support[i % DP.support.length]);
+  const suppColours = suppLabels.map((_, i) => dpColour(DP.support, i));
 
-  // Inner ring: just two segments — Project work total vs Department support total
+  // Outer ring: the types of work — Project work total vs Department support total
   // Outer ring: breakdown into individual projects and departments
   // Using separate label arrays per dataset so Chart.js doesn't merge them
   const chart = new Chart(canvas, {
@@ -440,7 +440,7 @@ function dashBuildDonut(d) {
     data: {
       datasets: [
         {
-          // INNER ring: Project work vs Department support
+          // The first dataset is the OUTER ring: types of work
           label:           "Overview",
           data:            innerData,
           backgroundColor: innerColours,
@@ -497,7 +497,7 @@ function dashBuildDonut(d) {
           const isProject = el.index < ds._projCount;
           dashDonutDrillDown(lbl, isProject, d);
         } else {
-          // Inner ring clicked — drill into first project or first dept
+          // Outer ring clicked — drill into first project or first dept
           if (el.index === 0 && projLabels.length) dashDonutDrillDown(projLabels[0], true,  d);
           if (el.index === 1 && suppLabels.length) dashDonutDrillDown(suppLabels[0], false, d);
         }
@@ -511,7 +511,8 @@ function dashBuildDonut(d) {
   dashState.charts["dashDonut"] = chart;
 }
 
-function dashBuildHBar(canvasId, labels, values, colours, unit, clickFn) {
+// One series, so one colour: the length of the bar says it all
+function dashBuildHBar(canvasId, labels, values, colour, unit, clickFn) {
   const canvas = document.getElementById(canvasId);
   if (!canvas || !window.Chart) return;
 
@@ -521,12 +522,10 @@ function dashBuildHBar(canvasId, labels, values, colours, unit, clickFn) {
       labels,
       datasets: [{
         data:            values,
-        backgroundColor: colours.map(c => c + "cc"),
-        borderColor:     colours,
-        borderWidth:     1.5,
-        borderRadius:    6,
-        borderSkipped:   false,
-        hoverBackgroundColor: colours
+        backgroundColor: colour,
+        borderRadius:    4,
+        maxBarThickness: 18,
+        hoverBackgroundColor: colour
       }]
     },
     options: {
@@ -547,7 +546,7 @@ function dashBuildHBar(canvasId, labels, values, colours, unit, clickFn) {
       },
       scales: {
         x: {
-          grid: { color: "#f1f5f9" },
+          grid: { color: "#f7fafd" },
           ticks: {
             callback(v) {
               return unit === "£"
@@ -622,9 +621,9 @@ function dashBuildLine(canvasId, seriesData, labels, colours, seriesNames) {
         }
       },
       scales: {
-        x: { grid: { color: "#f1f5f9" } },
+        x: { grid: { color: "#f7fafd" } },
         y: {
-          grid:  { color: "#f1f5f9" },
+          grid:  { color: "#f7fafd" },
           ticks: { callback: v => v + "h" },
           beginAtZero: true
         }
@@ -647,8 +646,8 @@ function dashBuildCostLine(canvasId, data, labels) {
         type:            "bar",
         label:           "Monthly spend",
         data,
-        backgroundColor: "#7c3aed33",
-        borderColor:     "#7c3aed",
+        backgroundColor: "#6b5bc733",
+        borderColor:     "#6b5bc7",
         borderWidth:     1.5,
         borderRadius:    6,
         order:           2
@@ -656,11 +655,11 @@ function dashBuildCostLine(canvasId, data, labels) {
         type:            "line",
         label:           "Trend",
         data,
-        borderColor:     "#7c3aed",
+        borderColor:     "#6b5bc7",
         borderWidth:     2.5,
         pointRadius:     4,
         pointBackgroundColor: "#fff",
-        pointBorderColor:     "#7c3aed",
+        pointBorderColor:     "#6b5bc7",
         pointBorderWidth:     2,
         fill:            false,
         tension:         0.35,
@@ -682,9 +681,9 @@ function dashBuildCostLine(canvasId, data, labels) {
         }
       },
       scales: {
-        x: { grid: { color: "#f1f5f9" } },
+        x: { grid: { color: "#f7fafd" } },
         y: {
-          grid:  { color: "#f1f5f9" },
+          grid:  { color: "#f7fafd" },
           ticks: { callback: v => "£" + Number(v).toLocaleString("en-GB",{maximumFractionDigits:0}) },
           beginAtZero: true
         }
@@ -732,19 +731,15 @@ function dashRender() {
   // Data prep
   const projLabels  = (d.projectSplit    || []).map(x => x.name);
   const projData    = (d.projectSplit    || []).map(x => x.hours);
-  const projColours = projLabels.map((_,i) => DP.project[i % DP.project.length]);
 
   const suppLabels  = (d.departmentSplit || []).map(x => x.name);
   const suppData    = (d.departmentSplit || []).map(x => x.hours);
-  const suppColours = suppLabels.map((_,i) => DP.support[i % DP.support.length]);
 
   const supplierLabels  = (d.bySupplier || []).map(x => x.name);
   const supplierData    = (d.bySupplier || []).map(x => x.amount);
-  const supplierColours = supplierLabels.map((_,i) => DP.cost[i % DP.cost.length]);
 
   const acctLabels  = (d.byAccount || []).map(x => x.code);
   const acctData    = (d.byAccount || []).map(x => x.amount);
-  const acctColours = acctLabels.map((_,i) => DP.cost[i % DP.cost.length]);
 
   const wkL = [];
 
@@ -790,8 +785,8 @@ function dashRender() {
   const actual = Number(d.utilisationPct    || 0);
   const projectShare = Number(d.projectPct  || 0);
   // Gauge tracks project share of worked hours (same figure as the KPI card) vs the admin target.
-  const gaugeColour = projectShare >= target ? "var(--green)" : projectShare >= target*0.85 ? "var(--amber)" : "var(--red)";
-  const projShareColour = projectShare >= 60 ? "var(--green)" : projectShare >= 35 ? "var(--amber)" : "var(--red)";
+  const gaugeColour = projectShare >= target ? "var(--green)" : projectShare >= target*0.85 ? "var(--amber-dark)" : "var(--red)";
+  const projShareColour = projectShare >= 60 ? "var(--green)" : projectShare >= 35 ? "var(--amber-dark)" : "var(--red)";
 
   host.innerHTML = `<div class="dash-shell">
 
@@ -816,7 +811,7 @@ function dashRender() {
     <div class="dash-viewing-banner">Viewing: <strong>${viewName}</strong></div>
 
     <!-- KPIs -->
-    <section class="dashboard-kpis" style="grid-template-columns:repeat(5,minmax(0,1fr));">
+    <section class="dashboard-kpis">
       ${dashKpi("Hours worked",          `${dashNum(d.totalWorked)}h`,  `${dashNum(d.projectHours)}h project / ${dashNum(d.supportHours)}h support`, "var(--blue)")}
       ${dashKpi("Project utilisation",   dashPct(projectShare),         `${dashNum(d.projectHours)}h of ${dashNum(d.totalWorked)}h logged on projects`, projShareColour)}
       ${dashKpi("Total spend",        dashMoney(d.totalCost),            `${d.costCount} cost line(s)`, "var(--purple)")}
@@ -828,20 +823,20 @@ function dashRender() {
     <section class="dash-chart-card" style="padding:16px 20px;">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;">
         <div>
-          <h3 style="margin:0 0 2px;">Utilisation vs Target</h3>
+          <h3 style="margin:0 0 2px;">Utilisation against target</h3>
           <p class="dash-sub" style="margin:0;">Target: <b id="dashTargetPct">${target}%</b> of logged hours on projects.
             ${dashCanViewAll() ? '<button id="editTargetBtn" class="secondary-btn" style="margin-left:8px;padding:3px 10px;font-size:12px;">Edit</button>' : ""}
           </p>
         </div>
         <div style="flex:1;min-width:220px;">
-          <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:900;color:var(--muted);margin-bottom:4px;">
+          <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:700;color:var(--muted);margin-bottom:4px;">
             <span>0%</span>
             <span style="color:${gaugeColour};font-size:14px;">${projectShare.toFixed(1)}%</span>
             <span>100%</span>
           </div>
 
           <!-- Segmented bar — each project as a coloured segment, support as grey -->
-          <div style="height:18px;background:#e2e8f0;border-radius:999px;overflow:hidden;position:relative;display:flex;">
+          <div style="height:18px;background:var(--line);border-radius:999px;overflow:hidden;position:relative;display:flex;">
             ${(() => {
               const segments = [];
               const colours  = DP.project;
@@ -850,7 +845,7 @@ function dashRender() {
               // Project segments
               (d.projectSplit || []).forEach((p, i) => {
                 const w   = Math.min((p.hours / total) * 100, 100);
-                const col = colours[i % colours.length];
+                const col = dpColour(colours, i);
                 segments.push(`<div class="dash-seg" data-label="${p.name}" data-hours="${p.hours.toFixed(1)}" data-pct="${((p.hours/total)*100).toFixed(1)}"
                   style="height:100%;width:${w}%;background:${col};transition:width .6s ease;position:relative;cursor:pointer;"
                   title="${p.name}: ${p.hours.toFixed(1)}h (${((p.hours/total)*100).toFixed(1)}%)"></div>`);
@@ -860,31 +855,31 @@ function dashRender() {
               if (d.supportHours > 0) {
                 const w = Math.min((d.supportHours / total) * 100, 100);
                 segments.push(`<div class="dash-seg" data-label="Department support" data-hours="${d.supportHours.toFixed(1)}" data-pct="${((d.supportHours/total)*100).toFixed(1)}"
-                  style="height:100%;width:${w}%;background:#94a3b8;cursor:pointer;"
+                  style="height:100%;width:${w}%;background:${DP.type.support};cursor:pointer;"
                   title="Dept support: ${d.supportHours.toFixed(1)}h (${((d.supportHours/total)*100).toFixed(1)}%)"></div>`);
               }
 
               return segments.join("");
             })()}
             <!-- Target line -->
-            <div style="position:absolute;top:0;left:${Math.min(target,100)}%;width:2px;height:100%;background:#0f172a;transform:translateX(-50%);z-index:2;pointer-events:none;"></div>
+            <div style="position:absolute;top:0;left:${Math.min(target,100)}%;width:2px;height:100%;background:var(--text);transform:translateX(-50%);z-index:2;pointer-events:none;"></div>
           </div>
 
           <!-- Segment legend with hover tooltip -->
-          <div id="dashSegTooltip" style="display:none;position:fixed;background:#0f172a;color:#f8fafc;border-radius:10px;padding:6px 12px;font-size:12px;font-weight:900;pointer-events:none;z-index:9999;white-space:nowrap;"></div>
+          <div id="dashSegTooltip" style="display:none;position:fixed;background:var(--text);color:var(--surface-soft);border-radius:10px;padding:6px 12px;font-size:12px;font-weight:700;pointer-events:none;z-index:9999;white-space:nowrap;"></div>
 
           <!-- Mini legend -->
           <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
             ${(d.projectSplit || []).map((p, i) => {
-              const col = DP.project[i % DP.project.length];
+              const col = dpColour(DP.project, i);
               const pct = d.totalWorked > 0 ? ((p.hours/d.totalWorked)*100).toFixed(1) : "0.0";
-              return `<span style="display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:800;color:#64748b;">
+              return `<span style="display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:var(--muted);">
                 <span style="width:8px;height:8px;border-radius:50%;background:${col};flex-shrink:0;"></span>
                 ${p.name} ${pct}%
               </span>`;
             }).join("")}
-            ${d.supportHours > 0 ? `<span style="display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:800;color:#64748b;">
-              <span style="width:8px;height:8px;border-radius:50%;background:#94a3b8;flex-shrink:0;"></span>
+            ${d.supportHours > 0 ? `<span style="display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:var(--muted);">
+              <span style="width:8px;height:8px;border-radius:50%;background:${DP.type.support};flex-shrink:0;"></span>
               Support ${d.totalWorked > 0 ? ((d.supportHours/d.totalWorked)*100).toFixed(1) : "0.0"}%
             </span>` : ""}
           </div>
@@ -902,60 +897,72 @@ function dashRender() {
     <section class="dash-insights-card">
       <h3>Insights</h3>
       <div class="dash-insights-grid">
-        ${dashInsight("⏱", d.insights?.utilisation)}
-        ${dashInsight("📊", d.insights?.projectSplit)}
-        ${dashInsight("🏆", d.insights?.topProject)}
-        ${dashInsight("🏢", d.insights?.topSupport)}
-        ${dashInsight("💰", d.insights?.topSupplier)}
-        ${dashInsight("🧾", d.insights?.acct13701Msg)}
-        ${dashInsight("📦", d.insights?.capexVsOpex)}
-        ${dashInsight("🌴", d.insights?.holidayMsg)}
-        ${dashInsight("⚡", d.insights?.extraMsg)}
+        ${dashInsight(d.insights?.utilisation)}
+        ${dashInsight(d.insights?.projectSplit)}
+        ${dashInsight(d.insights?.topProject)}
+        ${dashInsight(d.insights?.topSupport)}
+        ${dashInsight(d.insights?.topSupplier)}
+        ${dashInsight(d.insights?.acct13701Msg)}
+        ${dashInsight(d.insights?.capexVsOpex)}
+        ${dashInsight(d.insights?.holidayMsg)}
+        ${dashInsight(d.insights?.extraMsg)}
       </div>
     </section>
 
     <!-- DONUT -->
     <section class="dash-chart-card dash-donut-section">
-      <h3>How Time Is Spent <span style="font-size:11px;font-weight:700;color:var(--muted);margin-left:8px;">Click a segment to drill down →</span></h3>
-      <p class="dash-sub">Inner ring: project vs support. Outer ring: individual projects and departments.</p>
+      <h3>How time is spent <span style="font-size:11px;font-weight:700;color:var(--muted);margin-left:8px;">Click a segment to drill down →</span></h3>
+      <p class="dash-sub">Outer ring: type of work. Inner ring: the projects and departments.</p>
       <div class="dash-donut-wrap">
         <div style="width:280px;height:280px;flex-shrink:0;position:relative;">
           <canvas id="dashDonut"></canvas>
           <div style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);text-align:center;pointer-events:none;">
-            <div style="font-size:22px;font-weight:900;color:#0f172a;">${dashNum(d.totalWorked)}h</div>
-            <div style="font-size:12px;color:#64748b;">worked</div>
+            <div style="font-size:22px;font-weight:700;color:var(--text);">${dashNum(d.totalWorked)}h</div>
+            <div style="font-size:12px;color:var(--muted);">worked</div>
           </div>
         </div>
         <div class="dash-donut-legend">
-          <div class="dash-legend-section">Inner ring</div>
+          <div class="dash-legend-section">Type of work</div>
           <div class="dash-legend-row">
-            <span class="dash-legend-dot" style="background:#2563eb;"></span>
+            <span class="dash-legend-dot" style="background:${DP.type.project};"></span>
             <span class="dash-legend-label">Project work</span>
             <span class="dash-legend-pct">${d.totalWorked>0?dashNum((d.projectHours/d.totalWorked)*100):"0.0"}%</span>
             <span class="dash-legend-val">${dashNum(d.projectHours)}h</span>
           </div>
           <div class="dash-legend-row">
-            <span class="dash-legend-dot" style="background:#16a34a;"></span>
+            <span class="dash-legend-dot" style="background:${DP.type.support};"></span>
             <span class="dash-legend-label">Department support</span>
             <span class="dash-legend-pct">${d.totalWorked>0?dashNum((d.supportHours/d.totalWorked)*100):"0.0"}%</span>
             <span class="dash-legend-val">${dashNum(d.supportHours)}h</span>
           </div>
           ${Number(d.trainingHours||0)>0?`<div class="dash-legend-row">
-            <span class="dash-legend-dot" style="background:#7c3aed;"></span>
+            <span class="dash-legend-dot" style="background:${DP.type.training};"></span>
             <span class="dash-legend-label">Training</span>
             <span class="dash-legend-pct">${d.totalWorked>0?dashNum((d.trainingHours/d.totalWorked)*100):"0.0"}%</span>
             <span class="dash-legend-val">${dashNum(d.trainingHours)}h</span>
           </div>`:""}
+          ${Number(d.adminHours||0)>0?`<div class="dash-legend-row">
+            <span class="dash-legend-dot" style="background:${DP.type.admin};"></span>
+            <span class="dash-legend-label">Admin</span>
+            <span class="dash-legend-pct">${d.totalWorked>0?dashNum((d.adminHours/d.totalWorked)*100):"0.0"}%</span>
+            <span class="dash-legend-val">${dashNum(d.adminHours)}h</span>
+          </div>`:""}
+          ${Number(d.reportingHours||0)>0?`<div class="dash-legend-row">
+            <span class="dash-legend-dot" style="background:${DP.type.reporting};"></span>
+            <span class="dash-legend-label">Reporting</span>
+            <span class="dash-legend-pct">${d.totalWorked>0?dashNum((d.reportingHours/d.totalWorked)*100):"0.0"}%</span>
+            <span class="dash-legend-val">${dashNum(d.reportingHours)}h</span>
+          </div>`:""}
           ${Number(d.otherHours||0)>0?`<div class="dash-legend-row">
-            <span class="dash-legend-dot" style="background:#64748b;"></span>
+            <span class="dash-legend-dot" style="background:${DP.type.other};"></span>
             <span class="dash-legend-label">Other</span>
             <span class="dash-legend-pct">${d.totalWorked>0?dashNum((d.otherHours/d.totalWorked)*100):"0.0"}%</span>
             <span class="dash-legend-val">${dashNum(d.otherHours)}h</span>
           </div>`:""}
           ${projLabels.length ? `<div class="dash-legend-section" style="margin-top:10px;">Projects</div>
-            ${projLabels.map((l,i)=>`<div class="dash-legend-row"><span class="dash-legend-dot" style="background:${DP.project[i%DP.project.length]};"></span><span class="dash-legend-label">${l}</span><span class="dash-legend-pct">${d.projectHours>0?dashNum((projData[i]/d.projectHours)*100):"0.0"}%</span><span class="dash-legend-val">${dashNum(projData[i])}h</span></div>`).join("")}` : ""}
+            ${projLabels.map((l,i)=>`<div class="dash-legend-row"><span class="dash-legend-dot" style="background:${dpColour(DP.project, i)};"></span><span class="dash-legend-label">${l}</span><span class="dash-legend-pct">${d.projectHours>0?dashNum((projData[i]/d.projectHours)*100):"0.0"}%</span><span class="dash-legend-val">${dashNum(projData[i])}h</span></div>`).join("")}` : ""}
           ${suppLabels.length ? `<div class="dash-legend-section" style="margin-top:10px;">Departments</div>
-            ${suppLabels.map((l,i)=>`<div class="dash-legend-row"><span class="dash-legend-dot" style="background:${DP.support[i%DP.support.length]};"></span><span class="dash-legend-label">${l}</span><span class="dash-legend-pct">${d.supportHours>0?dashNum((suppData[i]/d.supportHours)*100):"0.0"}%</span><span class="dash-legend-val">${dashNum(suppData[i])}h</span></div>`).join("")}` : ""}
+            ${suppLabels.map((l,i)=>`<div class="dash-legend-row"><span class="dash-legend-dot" style="background:${dpColour(DP.support, i)};"></span><span class="dash-legend-label">${l}</span><span class="dash-legend-pct">${d.supportHours>0?dashNum((suppData[i]/d.supportHours)*100):"0.0"}%</span><span class="dash-legend-val">${dashNum(suppData[i])}h</span></div>`).join("")}` : ""}
         </div>
       </div>
     </section>
@@ -963,12 +970,12 @@ function dashRender() {
     <!-- PROJECT + SUPPORT BARS -->
     <div class="dash-two-col">
       <section class="dash-chart-card">
-        <h3>Hours by Project</h3>
+        <h3>Hours by project</h3>
         <p class="dash-sub">Project work hours in period.</p>
         <div style="height:${Math.max(120,projLabels.length*36)}px;"><canvas id="dashProjectBars"></canvas></div>
       </section>
       <section class="dash-chart-card">
-        <h3>Hours by Department</h3>
+        <h3>Hours by department</h3>
         <p class="dash-sub">Department support hours in period.</p>
         <div style="height:${Math.max(120,suppLabels.length*36)}px;"><canvas id="dashSupportBars"></canvas></div>
       </section>
@@ -976,7 +983,7 @@ function dashRender() {
 
     <!-- COST TREND -->
     <section class="dash-chart-card">
-      <h3>Monthly Cost Trend</h3>
+      <h3>Monthly cost</h3>
       <p class="dash-sub">Total spend by month — bar + trend line.</p>
       <div style="height:200px;"><canvas id="dashCostTrend"></canvas></div>
     </section>
@@ -984,12 +991,12 @@ function dashRender() {
     <!-- SUPPLIER + ACCOUNT BARS -->
     <div class="dash-two-col">
       <section class="dash-chart-card">
-        <h3>Spend by Supplier <span style="font-size:11px;font-weight:700;color:var(--muted);margin-left:4px;">Click bar for details →</span></h3>
+        <h3>Spend by supplier <span style="font-size:11px;font-weight:700;color:var(--muted);margin-left:4px;">Click bar for details →</span></h3>
         <p class="dash-sub">Top 10 suppliers. Click a bar to see all transactions.</p>
         <div style="height:${Math.max(100,Math.min(10,supplierLabels.length)*42)}px;"><canvas id="dashSupplierBars"></canvas></div>
       </section>
       <section class="dash-chart-card">
-        <h3>Spend by Account Code <span style="font-size:11px;font-weight:700;color:var(--muted);margin-left:4px;">Click bar for details →</span></h3>
+        <h3>Spend by account code <span style="font-size:11px;font-weight:700;color:var(--muted);margin-left:4px;">Click bar for details →</span></h3>
         <p class="dash-sub">Top account codes. Click a bar to see all transactions.</p>
         <div style="height:${Math.max(100,Math.min(10,acctLabels.length)*42)}px;"><canvas id="dashAccountBars"></canvas></div>
       </section>
@@ -998,7 +1005,7 @@ function dashRender() {
     <!-- HOLIDAYS COLLAPSIBLE -->
     <details class="dash-chart-card" ${holidays.length?"open":""}>
       <summary class="dash-details-summary">
-        <span>Holiday Bookings <span class="dash-detail-count">${holidays.length}</span></span>
+        <span>Holiday bookings <span class="dash-detail-count">${holidays.length}</span></span>
         <span class="dash-details-arrow">▾</span>
       </summary>
       ${holidays.length ? `
@@ -1013,8 +1020,8 @@ function dashRender() {
     <!-- EXTRA HOURS COLLAPSIBLE -->
     <details class="dash-chart-card">
       <summary class="dash-details-summary">
-        <span>Extra Hours Ledger
-          <span class="dash-detail-count" style="background:${(d.extraHoursBalance||0)>=0?"#dcfce7":"#fee2e2"};color:${(d.extraHoursBalance||0)>=0?"#166534":"#991b1b"};">
+        <span>Extra hours ledger
+          <span class="dash-detail-count" style="background:${(d.extraHoursBalance||0)>=0?"#e3f8f3":"#ffeff0"};color:${(d.extraHoursBalance||0)>=0?"#0c6a51":"#ad2430"};">
             Balance: ${dashNum(d.extraHoursBalance||0,2)}h
           </span>
         </span>
@@ -1032,7 +1039,7 @@ function dashRender() {
     <!-- PER PERSON TABLE -->
     ${isAllDept && (d.perPerson||[]).length ? `
     <section class="dash-chart-card">
-      <h3>Hours per Person</h3>
+      <h3>Hours per person</h3>
       <div style="overflow-x:auto;">
         <table class="ledger-table">
           <thead><tr><th>Name</th><th>Total</th><th>Project</th><th>Support</th><th>Project %</th></tr></thead>
@@ -1056,15 +1063,15 @@ function dashRender() {
 
     dashBuildDonut(d);
 
-    dashBuildHBar("dashProjectBars", projLabels, projData, projColours, "h", null);
-    dashBuildHBar("dashSupportBars", suppLabels, suppData, suppColours, "h", null);
+    dashBuildHBar("dashProjectBars", projLabels, projData, DP.project[0], "h", null);
+    dashBuildHBar("dashSupportBars", suppLabels, suppData, DP.type.support, "h", null);
 
     dashBuildCostLine("dashCostTrend", ctA, ctL);
 
-    dashBuildHBar("dashSupplierBars", supplierLabels, supplierData, supplierColours, "£",
+    dashBuildHBar("dashSupplierBars", supplierLabels, supplierData, "#6b5bc7", "£",
       label => dashSupplierPanel(label));
 
-    dashBuildHBar("dashAccountBars", acctLabels, acctData, acctColours, "£",
+    dashBuildHBar("dashAccountBars", acctLabels, acctData, "#6b5bc7", "£",
       label => dashAccountPanel(label));
   });
 
@@ -1132,7 +1139,7 @@ async function dashLoadAndRender() {
   dashState.to   = range.to;
 
   document.getElementById("dashboardContent").innerHTML =
-    `<div style="padding:48px;text-align:center;color:var(--muted);font-weight:800;">Loading dashboard…</div>`;
+    `<div style="padding:48px;text-align:center;color:var(--muted);font-weight:600;">Loading dashboard…</div>`;
 
   try {
     if (dashCanViewAll() && !dashState.usersLoaded) {

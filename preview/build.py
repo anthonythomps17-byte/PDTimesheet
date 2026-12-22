@@ -1,4 +1,4 @@
-"""Builds the offline preview: the real pages in Frontend_V2, with mock-api.js in place of the server,
+"""Builds the offline preview: the real pages in Frontend_V2, with mock-api.js (and mock-pages.js) in place of the server,
 as one HTML file that opens in any browser.
 
     python preview/build.py                       writes preview/pd-preview.html
@@ -32,9 +32,11 @@ first = [True]
 
 
 def inline(m):
-    mock = script(read(HERE / "mock-api.js")) + "\n" if first[0] else ""
+    # Some pages fetch these two libraries when first opened; nothing can be fetched here, so they go in at the start
+    before = [HERE / "mock-pages.js", HERE / "mock-api.js", SRC / "chart.umd.min.js",
+              SRC / "vendor/vis-timeline-7.7.3/vis-timeline-graph2d.min.js"] if first[0] else []
     first[0] = False
-    return mock + script(read(SRC / m[1]))
+    return "\n".join(script(read(f)) for f in [*before, SRC / m[1]])
 
 
 html = re.sub(r'<script src="([^"?]+)[^"]*"></script>', inline, html)

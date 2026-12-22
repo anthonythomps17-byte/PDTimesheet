@@ -14,11 +14,11 @@ const etDay = s => s ? new Date(s.slice(0, 10) + "T12:00:00").toLocaleDateString
 async function projLoadEstimateTab(content, projectId, onChange) {
   etState.projectId = Number(projectId);
   etState.onChange = onChange || null;
-  content.innerHTML = `<div style="padding:24px;text-align:center;color:#64748b;">Loading…</div>`;
+  content.innerHTML = `<div style="padding:24px;text-align:center;color:var(--muted);">Loading…</div>`;
   try {
     etState.view = await apiRequest(`/api/projects/${projectId}/estimate`);
   } catch (err) {
-    content.innerHTML = `<p style="color:#dc2626;">Couldn't load the estimate: ${etEsc(err.message)}</p>`;
+    content.innerHTML = `<p style="color:var(--red);">Couldn't load the estimate: ${etEsc(err.message)}</p>`;
     return;
   }
   etRender(content);
@@ -122,7 +122,7 @@ function etRender(content) {
     </div>`}
     <div style="overflow-x:auto;"><table class="ledger-table et-table">
       <thead><tr><th>Person</th><th class="et-num">Planned</th><th class="et-num">Booked</th><th class="et-num">Still needs</th><th class="et-num">A week</th><th>Now</th></tr></thead>
-      <tbody>${rows || `<tr><td colspan="6" style="color:#94a3b8;">No one is on this project yet.</td></tr>`}</tbody>
+      <tbody>${rows || `<tr><td colspan="6" style="color:var(--slate);">No one is on this project yet.</td></tr>`}</tbody>
     </table></div>
     <p class="et-help">More than ${etH(max)} a week for one person on one project is flagged as a risk on the Team Overview.</p>
     ${ro ? `<p class="et-help">Only managers, admins or this project's manager can set the estimate.</p>` : `<div class="et-save">

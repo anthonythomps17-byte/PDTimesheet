@@ -36,7 +36,7 @@
 .ledger-table th,
 .ledger-table td {
   padding: 8px 9px;
-  border-bottom: 1px solid #e2e8f0;
+  border-bottom: 1px solid var(--line);
   font-size: 12px;
   text-align: left;
 }
@@ -52,8 +52,7 @@
 .cost-summary-tile {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-left: 6px solid var(--blue);
-  border-radius: 18px;
+  border-radius: var(--radius);
   padding: 14px;
   box-shadow: var(--shadow);
 }
@@ -62,7 +61,7 @@
   display: block;
   color: var(--muted);
   font-size: 11px;
-  font-weight: 900;
+  font-weight: 700;
   text-transform: uppercase;
 }
 
@@ -109,7 +108,7 @@
   gap: 6px;
   color: var(--muted);
   font-size: 12px;
-  font-weight: 900;
+  font-weight: 700;
 }
 
 .cost-form-grid .wide,
@@ -159,11 +158,11 @@
   padding: 9px 12px;
   cursor: pointer;
   font-size: 13px;
-  border-bottom: 1px solid #f1f5f9;
+  border-bottom: 1px solid var(--surface-soft);
 }
 
 .cost-typeahead-item:last-child { border-bottom: none; }
-.cost-typeahead-item:hover { background: #eff6ff; }
+.cost-typeahead-item:hover { background: var(--brand-soft); }
 .cost-typeahead-item strong { color: var(--blue); }
 
 /* ── Responsive ──────────────────────────────────────────────────────────── */
@@ -191,7 +190,7 @@
   background: none;
   color: inherit;
   font: inherit;
-  font-weight: 900;
+  font-weight: 700;
   white-space: nowrap;
   cursor: pointer;
 }
@@ -203,7 +202,7 @@
 .cost-ledger-count {
   color: var(--muted);
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 600;
 }
 
 .cost-filter-actions {

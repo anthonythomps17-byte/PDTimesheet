@@ -34,8 +34,8 @@ function mePct(a,b)    { return b>0 ? Math.min((a/b)*100,100).toFixed(1) : "0.0"
 
 function meBar(pct, col) {
   const w = Math.min(Number(pct)||0, 100);
-  return `<div style="height:6px;background:#f1f5f9;border-radius:999px;overflow:hidden;margin-top:4px;">
-    <div style="height:100%;width:${w}%;background:${col||"#1d6fa4"};border-radius:999px;transition:width .5s;"></div>
+  return `<div style="height:6px;background:var(--surface-soft);border-radius:999px;overflow:hidden;margin-top:4px;">
+    <div style="height:100%;width:${w}%;background:${col||"#0a7b8e"};border-radius:999px;transition:width .5s;"></div>
   </div>`;
 }
 
@@ -57,11 +57,14 @@ function meWorkingDays(start, end, bankHolidays = []) {
 
 // ── My Priorities ─────────────────────────────────────────────────────────────
 
+// Work types: the same colours here and on the Dashboard
+const ME_TYPE = { Project: "#0f94a8", Support: "#d98a00", Training: "#6b5bc7", Admin: "#5b8f1f", Reporting: "#c8457f", Other: "#8fa1b5" };
+
 // Same labels/colours as the project risk badges below
 const ME_RAG = {
-  Green: { label: "On track",       col: "#2a9d8f" },
-  Amber: { label: "Potential risk", col: "#e67e22" },
-  Red:   { label: "At risk",        col: "#c0392b" }
+  Green: { label: "On track",       col: "#15916f" },
+  Amber: { label: "Potential risk", col: "#f0a51f", text: "#8a5a00" },
+  Red:   { label: "At risk",        col: "#d63a47" }
 };
 
 function meEsc(v) {
@@ -110,7 +113,7 @@ async function meFetchPriorities() {
 }
 
 function mePrioUpdateRow(u) {
-  const rag = ME_RAG[u.ragStatus] || { label: u.ragStatus, col: "#94a3b8" };
+  const rag = ME_RAG[u.ragStatus] || { label: u.ragStatus, col: "#8fa1b5" };
   return `<div class="me-prio-update">
     <span class="me-prio-dot" style="background:${rag.col};" title="${meEsc(rag.label)}"></span>
     <div><span class="me-prio-when">${meShortDate(u.createdAt)}</span>${meEsc(u.updateText).replace(/\n/g,"<br>")}</div>
@@ -167,9 +170,9 @@ function mePrioCard(p) {
 
   const tags = [
     p.monthYear !== meState.prioMonth ? `<span class="me-prio-tag">From ${meMonthLabel(p.monthYear, "short")}</span>` : "",
-    isClosed ? pill(`✓ Closed ${meShortDate(p.closedAt)}`, "#16a34a")
-      : rag  ? pill(rag.label, rag.col)
-             : pill("No update yet", "#94a3b8")
+    isClosed ? pill(`✓ Closed ${meShortDate(p.closedAt)}`, "#15916f")
+      : rag  ? pill(rag.label, rag.text || rag.col)
+             : pill("No update yet", "#8fa1b5")
   ].join("");
 
   const actions = isClosed
@@ -179,7 +182,7 @@ function mePrioCard(p) {
        <button type="button" class="me-prio-act" data-prio-act="edit" data-id="${id}" title="Rename">✎</button>`;
 
   const earlier = updates.length - 1;
-  return `<div class="me-prio-card${isClosed ? " closed" : ""}" style="--c:${isClosed ? "#cbd5e1" : rag?.col || "#cbd5e1"};">
+  return `<div class="me-prio-card${isClosed ? " closed" : ""}" style="--c:${isClosed ? "#c9d7e5" : rag?.col || "#c9d7e5"};">
     <div class="me-prio-row">
       <div class="me-prio-main">
         ${form === "edit" ? mePrioForm("edit", p) : `<div class="me-prio-name">${meEsc(p.title)}</div>`}
@@ -190,7 +193,7 @@ function mePrioCard(p) {
         <button type="button" class="me-prio-act danger" data-prio-act="delete" data-id="${id}" title="Delete">✕</button>
       </div>
     </div>
-    ${isClosed && p.closingNote ? `<div class="me-prio-update"><span class="me-prio-dot" style="background:#16a34a;"></span>
+    ${isClosed && p.closingNote ? `<div class="me-prio-update"><span class="me-prio-dot" style="background:var(--green);"></span>
       <div><span class="me-prio-when">Outcome</span>${meEsc(p.closingNote).replace(/\n/g,"<br>")}</div></div>` : ""}
     ${(expanded ? updates : updates.slice(0, 1)).map(mePrioUpdateRow).join("")}
     ${earlier > 0 ? `<button type="button" class="me-prio-link" data-prio-act="history" data-id="${id}">
@@ -217,7 +220,7 @@ function meRenderPriorities() {
   box.innerHTML = `
     <div class="me-prio-head">
       <div>
-        <div class="me-prio-title">🎯 My Priorities</div>
+        <div class="me-prio-title">My priorities</div>
         <div class="me-prio-sub">${open.length} open · ${closed.length} closed</div>
       </div>
       <div class="me-prio-month">
@@ -334,7 +337,7 @@ function meBindPriorities(box) {
 async function meLoad() {
   const host = document.getElementById("meContent");
   host.classList.remove("placeholder-panel");
-  host.innerHTML = `<div style="padding:48px;text-align:center;color:#94a3b8;font-weight:800;">
+  host.innerHTML = `<div style="padding:48px;text-align:center;color:var(--slate);font-weight:600;">
     <div style="font-size:28px;margin-bottom:8px;">⏳</div>Loading…</div>`;
 
   const uid      = meUserId();
@@ -444,88 +447,61 @@ async function meLoad() {
     );
 
     const PCFG = {
-      WFH:      {label:"Working from home",emoji:"🏠",col:"#2563eb"},
-      Business: {label:"Away on business", emoji:"✈️",col:"#f59e0b"},
-      Sick:     {label:"Sick",             emoji:"🤒",col:"#dc2626"},
-      Training: {label:"Training",         emoji:"📚",col:"#7c3aed"},
-      OnSite:   {label:"On site",          emoji:"🔧",col:"#0891b2"}
+      WFH:      {label:"Working from home",emoji:"🏠",col:"#0a7b8e"},
+      Business: {label:"Away on business", emoji:"✈️",col:"#8a5a00"},
+      Sick:     {label:"Sick",             emoji:"🤒",col:"#d63a47"},
+      Training: {label:"Training",         emoji:"📚",col:"#6b5bc7"},
+      OnSite:   {label:"On site",          emoji:"🔧",col:"#0a7b8e"}
     };
 
-    const riskCol = r => r==="Red"?"#c0392b":r==="Amber"?"#e67e22":"#2a9d8f";
-    const riskLbl = r => r==="Red"?"At risk":r==="Amber"?"Potential risk":"On track";
+    const riskCol = r => r==="red"?"#d63a47":r==="amber"?"#8a5a00":"#0f7257";
+    const riskLbl = r => r==="red"?"At risk":r==="amber"?"Potential risk":"On track";
 
     // ── HTML ──────────────────────────────────────────────────────────────────
-    host.innerHTML = `<div style="padding:0 2px;">
+    const split = [["Projects", projHrs, ME_TYPE.Project], ["Support", suppHrs, ME_TYPE.Support], ["Training", trainHrs, ME_TYPE.Training],
+      ["Admin", adminHrs, ME_TYPE.Admin], ["Reporting", reportHrs, ME_TYPE.Reporting], ["Other", otherHrs, ME_TYPE.Other]].filter(x => x[1] > 0);
+    host.innerHTML = `<div class="me-page">
 
       <!-- Welcome banner -->
-      <div style="
-        background:linear-gradient(135deg,#1e3a5f 0%,#1d6fa4 50%,#2a9d8f 100%);
-        border-radius:20px;padding:22px 28px;margin-bottom:20px;color:#fff;
-        position:relative;overflow:hidden;box-shadow:0 6px 24px rgba(30,58,95,0.22);">
-        <div style="position:absolute;top:-50px;right:-30px;width:160px;height:160px;background:rgba(255,255,255,0.04);border-radius:50%;"></div>
-        <div style="position:absolute;bottom:-40px;right:100px;width:100px;height:100px;background:rgba(255,255,255,0.03);border-radius:50%;"></div>
-        <div style="position:relative;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
-          <div>
-            <div style="font-size:11px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;opacity:.65;margin-bottom:4px;">My Dashboard</div>
-            <div style="font-size:22px;font-weight:900;letter-spacing:-0.02em;">Hello, ${name.split(" ")[0]} 👋</div>
-            <div style="font-size:12px;opacity:.75;font-weight:600;margin-top:2px;">${new Date().toLocaleDateString("en-GB",{weekday:"long",day:"numeric",month:"long",year:"numeric"})}</div>
-          </div>
-          <div style="display:flex;gap:10px;flex-wrap:wrap;">
-            <div style="background:rgba(255,255,255,0.12);border-radius:14px;padding:10px 16px;text-align:center;min-width:80px;">
-              <div style="font-size:20px;font-weight:900;">${meNum(weekHours)}h</div>
-              <div style="font-size:10px;opacity:.75;font-weight:700;text-transform:uppercase;letter-spacing:.05em;">This week</div>
-            </div>
-            <div style="background:rgba(255,255,255,0.12);border-radius:14px;padding:10px 16px;text-align:center;min-width:80px;">
-              <div style="font-size:20px;font-weight:900;">${daysRemaining}d</div>
-              <div style="font-size:10px;opacity:.75;font-weight:700;text-transform:uppercase;letter-spacing:.05em;">Leave left</div>
-            </div>
-            <div style="background:rgba(255,255,255,0.12);border-radius:14px;padding:10px 16px;text-align:center;min-width:80px;">
-              <div style="font-size:20px;font-weight:900;">${meNum(extraBal,1)}h</div>
-              <div style="font-size:10px;opacity:.75;font-weight:700;text-transform:uppercase;letter-spacing:.05em;">Extra hrs</div>
-            </div>
-          </div>
+      <section class="me-hello">
+        <div>
+          <strong>Hello, ${name.split(" ")[0]}</strong>
+          <span>${new Date().toLocaleDateString("en-GB",{weekday:"long",day:"numeric",month:"long",year:"numeric"})}</span>
         </div>
-      </div>
+        <dl>
+          <div><dt>This week</dt><dd>${meNum(weekHours)}h</dd></div>
+          <div><dt>Leave left</dt><dd>${daysRemaining}d</dd></div>
+          <div><dt>Extra hours</dt><dd>${meNum(extraBal,1)}h</dd></div>
+        </dl>
+      </section>
 
       <!-- My Priorities (full width, rendered by meRenderPriorities) -->
       <div id="mePriorities" class="me-prio"></div>
 
       <!-- Two-column main layout -->
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px;">
+      <div class="me-cols">
 
         <!-- LEFT: Timesheet -->
-        <div style="background:#fff;border:1px solid #e2e8f0;border-radius:18px;padding:18px;box-shadow:0 2px 8px rgba(15,23,42,0.05);">
+        <div class="me-card">
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
             <div>
-              <div style="font-size:14px;font-weight:900;color:#0f172a;">⏱ This Week</div>
-              <div style="font-size:11px;color:#94a3b8;margin-top:1px;">w/c ${meUkDate(wkStart)}</div>
+              <div class="me-h">This week</div>
+              <div style="font-size:11px;color:var(--slate);margin-top:1px;">w/c ${meUkDate(wkStart)}</div>
             </div>
             <span style="
-              font-size:11px;font-weight:800;border-radius:999px;padding:3px 10px;
-              background:${submitted?"#f0fdf4":"#fffbeb"};
-              color:${submitted?"#166534":"#92400e"};
-              border:1px solid ${submitted?"#bbf7d0":"#fde68a"};">
+              font-size:11px;font-weight:600;border-radius:999px;padding:3px 10px;
+              background:${submitted?"#e3f8f3":"#fff6de"};
+              color:${submitted?"#0c6a51":"#8a5a00"};
+              border:1px solid ${submitted?"#b4e6d8":"#f7dc95"};">
               ${submitted?"✓ Submitted":"⚠ Not submitted"}
             </span>
           </div>
 
           <!-- Hours split bar -->
-          <div style="display:flex;height:10px;border-radius:999px;overflow:hidden;margin-bottom:10px;background:#f1f5f9;">
-            ${projHrs  > 0 ? `<div style="flex:${projHrs};background:linear-gradient(90deg,#1e3a5f,#1d6fa4);border-radius:999px 0 0 999px;" title="Project: ${meNum(projHrs)}h"></div>` : ""}
-            ${suppHrs  > 0 ? `<div style="flex:${suppHrs};background:linear-gradient(90deg,#2a9d8f,#48cae4);" title="Support: ${meNum(suppHrs)}h"></div>` : ""}
-            ${trainHrs > 0 ? `<div style="flex:${trainHrs};background:linear-gradient(90deg,#7c3aed,#a78bfa);" title="Training: ${meNum(trainHrs)}h"></div>` : ""}
-            ${adminHrs > 0 ? `<div style="flex:${adminHrs};background:linear-gradient(90deg,#0891b2,#22d3ee);" title="Admin: ${meNum(adminHrs)}h"></div>` : ""}
-            ${reportHrs > 0 ? `<div style="flex:${reportHrs};background:linear-gradient(90deg,#d97706,#fbbf24);" title="Reporting: ${meNum(reportHrs)}h"></div>` : ""}
-            ${otherHrs > 0 ? `<div style="flex:${otherHrs};background:linear-gradient(90deg,#64748b,#94a3b8);" title="Other: ${meNum(otherHrs)}h"></div>` : ""}
-          </div>
-          <div style="display:flex;justify-content:space-between;font-size:11px;color:#64748b;margin-bottom:12px;flex-wrap:wrap;gap:4px;">
-            <span>🔵 Projects <b>${meNum(projHrs)}h</b></span>
-            <span style="font-weight:900;color:#0f172a;">${meNum(weekHours)}h / ${meNum(allocated)}h</span>
-            <span>🟢 Support <b>${meNum(suppHrs)}h</b></span>
-            ${trainHrs > 0 ? `<span>🟣 Training <b>${meNum(trainHrs)}h</b></span>` : ""}
-            ${adminHrs > 0 ? `<span>🔷 Admin <b>${meNum(adminHrs)}h</b></span>` : ""}
-            ${reportHrs > 0 ? `<span>🟠 Reporting <b>${meNum(reportHrs)}h</b></span>` : ""}
-            ${otherHrs > 0 ? `<span>⚪ Other <b>${meNum(otherHrs)}h</b></span>` : ""}
+          <div class="me-split">${split.map(([l, h, c]) => `<div style="flex:${h};background:${c};" title="${l}: ${meNum(h)}h"></div>`).join("")}</div>
+          <div class="me-key">
+            ${split.map(([l, h, c]) => `<span><i style="background:${c};"></i>${l} <b>${meNum(h)}h</b></span>`).join("")}
+            <span class="me-key-total"><b>${meNum(weekHours)}h</b> of ${meNum(allocated)}h</span>
           </div>
 
           <!-- Entries table -->
@@ -536,66 +512,60 @@ async function meLoad() {
               <tbody>${entries.map(e => {
                 const wt  = e.workType||e.WorkType||"";
                 const hrs = Number(e.hours||e.Hours||0);
-                const col = wt==="Project"?"#1d6fa4":wt==="Training"?"#7c3aed":wt==="Admin"?"#0891b2":wt==="Reporting"?"#d97706":wt==="Other"?"#64748b":"#2a9d8f";
+                const col = ME_TYPE[wt] || ME_TYPE.Support;
                 const lbl = wt==="Project"?"Proj":wt==="Training"?"Train":wt==="Admin"?"Admin":wt==="Reporting"?"Report":wt==="Other"?"Other":"Supp";
                 return `<tr>
                   <td>${meUkDate((e.entryDate||e.EntryDate||"").split("T")[0])}</td>
-                  <td><span style="background:${col}14;color:${col};border-radius:6px;padding:1px 6px;font-size:10px;font-weight:900;">${lbl}</span></td>
-                  <td style="font-weight:900;">${meNum(hrs)}h</td>
-                  <td style="color:#94a3b8;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${e.notes||e.Notes||""}</td>
+                  <td><span style="background:${col}1f;color:var(--text);border-radius:6px;padding:2px 7px;font-size:11px;font-weight:600;">${lbl}</span></td>
+                  <td style="font-weight:700;">${meNum(hrs)}h</td>
+                  <td style="color:var(--slate);max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${e.notes||e.Notes||""}</td>
                 </tr>`;
               }).join("")}</tbody>
             </table>
-          </div>` : `<div style="text-align:center;padding:20px;color:#94a3b8;font-size:13px;">No entries logged yet this week.</div>`}
+          </div>` : `<div style="text-align:center;padding:20px;color:var(--slate);font-size:13px;">No entries logged yet this week.</div>`}
         </div>
 
         <!-- RIGHT: Leave + Extra hours -->
-        <div style="display:flex;flex-direction:column;gap:14px;">
+        <div class="me-stack">
 
           <!-- Upcoming leave -->
-          <div style="background:#fff;border:1px solid #e2e8f0;border-radius:18px;padding:18px;box-shadow:0 2px 8px rgba(15,23,42,0.05);flex:1;">
+          <div class="me-card" style="flex:1;">
             <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;flex-wrap:wrap;gap:6px;">
-              <div style="font-size:14px;font-weight:900;color:#0f172a;">🌴 Leave</div>
-              <div style="font-size:11px;color:#64748b;text-align:right;">
-                <span style="font-weight:900;color:#0f172a;">${daysRemaining}d</span> remaining of ${ANNUAL_ALLOWANCE}d
-                <span style="color:#94a3b8;margin-left:4px;">(${daysTaken}d taken)</span>
+              <div class="me-h">Leave</div>
+              <div style="font-size:11px;color:var(--muted);text-align:right;">
+                <span style="font-weight:700;color:var(--text);">${daysRemaining}d</span> remaining of ${ANNUAL_ALLOWANCE}d
+                <span style="color:var(--slate);margin-left:4px;">(${daysTaken}d taken)</span>
               </div>
             </div>
-            ${meBar(mePct(daysTaken, ANNUAL_ALLOWANCE), Number(mePct(daysTaken, ANNUAL_ALLOWANCE))>=90?"#c0392b":"#1d6fa4")}
+            ${meBar(mePct(daysTaken, ANNUAL_ALLOWANCE), Number(mePct(daysTaken, ANNUAL_ALLOWANCE))>=90?"#d63a47":"#0a7b8e")}
             <div style="margin-bottom:10px;"></div>
             ${upcoming.length ? upcoming.slice(0,4).map(h => {
               const s   = meUkDate((h.startDate||h.StartDate||"").split("T")[0]);
               const e   = meUkDate((h.endDate  ||h.EndDate  ||"").split("T")[0]);
               const ext = h.usesExtraHoursWorked||h.UsesExtraHoursWorked;
-              const col = ext?"#7c3aed":"#2a9d8f";
+              const col = ext?"#6b5bc7":"#15916f";
               const sd  = (h.startDate||h.StartDate||"").split("T")[0];
               const ed  = (h.endDate  ||h.EndDate  ||"").split("T")[0];
               const days= (h.isHalfDay||h.IsHalfDay)?0.5:meWorkingDays(sd,ed,bankDates);
-              return `<div style="display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid #f8fafc;">
+              return `<div style="display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid var(--surface-soft);">
                 <div style="width:32px;height:32px;border-radius:10px;background:${col}14;display:flex;align-items:center;justify-content:center;font-size:14px;flex-shrink:0;">🌴</div>
                 <div style="flex:1;">
-                  <div style="font-size:12px;font-weight:800;color:#0f172a;">${s}${s!==e?` → ${e}`:""}</div>
-                  <div style="font-size:11px;color:#94a3b8;">${ext?"Extra hrs":"Annual"} · ${days}d${h.isHalfDay||h.IsHalfDay?" (half)":""}</div>
+                  <div style="font-size:12px;font-weight:600;color:var(--text);">${s}${s!==e?` → ${e}`:""}</div>
+                  <div style="font-size:11px;color:var(--slate);">${ext?"Extra hrs":"Annual"} · ${days}d${h.isHalfDay||h.IsHalfDay?" (half)":""}</div>
                 </div>
               </div>`;
-            }).join("") : `<div style="text-align:center;padding:16px;color:#94a3b8;font-size:12px;">No upcoming leave booked.</div>`}
+            }).join("") : `<div style="text-align:center;padding:16px;color:var(--slate);font-size:12px;">No upcoming leave booked.</div>`}
           </div>
 
           <!-- Extra hours balance -->
-          <div style="background:#fff;border:1px solid #e2e8f0;border-radius:18px;padding:18px;box-shadow:0 2px 8px rgba(15,23,42,0.05);">
-            <div style="font-size:14px;font-weight:900;color:#0f172a;margin-bottom:12px;">⚡ Extra Hours</div>
+          <div class="me-card">
+            <div class="me-h" style="margin-bottom:12px;">Extra hours</div>
             <div style="display:flex;align-items:center;gap:14px;margin-bottom:12px;">
-              <div style="
-                width:60px;height:60px;border-radius:50%;flex-shrink:0;
-                background:${extraBal>=0?"linear-gradient(135deg,#1e3a5f,#2a9d8f)":"linear-gradient(135deg,#c0392b,#e74c3c)"};
-                display:flex;flex-direction:column;align-items:center;justify-content:center;
-                box-shadow:0 4px 12px rgba(0,0,0,0.15);">
-                <span style="font-size:14px;font-weight:900;color:#fff;">${meNum(extraBal,1)}h</span>
-              </div>
-              <div style="font-size:12px;color:#64748b;">
+              <div style="font-size:28px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums;color:${extraBal>=0?"var(--text)":"var(--red-dark)"};">${meNum(extraBal,1)}h</div>
+              <div style="font-size:12px;color:var(--muted);">
                 <div>Accrued: <b>${meNum(accrued.reduce((s,e)=>s+Number(e.hours||e.Hours||0),0),2)}h</b></div>
                 <div>Taken: <b>${meNum(Math.abs(holTaken.reduce((s,e)=>s+Number(e.hours||e.Hours||0),0)),2)}h</b></div>
-                <div style="margin-top:4px;color:${extraBal>=0?"#2a9d8f":"#c0392b"};font-weight:800;">${extraBal>=0?"In credit":"In deficit"}</div>
+                <div style="margin-top:4px;color:${extraBal>=0?"#15916f":"#d63a47"};font-weight:600;">${extraBal>=0?"In credit":"In deficit"}</div>
               </div>
             </div>
           </div>
@@ -604,8 +574,8 @@ async function meLoad() {
 
       <!-- My Projects (full width) -->
       ${myProjects.length ? `
-      <div style="background:#fff;border:1px solid #e2e8f0;border-radius:18px;padding:18px;box-shadow:0 2px 8px rgba(15,23,42,0.05);margin-bottom:16px;">
-        <div style="font-size:14px;font-weight:900;color:#0f172a;margin-bottom:14px;">📊 My Projects</div>
+      <div class="me-card">
+        <div class="me-h" style="margin-bottom:14px;">My projects</div>
         <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px;">
           ${myProjects.map(p => {
             const bH = Number(p.budgetHours||p.BudgetHours||0);
@@ -613,73 +583,73 @@ async function meLoad() {
             const bC = Number(p.budgetCost ||p.BudgetCost ||0);
             const aC = Number(p.actualCost ||p.ActualCost ||0);
             const hp = mePct(aH,bH); const cp = mePct(aC,bC);
-            const r  = p.riskLevel||p.RiskLevel||p.riskColour||p.RiskColour||"";
+            const r  = String(p.riskColour||p.RiskColour||p.riskLevel||p.RiskLevel||"").toLowerCase();
             const rc = riskCol(r); const rl = riskLbl(r);
             const nm = p.projectName||p.ProjectName||"";
             const cd = p.projectCode||p.ProjectCode||"";
             const ed = (p.targetEndDate||p.TargetEndDate||"").split("T")[0];
-            return `<div style="border:1px solid #e2e8f0;border-top:3px solid ${rc};border-radius:14px;padding:14px;background:#fafbfc;">
+            return `<div style="border:1px solid var(--line);border-radius:var(--radius-sm);padding:14px;">
               <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:10px;gap:6px;">
                 <div>
-                  <div style="font-size:10px;color:#94a3b8;font-weight:800;text-transform:uppercase;letter-spacing:.05em;">${cd}</div>
-                  <div style="font-size:13px;font-weight:900;color:#0f172a;">${nm}</div>
+                  <div style="font-size:10px;color:var(--slate);font-weight:600;text-transform:uppercase;letter-spacing:.05em;">${cd}</div>
+                  <div style="font-size:13px;font-weight:700;color:var(--text);">${nm}</div>
                 </div>
-                <span style="background:${rc}14;color:${rc};border:1px solid ${rc}33;border-radius:999px;padding:2px 8px;font-size:10px;font-weight:900;white-space:nowrap;">${rl}</span>
+                <span style="background:${rc}14;color:${rc};border:1px solid ${rc}33;border-radius:999px;padding:2px 8px;font-size:10px;font-weight:700;white-space:nowrap;">${rl}</span>
               </div>
               <div style="margin-bottom:6px;">
-                <div style="display:flex;justify-content:space-between;font-size:11px;color:#94a3b8;margin-bottom:2px;">
-                  <span>Hours</span><span style="font-weight:800;color:#0f172a;">${meNum(aH)}h / ${meNum(bH)}h</span>
+                <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--slate);margin-bottom:2px;">
+                  <span>Hours</span><span style="font-weight:600;color:var(--text);">${meNum(aH)}h / ${meNum(bH)}h</span>
                 </div>
-                ${meBar(hp, Number(hp)>=90?"#c0392b":Number(hp)>=70?"#e67e22":"#1d6fa4")}
+                ${meBar(hp, Number(hp)>=90?"#d63a47":Number(hp)>=70?"#f0a51f":"#0a7b8e")}
               </div>
               <div>
-                <div style="display:flex;justify-content:space-between;font-size:11px;color:#94a3b8;margin-bottom:2px;">
-                  <span>Cost</span><span style="font-weight:800;color:#0f172a;">${meMoney(aC)} / ${meMoney(bC)}</span>
+                <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--slate);margin-bottom:2px;">
+                  <span>Cost</span><span style="font-weight:600;color:var(--text);">${meMoney(aC)} / ${meMoney(bC)}</span>
                 </div>
-                ${meBar(cp, Number(cp)>=90?"#c0392b":Number(cp)>=70?"#e67e22":"#2a9d8f")}
+                ${meBar(cp, Number(cp)>=90?"#d63a47":Number(cp)>=70?"#f0a51f":"#15916f")}
               </div>
-              ${ed?`<div style="font-size:11px;color:#94a3b8;margin-top:8px;">📅 ${meUkDate(ed)}</div>`:""}
+              ${ed?`<div style="font-size:11px;color:var(--slate);margin-top:8px;">Ends ${meUkDate(ed)}</div>`:""}
             </div>`;
           }).join("")}
         </div>
       </div>` : ""}
 
       <!-- Bottom row: Presence + Team today -->
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:4px;">
+      <div class="me-cols">
 
         <!-- My status -->
-        <div style="background:#fff;border:1px solid #e2e8f0;border-radius:18px;padding:18px;box-shadow:0 2px 8px rgba(15,23,42,0.05);">
+        <div class="me-card">
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
-            <div style="font-size:14px;font-weight:900;color:#0f172a;">📍 My Status</div>
+            <div class="me-h">My status</div>
             <button id="meLogStatusBtn" class="secondary-btn" style="font-size:11px;padding:4px 12px;">Log status</button>
           </div>
           ${myPresence.length ? myPresence.slice(0,4).map(p => {
             const type = p.presenceType||p.PresenceType||"";
-            const cfg  = PCFG[type]||{emoji:"📍",label:type,col:"#64748b"};
+            const cfg  = PCFG[type]||{emoji:"📍",label:type,col:"#5b6e84"};
             const s    = meUkDate((p.startDate||p.StartDate||"").split("T")[0]);
             const e    = meUkDate((p.endDate  ||p.EndDate  ||"").split("T")[0]);
             const id   = p.presenceEntryId||p.PresenceEntryId;
-            return `<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid #f8fafc;">
+            return `<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--surface-soft);">
               <span style="font-size:18px;">${cfg.emoji}</span>
               <div style="flex:1;">
-                <div style="font-size:12px;font-weight:800;color:${cfg.col};">${cfg.label}</div>
-                <div style="font-size:11px;color:#94a3b8;">${s}${s!==e?` → ${e}`:""}</div>
+                <div style="font-size:12px;font-weight:600;color:${cfg.col};">${cfg.label}</div>
+                <div style="font-size:11px;color:var(--slate);">${s}${s!==e?` → ${e}`:""}</div>
               </div>
-              <button data-me-del="${id}" style="width:20px;height:20px;border:1px solid #e2e8f0;border-radius:999px;background:#f8fafc;cursor:pointer;font-size:10px;color:#94a3b8;">✕</button>
+              <button data-me-del="${id}" style="width:20px;height:20px;border:1px solid var(--line);border-radius:999px;background:var(--surface-soft);cursor:pointer;font-size:10px;color:var(--slate);">✕</button>
             </div>`;
-          }).join("") : `<div style="text-align:center;padding:20px;color:#94a3b8;font-size:12px;">No status logged.</div>`}
+          }).join("") : `<div style="text-align:center;padding:20px;color:var(--slate);font-size:12px;">No status logged.</div>`}
         </div>
 
         <!-- Team today -->
-        <div style="background:#fff;border:1px solid #e2e8f0;border-radius:18px;padding:18px;box-shadow:0 2px 8px rgba(15,23,42,0.05);">
-          <div style="font-size:14px;font-weight:900;color:#0f172a;margin-bottom:12px;">👥 Team Today</div>
+        <div class="me-card">
+          <div class="me-h" style="margin-bottom:12px;">Team today</div>
           ${todayAbsent.length ? `<div style="display:flex;flex-wrap:wrap;gap:6px;">
             ${todayAbsent.map(h => {
               const n = h.fullName||h.FullName||"Colleague";
-              return `<span style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:999px;padding:5px 12px;font-size:12px;font-weight:800;color:#166534;">🌴 ${n}</span>`;
+              return `<span style="background:var(--green-soft);border:1px solid var(--green-line);border-radius:999px;padding:5px 12px;font-size:12px;font-weight:600;color:var(--green-dark);">🌴 ${n}</span>`;
             }).join("")}
-          </div>` : `<div style="text-align:center;padding:20px;color:#94a3b8;font-size:12px;">
-            <div style="font-size:24px;margin-bottom:6px;">🎉</div>Everyone is in today!
+          </div>` : `<div style="text-align:center;padding:20px;color:var(--slate);font-size:12px;">
+            Everyone is in today.
           </div>`}
         </div>
 
@@ -711,10 +681,10 @@ async function meLoad() {
 
   } catch(err) {
     console.error('[ME] Dashboard error:', err);
-    host.innerHTML = `<div style="padding:32px;background:#fef2f2;border-radius:16px;margin:16px;">
-      <div style="font-size:16px;font-weight:900;color:#c0392b;margin-bottom:8px;">⚠ Dashboard error</div>
-      <div style="font-size:13px;color:#7f1d1d;font-family:monospace;">${err.message}</div>
-      <div style="font-size:11px;color:#94a3b8;margin-top:8px;">Check browser console for full details.</div>
+    host.innerHTML = `<div style="padding:32px;background:var(--red-soft);border-radius:16px;margin:16px;">
+      <div style="font-size:16px;font-weight:700;color:var(--red);margin-bottom:8px;">⚠ Dashboard error</div>
+      <div style="font-size:13px;color:var(--red-dark);font-family:monospace;">${err.message}</div>
+      <div style="font-size:11px;color:var(--slate);margin-top:8px;">Check browser console for full details.</div>
     </div>`;
   }
 }

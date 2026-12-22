@@ -437,26 +437,21 @@ function costBuildLayout() {
   if (!costState.filters.to) costState.filters.to = costToday();
 
   host.innerHTML = `
-    <section class="cost-banner">
-      <h3>Cost Reporting</h3>
-      <p>Record CAPEX/OPEX spend, link it to projects or departments, and review a searchable full-width ledger.</p>
-    </section>
-
     <section class="cost-control-card" style="margin-bottom:16px;">
       <details id="costImportPanel">
-        <summary style="cursor:pointer;font-size:15px;font-weight:900;color:#1e3a5f;">📥 Monthly cost import — drag &amp; drop the two SAP export sheets</summary>
+        <summary style="cursor:pointer;font-size:15px;font-weight:700;color:var(--blue-dark);">📥 Monthly cost import — drag &amp; drop the two SAP export sheets</summary>
         <div style="margin-top:12px;">
-          <p style="color:#64748b;font-size:12px;margin:0 0 10px;">
+          <p style="color:var(--muted);font-size:12px;margin:0 0 10px;">
             Drop both sheets: the <b>value</b> sheet (Total Value, Supplier) and the <b>accounts</b> sheet (Order, G/L). They're linked by purchase requisition; costs are matched to projects by internal order number. Only costs for orders that match a project are imported, and any requisition already in the ledger is skipped so nothing is double-counted.
           </p>
-          <div id="costDropZone" style="border:2px dashed #cbd5e1;border-radius:12px;padding:24px;text-align:center;background:#f8fafc;cursor:pointer;transition:all .15s;">
-            <div style="font-size:13px;color:#475569;font-weight:700;">Drag both .xlsx files here, or click to choose</div>
-            <div id="costDropFiles" style="font-size:12px;color:#94a3b8;margin-top:6px;">No files selected</div>
+          <div id="costDropZone" style="border:2px dashed var(--border-strong);border-radius:12px;padding:24px;text-align:center;background:var(--surface-soft);cursor:pointer;transition:all .15s;">
+            <div style="font-size:13px;color:var(--muted);font-weight:700;">Drag both .xlsx files here, or click to choose</div>
+            <div id="costDropFiles" style="font-size:12px;color:var(--slate);margin-top:6px;">No files selected</div>
             <input type="file" id="costFileInput" accept=".xlsx" multiple style="display:none;" />
           </div>
           <div style="display:flex;gap:8px;margin-top:10px;align-items:center;">
             <button type="button" id="costImportBtn" class="primary-btn" disabled>Import costs</button>
-            <span id="costImportStatus" style="font-size:12px;color:#64748b;"></span>
+            <span id="costImportStatus" style="font-size:12px;color:var(--muted);"></span>
           </div>
           <div id="costImportResult" style="margin-top:12px;"></div>
         </div>
@@ -490,7 +485,7 @@ function costBuildLayout() {
           <label>Supplier
             <div style="position:relative;">
               <input name="supplierName" id="supplierNameInput" placeholder="Type to search suppliers…" autocomplete="off" />
-              <div id="supplierDropdown" style="display:none;position:absolute;top:100%;left:0;right:0;background:#fff;border:1px solid var(--border);border-radius:10px;box-shadow:0 8px 24px rgba(15,23,42,0.12);max-height:200px;overflow-y:auto;z-index:999;"></div>
+              <div id="supplierDropdown" style="display:none;position:absolute;top:100%;left:0;right:0;background:#fff;border:1px solid var(--border);border-radius:10px;box-shadow:0 8px 24px rgba(27, 43, 61,0.12);max-height:200px;overflow-y:auto;z-index:999;"></div>
             </div>
           </label>
 
@@ -511,14 +506,14 @@ function costBuildLayout() {
           <label>OPEX account
             <div style="position:relative;">
               <input name="opexAccountNumber" id="accountCodeInput" placeholder="Type to search account codes…" autocomplete="off" />
-              <div id="accountCodeDropdown" style="display:none;position:absolute;top:100%;left:0;right:0;background:#fff;border:1px solid var(--border);border-radius:10px;box-shadow:0 8px 24px rgba(15,23,42,0.12);max-height:200px;overflow-y:auto;z-index:999;"></div>
+              <div id="accountCodeDropdown" style="display:none;position:absolute;top:100%;left:0;right:0;background:#fff;border:1px solid var(--border);border-radius:10px;box-shadow:0 8px 24px rgba(27, 43, 61,0.12);max-height:200px;overflow-y:auto;z-index:999;"></div>
             </div>
           </label>
 
           <label>Cost centre
             <div style="position:relative;">
               <input name="costCentreCode" id="costCentreInput" placeholder="Type to search cost centres…" autocomplete="off" />
-              <div id="costCentreDropdown" style="display:none;position:absolute;top:100%;left:0;right:0;background:#fff;border:1px solid var(--border);border-radius:10px;box-shadow:0 8px 24px rgba(15,23,42,0.12);max-height:200px;overflow-y:auto;z-index:999;"></div>
+              <div id="costCentreDropdown" style="display:none;position:absolute;top:100%;left:0;right:0;background:#fff;border:1px solid var(--border);border-radius:10px;box-shadow:0 8px 24px rgba(27, 43, 61,0.12);max-height:200px;overflow-y:auto;z-index:999;"></div>
             </div>
           </label>
 
@@ -641,10 +636,10 @@ function costWireImport() {
   zone.addEventListener("click", () => input.click());
   input.addEventListener("change", () => takeFiles(input.files));
   ["dragover","dragenter"].forEach(ev => zone.addEventListener(ev, e => {
-    e.preventDefault(); zone.style.borderColor = "#457b9d"; zone.style.background = "#eff6ff";
+    e.preventDefault(); zone.style.borderColor = "#0a7b8e"; zone.style.background = "#e4f7fa";
   }));
   ["dragleave","drop"].forEach(ev => zone.addEventListener(ev, e => {
-    e.preventDefault(); zone.style.borderColor = "#cbd5e1"; zone.style.background = "#f8fafc";
+    e.preventDefault(); zone.style.borderColor = "#c9d7e5"; zone.style.background = "#f7fafd";
   }));
   zone.addEventListener("drop", e => { if (e.dataTransfer?.files) takeFiles(e.dataTransfer.files); });
 
@@ -663,9 +658,9 @@ function costWireImport() {
         `<tr><td style="padding:3px 10px;">${b.project}</td><td style="padding:3px 10px;text-align:right;">${b.count}</td><td style="padding:3px 10px;text-align:right;">£${Number(b.total).toLocaleString("en-GB",{minimumFractionDigits:2})}</td></tr>`
       ).join("");
       resultEl.innerHTML = `
-        <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:12px;">
-          <div style="font-weight:900;color:#166534;margin-bottom:6px;">✓ ${res.message}</div>
-          <div style="font-size:12px;color:#475569;display:flex;gap:14px;flex-wrap:wrap;">
+        <div style="background:var(--green-soft);border:1px solid var(--green-line);border-radius:10px;padding:12px;">
+          <div style="font-weight:700;color:var(--green-dark);margin-bottom:6px;">✓ ${res.message}</div>
+          <div style="font-size:12px;color:var(--muted);display:flex;gap:14px;flex-wrap:wrap;">
             <span><b>${res.imported}</b> imported</span>
             <span><b>£${Number(res.importedTotal).toLocaleString("en-GB",{minimumFractionDigits:2})}</b> total</span>
             <span><b>${res.skippedDuplicate}</b> already recorded</span>
@@ -674,11 +669,11 @@ function costWireImport() {
             ${res.suppliersAdded ? `<span><b>${res.suppliersAdded}</b> new suppliers</span>` : ""}
           </div>
           ${rows ? `<table style="margin-top:10px;font-size:12px;border-collapse:collapse;width:100%;">
-            <thead><tr style="color:#64748b;text-align:left;"><th style="padding:3px 10px;">Project</th><th style="padding:3px 10px;text-align:right;">Lines</th><th style="padding:3px 10px;text-align:right;">Total</th></tr></thead>
+            <thead><tr style="color:var(--muted);text-align:left;"><th style="padding:3px 10px;">Project</th><th style="padding:3px 10px;text-align:right;">Lines</th><th style="padding:3px 10px;text-align:right;">Total</th></tr></thead>
             <tbody>${rows}</tbody></table>` : ""}
-          ${(res.valueChanged || []).length ? `<div style="margin-top:10px;font-size:12px;color:#92400e;font-weight:700;">Already recorded, but SAP now shows a different value. Not imported again: edit the ledger line if the new value is right.</div>
+          ${(res.valueChanged || []).length ? `<div style="margin-top:10px;font-size:12px;color:var(--amber-dark);font-weight:700;">Already recorded, but SAP now shows a different value. Not imported again: edit the ledger line if the new value is right.</div>
             <table style="margin-top:4px;font-size:12px;border-collapse:collapse;width:100%;">
-            <thead><tr style="color:#64748b;text-align:left;"><th style="padding:3px 10px;">PO</th><th style="padding:3px 10px;">Line</th><th style="padding:3px 10px;text-align:right;">In ledger</th><th style="padding:3px 10px;text-align:right;">In SAP</th></tr></thead>
+            <thead><tr style="color:var(--muted);text-align:left;"><th style="padding:3px 10px;">PO</th><th style="padding:3px 10px;">Line</th><th style="padding:3px 10px;text-align:right;">In ledger</th><th style="padding:3px 10px;text-align:right;">In SAP</th></tr></thead>
             <tbody>${res.valueChanged.map(v => `<tr><td style="padding:3px 10px;">${costEsc(v.po)}</td><td style="padding:3px 10px;">${costEsc(v.text)}</td><td style="padding:3px 10px;text-align:right;">£${Number(v.ledgerAmount).toLocaleString("en-GB",{minimumFractionDigits:2})}</td><td style="padding:3px 10px;text-align:right;">£${Number(v.sapAmount).toLocaleString("en-GB",{minimumFractionDigits:2})}</td></tr>`).join("")}</tbody></table>` : ""}
         </div>`;
       // refresh the ledger so the new costs appear
@@ -686,7 +681,7 @@ function costWireImport() {
       await costLoadData();
     } catch (err) {
       statusEl.textContent = "";
-      resultEl.innerHTML = `<div style="background:#fef2f2;border:1px solid #fecaca;border-radius:10px;padding:12px;color:#991b1b;font-size:13px;">Import failed: ${err.message}</div>`;
+      resultEl.innerHTML = `<div style="background:var(--red-soft);border:1px solid var(--red-line);border-radius:10px;padding:12px;color:var(--red-dark);font-size:13px;">Import failed: ${err.message}</div>`;
       btn.disabled = false;
     }
   });
@@ -720,7 +715,7 @@ function costBindEvents() {
           }
           supplierDropdown.innerHTML = results.map(s =>
             `<div class="supplier-option" data-name="${s.supplierName.replace(/"/g,'&quot;')}"
-              style="padding:8px 12px;cursor:pointer;font-size:13px;border-bottom:1px solid #f1f5f9;">
+              style="padding:8px 12px;cursor:pointer;font-size:13px;border-bottom:1px solid var(--surface-soft);">
               ${s.supplierName}${s.vendorCode ? `<span style="color:var(--muted);font-size:11px;margin-left:8px;">${s.vendorCode}</span>` : ""}
             </div>`
           ).join("");
@@ -732,7 +727,7 @@ function costBindEvents() {
               supplierInput.value = opt.dataset.name;
               supplierDropdown.style.display = "none";
             });
-            opt.addEventListener("mouseover", () => opt.style.background = "#f8fafc");
+            opt.addEventListener("mouseover", () => opt.style.background = "#f7fafd");
             opt.addEventListener("mouseout",  () => opt.style.background = "");
           });
         } catch {
@@ -765,14 +760,14 @@ function costBindEvents() {
             const code = a.code || a.Code || a.accountCode || a.AccountCode || "";
             const desc = a.accountDescription || a.AccountDescription || "";
             return `<div class="ac-option" data-code="${code}"
-              style="padding:8px 12px;cursor:pointer;font-size:13px;border-bottom:1px solid #f1f5f9;">
+              style="padding:8px 12px;cursor:pointer;font-size:13px;border-bottom:1px solid var(--surface-soft);">
               <b>${code}</b>${desc ? `<span style="color:var(--muted);font-size:11px;margin-left:8px;">${desc}</span>` : ""}
             </div>`;
           }).join("");
           acDropdown.style.display = "block";
           acDropdown.querySelectorAll(".ac-option").forEach(opt => {
             opt.addEventListener("mousedown", e => { e.preventDefault(); acInput.value = opt.dataset.code; acDropdown.style.display = "none"; });
-            opt.addEventListener("mouseover", () => opt.style.background = "#f8fafc");
+            opt.addEventListener("mouseover", () => opt.style.background = "#f7fafd");
             opt.addEventListener("mouseout",  () => opt.style.background = "");
           });
         } catch { acDropdown.style.display = "none"; }
@@ -800,14 +795,14 @@ function costBindEvents() {
             const code = c.costCentreCode || c.CostCentreCode || "";
             const desc = c.costCentreDescription || c.CostCentreDescription || "";
             return `<div class="cc-option" data-code="${code}"
-              style="padding:8px 12px;cursor:pointer;font-size:13px;border-bottom:1px solid #f1f5f9;">
+              style="padding:8px 12px;cursor:pointer;font-size:13px;border-bottom:1px solid var(--surface-soft);">
               <b>${code}</b>${desc ? `<span style="color:var(--muted);font-size:11px;margin-left:8px;">${desc}</span>` : ""}
             </div>`;
           }).join("");
           ccDropdown.style.display = "block";
           ccDropdown.querySelectorAll(".cc-option").forEach(opt => {
             opt.addEventListener("mousedown", e => { e.preventDefault(); ccInput.value = opt.dataset.code; ccDropdown.style.display = "none"; });
-            opt.addEventListener("mouseover", () => opt.style.background = "#f8fafc");
+            opt.addEventListener("mouseover", () => opt.style.background = "#f7fafd");
             opt.addEventListener("mouseout",  () => opt.style.background = "");
           });
         } catch { ccDropdown.style.display = "none"; }

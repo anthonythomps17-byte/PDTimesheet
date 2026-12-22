@@ -209,3 +209,9 @@ textarea {
 .toast.info {
   border-left: 6px solid var(--blue);
 }
+
+/* A heading that opens a card sits at the card's own padding */
+:is(section, article, .card) > :is(h2, h3, h4):first-child,
+:is(section, article, .card) > div:first-child > :is(h2, h3, h4):first-child { margin-top: 0; }
+
+a { color: var(--blue); }

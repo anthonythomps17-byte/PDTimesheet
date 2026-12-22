@@ -185,7 +185,7 @@ function mtListHtml() {
     </section>
     <div id="mtNewHost"></div>
     <section class="card">
-      ${rows.length ? `<table class="mt-table">
+      ${rows.length ? `<div style="overflow-x:auto;"><table class="mt-table">
         <thead><tr><th>Date</th><th>Meeting</th><th>Project</th><th>Status</th><th>Attended</th><th>Actions open</th></tr></thead>
         <tbody>${rows.map(r => `
           <tr data-mt-open="${r.id}" tabindex="0">
@@ -196,7 +196,7 @@ function mtListHtml() {
             <td>${r.attendeeCount}</td>
             <td>${r.openActions} / ${r.totalActions}</td>
           </tr>`).join("")}</tbody>
-      </table>` : `<div class="mt-muted">No meetings yet.</div>`}
+      </table></div>` : `<div class="mt-muted">No meetings yet.</div>`}
     </section>`;
 }
 
@@ -1073,7 +1073,7 @@ async function meetingsProjectActionsTab(content, projectId) {
           ${status}
         </div>
         ${a.status === "Blocked" && a.blockedReason ? `<div class="mt-pa-blocked">Blocked: ${mtEsc(a.blockedReason)}</div>` : ""}
-        ${a.status === "WithOthers" ? `<div class="mt-pa-blocked" style="color:#5b21b6;">With ${mtEsc(a.withName || "someone")}${a.nextChaseDate ? ` · next chase ${mtUkDate(a.nextChaseDate)}` : ""}${a.chaseCount ? ` · chased ${a.chaseCount}×` : ""} (hand-offs and chases are on the Actions page)</div>` : ""}
+        ${a.status === "WithOthers" ? `<div class="mt-pa-blocked" style="color:var(--purple-dark);">With ${mtEsc(a.withName || "someone")}${a.nextChaseDate ? ` · next chase ${mtUkDate(a.nextChaseDate)}` : ""}${a.chaseCount ? ` · chased ${a.chaseCount}×` : ""} (hand-offs and chases are on the Actions page)</div>` : ""}
         <div class="mt-pa-fields">
           <label>Owner ${owner}</label>
           <label>Due ${due}</label>

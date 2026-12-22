@@ -21,11 +21,11 @@ const holidaysState = {
 // ── Presence helpers ──────────────────────────────────────────────────────────
 
 const PRESENCE_CONFIG = {
-  WFH:      { label: "Working from home", emoji: "🏠", colour: "#2563eb", bg: "#eff6ff" },
-  Business: { label: "Away on business",  emoji: "✈️", colour: "#f59e0b", bg: "#fffbeb" },
-  Sick:     { label: "Sick",              emoji: "🤒", colour: "#dc2626", bg: "#fef2f2" },
-  Training: { label: "Training",          emoji: "📚", colour: "#7c3aed", bg: "#f5f3ff" },
-  OnSite:   { label: "On site",           emoji: "🔧", colour: "#0891b2", bg: "#ecfeff" }
+  WFH:      { label: "Working from home", emoji: "🏠", colour: "#0a7b8e", bg: "#e4f7fa" },
+  Business: { label: "Away on business",  emoji: "✈️", colour: "#8a5a00", bg: "#fff6de" },
+  Sick:     { label: "Sick",              emoji: "🤒", colour: "#d63a47", bg: "#ffeff0" },
+  Training: { label: "Training",          emoji: "📚", colour: "#6b5bc7", bg: "#f3f1fd" },
+  OnSite:   { label: "On site",           emoji: "🔧", colour: "#0a7b8e", bg: "#e4f7fa" }
 };
 
 function holPresenceForDate(dateText) {
@@ -38,7 +38,7 @@ function holPresenceForDate(dateText) {
 
 function holPresenceChip(p) {
   const type = holPick(p, "presenceType", "PresenceType") || "";
-  const cfg  = PRESENCE_CONFIG[type] || { label: type, emoji: "📍", colour: "#64748b", bg: "#f8fafc" };
+  const cfg  = PRESENCE_CONFIG[type] || { label: type, emoji: "📍", colour: "#5b6e84", bg: "#f7fafd" };
   const name = holPick(p, "fullName", "FullName") || "";
   return `<span class="presence-chip" style="background:${cfg.bg};color:${cfg.colour};border:1px solid ${cfg.colour}44;">${cfg.emoji} ${name}</span>`;
 }
@@ -62,14 +62,14 @@ function holCurrentUserId() {
 }
 
 const holidayPersonPalette = [
-  { bg: "#dbeafe", fg: "#1e3a8a", border: "#3b82f6" },
-  { bg: "#dcfce7", fg: "#166534", border: "#22c55e" },
-  { bg: "#fef3c7", fg: "#92400e", border: "#f59e0b" },
-  { bg: "#ede9fe", fg: "#5b21b6", border: "#8b5cf6" },
-  { bg: "#fce7f3", fg: "#9d174d", border: "#ec4899" },
-  { bg: "#ccfbf1", fg: "#115e59", border: "#14b8a6" },
-  { bg: "#fee2e2", fg: "#991b1b", border: "#ef4444" },
-  { bg: "#e0e7ff", fg: "#3730a3", border: "#6366f1" }
+  { bg: "#ddf0f3", fg: "#165a6d", border: "#0f94a8" },
+  { bg: "#faefdb", fg: "#705622", border: "#d98a00" },
+  { bg: "#eae8f7", fg: "#3f417b", border: "#6b5bc7" },
+  { bg: "#e8efe0", fg: "#385830", border: "#5b8f1f" },
+  { bg: "#f7e5ed", fg: "#69375b", border: "#c8457f" },
+  { bg: "#e3ecf8", fg: "#294c7d", border: "#3a74cc" },
+  { bg: "#f9e7e2", fg: "#6d3f37", border: "#d2572f" },
+  { bg: "#dff1ec", fg: "#1b5e57", border: "#1a9c76" }
 ];
 
 function holPad(n) {
@@ -572,8 +572,8 @@ function holRenderExtraHoursLedger() {
               const col     = hrs >= 0 ? "var(--green)" : "var(--red)";
               return `<tr>
                 <td>${date}</td>
-                <td style="color:${col};font-weight:900;">${hrs>=0?"+":""}${hrs.toFixed(2)}h</td>
-                <td style="font-weight:900;">${r._running.toFixed(2)}h</td>
+                <td style="color:${col};font-weight:700;">${hrs>=0?"+":""}${hrs.toFixed(2)}h</td>
+                <td style="font-weight:700;">${r._running.toFixed(2)}h</td>
                 <td style="color:var(--muted);font-size:11px;">${reason}</td>
               </tr>`;
             }).join("")}</tbody>
@@ -612,14 +612,14 @@ function holRenderExtraHoursLedger() {
               const type = r.entryType||r.EntryType||"";
               const col  = hrs >= 0 ? "var(--green)" : "var(--red)";
               const lbl  = type === "HolidayUsed"
-                ? '<span style="color:#dc2626;font-weight:900;">Holiday used</span>'
+                ? '<span style="color:var(--red);font-weight:700;">Holiday used</span>'
                 : type === "HolidayRefund"
-                  ? '<span style="color:#16a34a;font-weight:900;">Holiday refund</span>'
+                  ? '<span style="color:var(--green);font-weight:700;">Holiday refund</span>'
                   : type;
               return `<tr>
                 <td>${holUkDate(r.entryDate||r.EntryDate)}</td>
                 <td>${lbl}</td>
-                <td style="color:${col};font-weight:900;">${hrs>=0?"+":""}${hrs.toFixed(2)}h</td>
+                <td style="color:${col};font-weight:700;">${hrs>=0?"+":""}${hrs.toFixed(2)}h</td>
                 <td style="color:var(--muted);">${r.reason||r.Reason||""}</td>
               </tr>`;
             }).join("")}</tbody>
@@ -756,7 +756,7 @@ function holRenderShell() {
       <!-- TODAY'S STATUS PANEL -->
       <section class="presence-today-card">
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
-          <h3 style="margin:0;font-size:15px;font-weight:900;">Where is everyone today?</h3>
+          <h3 style="margin:0;font-size:15px;font-weight:700;">Where is everyone today?</h3>
           <button type="button" id="logPresenceBtn" class="secondary-btn" style="font-size:12px;padding:6px 14px;">📍 Log my status</button>
         </div>
         <div id="presenceTodayGrid" style="display:flex;flex-wrap:wrap;gap:8px;">
@@ -906,7 +906,7 @@ function holRenderPresenceToday() {
 
   host.innerHTML = todayEntries.map(p => {
     const type = holPick(p, "presenceType", "PresenceType") || "";
-    const cfg  = PRESENCE_CONFIG[type] || { label: type, emoji: "📍", colour: "#64748b", bg: "#f8fafc" };
+    const cfg  = PRESENCE_CONFIG[type] || { label: type, emoji: "📍", colour: "#5b6e84", bg: "#f7fafd" };
     const name = holPick(p, "fullName", "FullName") || "";
     const note = holPick(p, "notes", "Notes") || "";
     const id   = holPick(p, "presenceEntryId", "PresenceEntryId");
@@ -916,8 +916,8 @@ function holRenderPresenceToday() {
     return `<div style="background:${cfg.bg};border:1px solid ${cfg.colour}44;border-radius:14px;padding:10px 14px;display:flex;align-items:center;gap:10px;min-width:180px;">
       <span style="font-size:20px;">${cfg.emoji}</span>
       <div style="flex:1;">
-        <div style="font-weight:900;font-size:13px;">${name}</div>
-        <div style="font-size:11px;color:${cfg.colour};font-weight:800;">${cfg.label}</div>
+        <div style="font-weight:700;font-size:13px;">${name}</div>
+        <div style="font-size:11px;color:${cfg.colour};font-weight:600;">${cfg.label}</div>
         ${note ? `<div style="font-size:11px;color:var(--muted);margin-top:2px;">${note}</div>` : ""}
       </div>
       ${isMe ? `<button type="button" data-delete-presence="${id}" style="width:24px;height:24px;border:1px solid ${cfg.colour}44;border-radius:999px;background:#fff;cursor:pointer;font-size:12px;color:var(--muted);">✕</button>` : ""}
@@ -952,7 +952,7 @@ function holShowPresenceModal() {
     `<button type="button" class="presence-type-btn" data-type="${key}"
       style="background:${cfg.bg};border:2px solid transparent;border-radius:14px;padding:12px 16px;cursor:pointer;text-align:left;display:flex;align-items:center;gap:10px;transition:border-color .15s;">
       <span style="font-size:22px;">${cfg.emoji}</span>
-      <span style="font-weight:900;font-size:13px;color:${cfg.colour};">${cfg.label}</span>
+      <span style="font-weight:700;font-size:13px;color:${cfg.colour};">${cfg.label}</span>
     </button>`
   ).join("");
 
@@ -960,11 +960,11 @@ function holShowPresenceModal() {
   modal.id = "presenceModal";
   modal.style.cssText = "position:fixed;inset:0;z-index:9000;display:flex;align-items:center;justify-content:center;";
   modal.innerHTML = `
-    <div id="presenceBackdrop" style="position:absolute;inset:0;background:rgba(15,23,42,0.45);backdrop-filter:blur(3px);"></div>
-    <div style="position:relative;background:#fff;border-radius:24px;box-shadow:0 32px 80px rgba(15,23,42,0.25);width:min(480px,95vw);max-height:85vh;display:flex;flex-direction:column;z-index:1;">
-      <div style="display:flex;align-items:center;justify-content:space-between;padding:20px 24px 16px;border-bottom:1px solid #e2e8f0;">
-        <h3 style="margin:0;font-size:16px;font-weight:900;">📍 Log my status</h3>
-        <button id="presenceModalClose" style="width:32px;height:32px;border:1px solid #e2e8f0;border-radius:999px;background:#f8fafc;cursor:pointer;font-size:14px;color:#64748b;">✕</button>
+    <div id="presenceBackdrop" style="position:absolute;inset:0;background:rgba(27, 43, 61,0.45);backdrop-filter:blur(3px);"></div>
+    <div style="position:relative;background:#fff;border-radius:24px;box-shadow:0 32px 80px rgba(27, 43, 61,0.25);width:min(480px,95vw);max-height:85vh;display:flex;flex-direction:column;z-index:1;">
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:20px 24px 16px;border-bottom:1px solid var(--line);">
+        <h3 style="margin:0;font-size:16px;font-weight:700;">📍 Log my status</h3>
+        <button id="presenceModalClose" style="width:32px;height:32px;border:1px solid var(--line);border-radius:999px;background:var(--surface-soft);cursor:pointer;font-size:14px;color:var(--muted);">✕</button>
       </div>
       <div style="padding:20px 24px;overflow-y:auto;flex:1;">
 
@@ -974,22 +974,22 @@ function holShowPresenceModal() {
           ${typeOptions}
         </div>
 
-        <div id="presenceSelectedType" style="display:none;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:10px 14px;margin-bottom:14px;font-size:13px;font-weight:900;"></div>
+        <div id="presenceSelectedType" style="display:none;background:var(--surface-soft);border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin-bottom:14px;font-size:13px;font-weight:700;"></div>
 
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;">
-          <label style="display:grid;gap:4px;font-size:12px;font-weight:900;color:var(--muted);">From
-            <input type="date" id="presenceStart" value="${today}" style="min-height:38px;border:1px solid #e2e8f0;border-radius:10px;padding:6px 10px;" />
+          <label style="display:grid;gap:4px;font-size:12px;font-weight:700;color:var(--muted);">From
+            <input type="date" id="presenceStart" value="${today}" style="min-height:38px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;" />
           </label>
-          <label style="display:grid;gap:4px;font-size:12px;font-weight:900;color:var(--muted);">To
-            <input type="date" id="presenceEnd" value="${today}" style="min-height:38px;border:1px solid #e2e8f0;border-radius:10px;padding:6px 10px;" />
+          <label style="display:grid;gap:4px;font-size:12px;font-weight:700;color:var(--muted);">To
+            <input type="date" id="presenceEnd" value="${today}" style="min-height:38px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;" />
           </label>
         </div>
 
-        <label style="display:grid;gap:4px;font-size:12px;font-weight:900;color:var(--muted);margin-bottom:16px;">Note (optional)
-          <input type="text" id="presenceNote" placeholder="e.g. At customer site, back Thursday" style="min-height:38px;border:1px solid #e2e8f0;border-radius:10px;padding:6px 10px;" />
+        <label style="display:grid;gap:4px;font-size:12px;font-weight:700;color:var(--muted);margin-bottom:16px;">Note (optional)
+          <input type="text" id="presenceNote" placeholder="e.g. At customer site, back Thursday" style="min-height:38px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;" />
         </label>
 
-        <div id="presenceError" style="color:#dc2626;font-size:12px;margin-bottom:10px;display:none;"></div>
+        <div id="presenceError" style="color:var(--red);font-size:12px;margin-bottom:10px;display:none;"></div>
 
         <button type="button" id="savePresenceBtn" class="primary-btn" style="width:100%;" disabled>Select a status type to save</button>
       </div>

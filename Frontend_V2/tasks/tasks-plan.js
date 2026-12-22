@@ -10,7 +10,7 @@
 // ============================================================
 
 const TP_SLOT = 30, TP_ROW = 44, TP_PRESS = 300;
-const TP_COLOURS = ["#2563eb", "#0d9488", "#7c3aed", "#db2777", "#ea580c", "#16a34a", "#0891b2", "#9333ea"];
+const TP_COLOURS = ["#0f94a8", "#d98a00", "#6b5bc7", "#5b8f1f", "#c8457f", "#3a74cc", "#d2572f", "#1a9c76"];
 const tp = { data: null, day: null, selected: null, proposal: null, loadedAt: 0, loading: false };
 
 const tpMin = hhmm => { const [h, m] = String(hhmm).split(":").map(Number); return h * 60 + m; };
@@ -26,7 +26,7 @@ function tpColour(b) {
   const key = String(b.projectId ?? b.forName ?? "none");
   let h = 0;
   for (const c of key) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  return b.projectId || b.forName ? TP_COLOURS[h % TP_COLOURS.length] : "#64748b";
+  return b.projectId || b.forName ? TP_COLOURS[h % TP_COLOURS.length] : "#5b6e84";
 }
 
 // ── Loading ──────────────────────────────────────────────────────────────────

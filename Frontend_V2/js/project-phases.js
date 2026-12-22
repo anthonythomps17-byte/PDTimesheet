@@ -41,8 +41,8 @@ async function phLockProjectDates(projectId, startInput, endInput) {
   const locked = !!view?.project?.datesSetByPhases;
   [startInput, endInput].forEach(el => {
     el.readOnly = locked;
-    el.style.background = locked ? "#f8fafc" : "";
-    el.style.color = locked ? "#64748b" : "";
+    el.style.background = locked ? "#f7fafd" : "";
+    el.style.color = locked ? "#5b6e84" : "";
     el.title = locked ? "Set by the project's phases — change the phases to move these dates." : "";
     if (locked) el.insertAdjacentHTML("afterend", `<span class="ph-set-by">Set by phases</span>`);
   });
@@ -76,7 +76,7 @@ async function projLoadPhasesTab(content, projectId, onChange) {
   try {
     phState.view = await phFetch(projectId);
   } catch (err) {
-    content.innerHTML = `<p style="color:#dc2626;">Couldn't load phases: ${phEsc(err.message)}</p>`;
+    content.innerHTML = `<p style="color:var(--red);">Couldn't load phases: ${phEsc(err.message)}</p>`;
     return;
   }
   phRender(content);
@@ -90,7 +90,7 @@ function phRender(content) {
 
   const datesLine = v.project.start && v.project.end
     ? `<b>${phRange(v.project.start, v.project.end)}</b>`
-    : `<span style="color:#94a3b8;">No dates yet</span>`;
+    : `<span style="color:var(--slate);">No dates yet</span>`;
   const head = `
     <div class="ph-head">
       <div>
@@ -106,7 +106,7 @@ function phRender(content) {
 
   const form = phState.editingId !== null ? phFormHtml() : "";
   const list = phases.length ? phMiniTimeline(phases, v.project) + phases.map((ph, i) => phRowHtml(ph, i, phases.length, v.canEdit)).join("")
-    : (form ? "" : `<p style="color:#94a3b8;padding:8px 0;">No phases yet.</p>`);
+    : (form ? "" : `<p style="color:var(--slate);padding:8px 0;">No phases yet.</p>`);
 
   content.innerHTML = `<div class="ph-wrap">${head}${phState.editingId === 0 ? form : ""}${list}</div>`;
   if (phState.editingId > 0) {

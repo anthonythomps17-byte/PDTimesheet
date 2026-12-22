@@ -7,7 +7,7 @@
 // ============================================================
 
 const PL_SLOT = 30;   // minutes
-const PL_COLOURS = ["#2563eb", "#0d9488", "#7c3aed", "#db2777", "#ea580c", "#16a34a", "#0891b2", "#9333ea"];
+const PL_COLOURS = ["#0f94a8", "#d98a00", "#6b5bc7", "#5b8f1f", "#c8457f", "#3a74cc", "#d2572f", "#1a9c76"];
 
 const plState = {
   start: null,      // Monday shown (yyyy-MM-dd); null = this week
@@ -33,7 +33,7 @@ function plColour(b) {
   const key = String(b.projectId ?? b.forName ?? "none");
   let h = 0;
   for (const c of key) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  return b.projectId || b.forName ? PL_COLOURS[h % PL_COLOURS.length] : "#64748b";
+  return b.projectId || b.forName ? PL_COLOURS[h % PL_COLOURS.length] : "#5b6e84";
 }
 
 // ── Loading ──────────────────────────────────────────────────────────────────
