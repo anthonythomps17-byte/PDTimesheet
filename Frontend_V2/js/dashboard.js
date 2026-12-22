@@ -128,7 +128,7 @@ function dashShowModal(title, bodyHtml) {
     <div class="dash-modal-backdrop" id="dashModalBackdrop"></div>
     <div class="dash-modal-panel">
       <div class="dash-modal-header">
-        <h3 class="dash-modal-title">${title}</h3>
+        <h3 class="dash-modal-title">${projEsc(title)}</h3>
         <button class="dash-modal-close" id="dashModalClose">✕</button>
       </div>
       <div class="dash-modal-body">${bodyHtml}</div>
@@ -162,7 +162,7 @@ function dashShowPanel(title, bodyHtml) {
     <div class="dash-panel-backdrop" id="dashPanelBackdrop"></div>
     <div class="dash-panel-drawer">
       <div class="dash-modal-header">
-        <h3 class="dash-modal-title">${title}</h3>
+        <h3 class="dash-modal-title">${projEsc(title)}</h3>
         <button class="dash-modal-close" id="dashPanelClose">✕</button>
       </div>
       <div class="dash-modal-body">${bodyHtml}</div>
@@ -199,7 +199,7 @@ function dashDonutDrillDown(label, isProject, d) {
 
     const rows = entries.filter(e => e.project > 0).map(e => `
       <tr>
-        <td><b>${e.name}</b></td>
+        <td><b>${projEsc(e.name)}</b></td>
         <td>${dashNum(e.project)}h</td>
         <td>${e.worked > 0 ? dashNum((e.project/e.worked)*100) : "0.0"}%</td>
       </tr>`).join("");
@@ -226,7 +226,7 @@ function dashDonutDrillDown(label, isProject, d) {
 
     const catRows = cats.map(c => `
       <tr>
-        <td>${c.subCategory}</td>
+        <td>${projEsc(c.subCategory)}</td>
         <td>${dashNum(c.hours)}h</td>
         <td>${hours > 0 ? dashNum((c.hours/hours)*100) : "0.0"}%</td>
       </tr>`).join("");
@@ -266,9 +266,9 @@ async function dashSupplierPanel(supplierName) {
     const tableRows = rows.map(r => `
       <tr>
         <td>${dashUkDate(r.requisitionDate || r.RequisitionDate)}</td>
-        <td>${r.requisitionNumber || r.RequisitionNumber || ""}</td>
-        <td>${r.notes || r.Notes || ""}</td>
-        <td><span class="risk-pill ${(r.costType||r.CostType)==="CAPEX"?"amber":"green"}">${r.costType||r.CostType||""}</span></td>
+        <td>${projEsc(r.requisitionNumber || r.RequisitionNumber || "")}</td>
+        <td>${projEsc(r.notes || r.Notes || "")}</td>
+        <td><span class="risk-pill ${(r.costType||r.CostType)==="CAPEX"?"amber":"green"}">${projEsc(r.costType||r.CostType||"")}</span></td>
         <td style="font-weight:700;">${dashMoney(r.amount||r.Amount)}</td>
       </tr>`).join("");
 
@@ -286,11 +286,11 @@ async function dashSupplierPanel(supplierName) {
           <thead><tr><th>Date</th><th>Req / PO</th><th>Description</th><th>Type</th><th>Amount</th></tr></thead>
           <tbody>${tableRows}</tbody>
         </table>
-      </div>` : `<p style="color:var(--muted);">No transactions found for <b>${supplierName}</b> in this period.</p>`}
+      </div>` : `<p style="color:var(--muted);">No transactions found for <b>${projEsc(supplierName)}</b> in this period.</p>`}
     `;
   } catch (err) {
     const body = document.querySelector("#dashPanel .dash-modal-body");
-    if (body) body.innerHTML = `<p style="color:var(--red);">${err.message}</p>`;
+    if (body) body.innerHTML = `<p style="color:var(--red);">${projEsc(err.message)}</p>`;
   }
 }
 
@@ -316,9 +316,9 @@ async function dashAccountPanel(accountCode) {
     const tableRows = rows.map(r => `
       <tr>
         <td>${dashUkDate(r.requisitionDate || r.RequisitionDate)}</td>
-        <td>${r.supplierName || r.SupplierName || ""}</td>
-        <td>${r.notes || r.Notes || ""}</td>
-        <td><span class="risk-pill ${(r.costType||r.CostType)==="CAPEX"?"amber":"green"}">${r.costType||r.CostType||""}</span></td>
+        <td>${projEsc(r.supplierName || r.SupplierName || "")}</td>
+        <td>${projEsc(r.notes || r.Notes || "")}</td>
+        <td><span class="risk-pill ${(r.costType||r.CostType)==="CAPEX"?"amber":"green"}">${projEsc(r.costType||r.CostType||"")}</span></td>
         <td style="font-weight:700;">${dashMoney(r.amount||r.Amount)}</td>
       </tr>`).join("");
 
@@ -335,11 +335,11 @@ async function dashAccountPanel(accountCode) {
           <thead><tr><th>Date</th><th>Supplier</th><th>Description</th><th>Type</th><th>Amount</th></tr></thead>
           <tbody>${tableRows}</tbody>
         </table>
-      </div>` : `<p style="color:var(--muted);">No transactions found for account <b>${accountCode}</b> in this period.</p>`}
+      </div>` : `<p style="color:var(--muted);">No transactions found for account <b>${projEsc(accountCode)}</b> in this period.</p>`}
     `;
   } catch (err) {
     const body = document.querySelector("#dashPanel .dash-modal-body");
-    if (body) body.innerHTML = `<p style="color:var(--red);">${err.message}</p>`;
+    if (body) body.innerHTML = `<p style="color:var(--red);">${projEsc(err.message)}</p>`;
   }
 }
 
@@ -354,7 +354,7 @@ function dashKpi(label, value, sub, accent) {
 
 function dashInsight(text) {
   if (!text) return "";
-  return `<div class="dash-insight"><span>${text}</span></div>`;
+  return `<div class="dash-insight"><span>${projEsc(text)}</span></div>`;
 }
 
 function dashHolRow(h) {
@@ -367,10 +367,10 @@ function dashHolRow(h) {
   const accent = extra ? "#6b5bc7" : "#15916f";
   const lbl    = extra ? "Extra Hrs" : "Annual";
   return `<tr>
-    <td><b>${name}</b></td><td>${start}</td><td>${end}</td>
+    <td><b>${projEsc(name)}</b></td><td>${start}</td><td>${end}</td>
     <td><span style="display:inline-flex;border-radius:999px;padding:2px 8px;font-size:10px;font-weight:700;background:${accent}1f;color:${accent};">${lbl}</span></td>
     <td>${half?'<span style="color:var(--amber-dark);font-weight:700;">Half day</span>':"Full day"}</td>
-    <td style="color:var(--muted);">${notes}</td>
+    <td style="color:var(--muted);">${projEsc(notes)}</td>
   </tr>`;
 }
 
@@ -382,10 +382,10 @@ function dashExtraRow(e, running) {
   const reason = e.reason    || e.Reason    || "";
   const col    = hours >= 0 ? "var(--green)" : "var(--red)";
   return `<tr>
-    <td>${date}</td><td><b>${name}</b></td>
+    <td>${date}</td><td><b>${projEsc(name)}</b></td>
     <td style="color:${col};font-weight:700;">${hours>=0?"+":""}${hours.toFixed(2)}h</td>
     <td style="font-weight:700;">${running.toFixed(2)}h</td>
-    <td>${type}</td><td style="color:var(--muted);">${reason}</td>
+    <td>${projEsc(type)}</td><td style="color:var(--muted);">${projEsc(reason)}</td>
   </tr>`;
 }
 
@@ -701,7 +701,7 @@ function dashLegend(items, total) {
     const pct = total > 0 ? ((item.value/total)*100).toFixed(1) : "0.0";
     return `<div class="dash-legend-row" style="cursor:pointer;" title="Click donut segment for details">
       <span class="dash-legend-dot" style="background:${item.colour};"></span>
-      <span class="dash-legend-label">${item.label}</span>
+      <span class="dash-legend-label">${projEsc(item.label)}</span>
       <span class="dash-legend-pct">${pct}%</span>
       <span class="dash-legend-val">${item.value.toFixed(1)}h</span>
     </div>`;
@@ -765,18 +765,18 @@ function dashRender() {
               const gid   = Number(g.departmentHolidayCapId||g.DepartmentHolidayCapId||0);
               const gname = g.holidayGroupName||g.HolidayGroupName||"Group";
               const mc    = (g.members||g.Members||g.userIds||[]).length;
-              return `<option value="g${gid}" ${grpId===gid&&gid>0?"selected":""}>${gname} (${mc} members)</option>`;
+              return `<option value="g${gid}" ${grpId===gid&&gid>0?"selected":""}>${projEsc(gname)} (${mc} members)</option>`;
             }).join("")}
           </optgroup>` : ""}
         <optgroup label="── Individuals ──">
           ${dashState.allUsers.map(u => {
             const uid = Number(u.userId||u.UserId);
             const nm  = u.fullName||u.FullName||u.username||u.Username;
-            return `<option value="${uid}" ${uid===sel&&grpId===0?"selected":""}>${nm}</option>`;
+            return `<option value="${uid}" ${uid===sel&&grpId===0?"selected":""}>${projEsc(nm)}</option>`;
           }).join("")}
         </optgroup>
        </select>`
-    : `<span class="dash-person-chip">${dashCurrentUserName()}</span>`;
+    : `<span class="dash-person-chip">${projEsc(dashCurrentUserName())}</span>`;
 
   const isAllDept = sel === 0 && dashCanViewAll();
 
@@ -808,7 +808,7 @@ function dashRender() {
     </section>
 
     <!-- VIEWING BANNER -->
-    <div class="dash-viewing-banner">Viewing: <strong>${viewName}</strong></div>
+    <div class="dash-viewing-banner">Viewing: <strong>${projEsc(viewName)}</strong></div>
 
     <!-- KPIs -->
     <section class="dashboard-kpis">
@@ -846,9 +846,9 @@ function dashRender() {
               (d.projectSplit || []).forEach((p, i) => {
                 const w   = Math.min((p.hours / total) * 100, 100);
                 const col = dpColour(colours, i);
-                segments.push(`<div class="dash-seg" data-label="${p.name}" data-hours="${p.hours.toFixed(1)}" data-pct="${((p.hours/total)*100).toFixed(1)}"
+                segments.push(`<div class="dash-seg" data-label="${projEsc(p.name)}" data-hours="${p.hours.toFixed(1)}" data-pct="${((p.hours/total)*100).toFixed(1)}"
                   style="height:100%;width:${w}%;background:${col};transition:width .6s ease;position:relative;cursor:pointer;"
-                  title="${p.name}: ${p.hours.toFixed(1)}h (${((p.hours/total)*100).toFixed(1)}%)"></div>`);
+                  title="${projEsc(p.name)}: ${p.hours.toFixed(1)}h (${((p.hours/total)*100).toFixed(1)}%)"></div>`);
               });
 
               // Support segment
@@ -875,7 +875,7 @@ function dashRender() {
               const pct = d.totalWorked > 0 ? ((p.hours/d.totalWorked)*100).toFixed(1) : "0.0";
               return `<span style="display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:var(--muted);">
                 <span style="width:8px;height:8px;border-radius:50%;background:${col};flex-shrink:0;"></span>
-                ${p.name} ${pct}%
+                ${projEsc(p.name)} ${pct}%
               </span>`;
             }).join("")}
             ${d.supportHours > 0 ? `<span style="display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:var(--muted);">
@@ -960,9 +960,9 @@ function dashRender() {
             <span class="dash-legend-val">${dashNum(d.otherHours)}h</span>
           </div>`:""}
           ${projLabels.length ? `<div class="dash-legend-section" style="margin-top:10px;">Projects</div>
-            ${projLabels.map((l,i)=>`<div class="dash-legend-row"><span class="dash-legend-dot" style="background:${dpColour(DP.project, i)};"></span><span class="dash-legend-label">${l}</span><span class="dash-legend-pct">${d.projectHours>0?dashNum((projData[i]/d.projectHours)*100):"0.0"}%</span><span class="dash-legend-val">${dashNum(projData[i])}h</span></div>`).join("")}` : ""}
+            ${projLabels.map((l,i)=>`<div class="dash-legend-row"><span class="dash-legend-dot" style="background:${dpColour(DP.project, i)};"></span><span class="dash-legend-label">${projEsc(l)}</span><span class="dash-legend-pct">${d.projectHours>0?dashNum((projData[i]/d.projectHours)*100):"0.0"}%</span><span class="dash-legend-val">${dashNum(projData[i])}h</span></div>`).join("")}` : ""}
           ${suppLabels.length ? `<div class="dash-legend-section" style="margin-top:10px;">Departments</div>
-            ${suppLabels.map((l,i)=>`<div class="dash-legend-row"><span class="dash-legend-dot" style="background:${dpColour(DP.support, i)};"></span><span class="dash-legend-label">${l}</span><span class="dash-legend-pct">${d.supportHours>0?dashNum((suppData[i]/d.supportHours)*100):"0.0"}%</span><span class="dash-legend-val">${dashNum(suppData[i])}h</span></div>`).join("")}` : ""}
+            ${suppLabels.map((l,i)=>`<div class="dash-legend-row"><span class="dash-legend-dot" style="background:${dpColour(DP.support, i)};"></span><span class="dash-legend-label">${projEsc(l)}</span><span class="dash-legend-pct">${d.supportHours>0?dashNum((suppData[i]/d.supportHours)*100):"0.0"}%</span><span class="dash-legend-val">${dashNum(suppData[i])}h</span></div>`).join("")}` : ""}
         </div>
       </div>
     </section>
@@ -1044,7 +1044,7 @@ function dashRender() {
         <table class="ledger-table">
           <thead><tr><th>Name</th><th>Total</th><th>Project</th><th>Support</th><th>Project %</th></tr></thead>
           <tbody>${(d.perPerson).map(p=>`<tr>
-            <td><b>${p.FullName||p.fullName}</b></td>
+            <td><b>${projEsc(p.FullName||p.fullName)}</b></td>
             <td>${dashNum(p.worked)}h</td>
             <td>${dashNum(p.project)}h</td>
             <td>${dashNum(p.support)}h</td>
@@ -1168,7 +1168,7 @@ async function dashLoadAndRender() {
     dashRender();
   } catch (err) {
     document.getElementById("dashboardContent").innerHTML =
-      `<div class="card"><h3>Dashboard failed to load</h3><p style="color:var(--red);">${err.message}</p></div>`;
+      `<div class="card"><h3>Dashboard failed to load</h3><p style="color:var(--red);">${projEsc(err.message)}</p></div>`;
   }
 }
 

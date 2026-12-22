@@ -15,7 +15,7 @@ function otStatusPill(status, type) {
   const label = status === "Approved" ? `Approved – ${type || ""}`.trim() : status;
   const colour = status === "Approved" ? "#15916f" : status === "Rejected" ? "#d63a47" : "#8a5a00";
   const bg     = status === "Approved" ? "#e3f8f3" : status === "Rejected" ? "#ffeff0" : "#fff6de";
-  return `<span style="font-size:11px;font-weight:600;color:${colour};background:${bg};border:1px solid ${colour}33;border-radius:999px;padding:2px 9px;">${label}</span>`;
+  return `<span style="font-size:11px;font-weight:600;color:${colour};background:${bg};border:1px solid ${colour}33;border-radius:999px;padding:2px 9px;">${projEsc(label)}</span>`;
 }
 
 // ── Engineer page ──────────────────────────────────────────────────────────
@@ -88,7 +88,7 @@ const overtimeModule = {
       const ledger = bal.ledger || [];
       document.getElementById("otLedger").innerHTML = ledger.length
         ? ledger.map(l => `<div style="display:flex;justify-content:space-between;padding:3px 0;border-bottom:1px solid var(--surface-soft);">
-             <span>${l.entryType}${l.notes ? " · " + l.notes : ""}</span>
+             <span>${projEsc(l.entryType)}${l.notes ? " · " + projEsc(l.notes) : ""}</span>
              <span style="font-weight:600;color:${l.hours < 0 ? "#d63a47" : "#15916f"};">${l.hours > 0 ? "+" : ""}${Number(l.hours).toFixed(2)}h</span>
            </div>`).join("")
         : `<p style="color:var(--slate);">No credit activity yet.</p>`;
@@ -101,7 +101,7 @@ const overtimeModule = {
             <tbody>${mine.map(o => `<tr style="border-top:1px solid var(--surface-soft);">
               <td style="padding:4px 8px;">${otFmtDate(o.workDate)}</td>
               <td style="padding:4px 8px;">${Number(o.hours).toFixed(2)}</td>
-              <td style="padding:4px 8px;">${o.reason || ""}${o.rejectionReason ? `<br><span style="color:var(--red);font-size:11px;">Rejected: ${o.rejectionReason}</span>` : ""}</td>
+              <td style="padding:4px 8px;">${projEsc(o.reason || "")}${o.rejectionReason ? `<br><span style="color:var(--red);font-size:11px;">Rejected: ${projEsc(o.rejectionReason)}</span>` : ""}</td>
               <td style="padding:4px 8px;">${otStatusPill(o.status, o.approvalType)}</td>
             </tr>`).join("")}</tbody></table>`
         : `<p style="color:var(--slate);">No overtime logged yet.</p>`;
@@ -321,16 +321,16 @@ const overtimeAdminModule = {
       if (!s) { el.innerHTML = ""; return; }
       const tile = (label, value, sub) => `
         <div style="background:var(--surface-soft);border:1px solid var(--line);border-radius:12px;padding:14px;">
-          <div style="font-size:11px;font-weight:600;color:var(--slate);text-transform:uppercase;">${label}</div>
-          <div style="font-size:24px;font-weight:700;color:var(--blue-dark);margin-top:4px;">${value}</div>
-          ${sub ? `<div style="font-size:12px;color:var(--muted);margin-top:2px;">${sub}</div>` : ""}
+          <div style="font-size:11px;font-weight:600;color:var(--slate);text-transform:uppercase;">${projEsc(label)}</div>
+          <div style="font-size:24px;font-weight:700;color:var(--blue-dark);margin-top:4px;">${projEsc(value)}</div>
+          ${sub ? `<div style="font-size:12px;color:var(--muted);margin-top:2px;">${projEsc(sub)}</div>` : ""}
         </div>`;
       el.innerHTML =
         tile("Overtime worked", `${Number(s.totalHours).toFixed(1)}h`, `${s.entryCount} entr${s.entryCount===1?"y":"ies"}`) +
         tile("Total cost (pay hours)", `£${Number(s.totalCost).toLocaleString("en-GB",{minimumFractionDigits:2})}`, "") +
         tile("Biggest area", s.biggestArea ? s.biggestArea.area : "—", s.biggestArea ? `${Number(s.biggestArea.hours).toFixed(1)}h` : "");
       byTypeEl.innerHTML = (s.byType||[]).length
-        ? `<div style="display:flex;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--muted);">${s.byType.map(t=>`<span><b>${t.timeType}:</b> ${Number(t.hours).toFixed(1)}h</span>`).join("")}</div>`
+        ? `<div style="display:flex;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--muted);">${s.byType.map(t=>`<span><b>${projEsc(t.timeType)}:</b> ${Number(t.hours).toFixed(1)}h</span>`).join("")}</div>`
         : "";
     } catch { el.innerHTML = ""; }
   },
@@ -343,10 +343,10 @@ const overtimeAdminModule = {
       el.innerHTML = list.map(o => `
         <div style="border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px;">
           <div style="display:flex;justify-content:space-between;font-weight:600;">
-            <span>${o.userName}${o.salaryNo ? ` <span style="font-weight:400;color:var(--slate);">#${o.salaryNo}</span>` : ""}</span><span>${Number(o.hours).toFixed(2)}h · ${otFmtDate(o.workDate)}</span>
+            <span>${projEsc(o.userName)}${o.salaryNo ? ` <span style="font-weight:400;color:var(--slate);">#${projEsc(o.salaryNo)}</span>` : ""}</span><span>${Number(o.hours).toFixed(2)}h · ${otFmtDate(o.workDate)}</span>
           </div>
-          <div style="font-size:12px;color:var(--muted);margin:4px 0;">${[o.timeType, o.areaName, o.chargeCode, o.activityName].filter(Boolean).join(" · ")}${o.pay != null ? ` · £${Number(o.pay).toFixed(2)}` : ""}</div>
-          <p style="color:var(--muted);font-size:13px;margin:6px 0;">${o.reason || ""}</p>
+          <div style="font-size:12px;color:var(--muted);margin:4px 0;">${projEsc([o.timeType, o.areaName, o.chargeCode, o.activityName].filter(Boolean).join(" · "))}${o.pay != null ? ` · £${Number(o.pay).toFixed(2)}` : ""}</div>
+          <p style="color:var(--muted);font-size:13px;margin:6px 0;">${projEsc(o.reason || "")}</p>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             <button class="primary-btn" style="font-size:12px;padding:4px 16px;" data-ot-approve="${o.overtimeEntryId}">Approve</button>
             <button class="danger-btn" style="font-size:12px;padding:4px 16px;" data-ot-reject="${o.overtimeEntryId}">Reject</button>
@@ -381,7 +381,7 @@ const overtimeAdminModule = {
       el.innerHTML = rows.length
         ? `<table style="width:100%;border-collapse:collapse;font-size:13px;">
             <tbody>${rows.map(r => `<tr style="border-top:1px solid var(--surface-soft);">
-              <td style="padding:4px 8px;">${r.userName}</td>
+              <td style="padding:4px 8px;">${projEsc(r.userName)}</td>
               <td style="padding:4px 8px;text-align:right;font-weight:600;color:${r.balance < 0 ? "#d63a47" : "#086575"};">${Number(r.balance).toFixed(2)}h</td>
             </tr>`).join("")}</tbody></table>`
         : `<p style="color:var(--slate);">No credit balances yet.</p>`;
@@ -410,7 +410,7 @@ const overtimeAdminModule = {
       const sel = document.getElementById(id); if (!sel) return;
       const cur = sel.value;
       const opts = [...new Set(values.filter(Boolean))].sort();
-      sel.innerHTML = `<option value="">${allLabel}</option>` + opts.map(v => `<option value="${v}">${v}</option>`).join("");
+      sel.innerHTML = `<option value="">${allLabel}</option>` + opts.map(v => `<option value="${projEsc(v)}">${projEsc(v)}</option>`).join("");
       if (opts.includes(cur)) sel.value = cur;
     };
     fill("otFilterPerson", list.map(o => o.userName), "All people");
@@ -450,16 +450,16 @@ const overtimeAdminModule = {
           <th style="padding:4px 8px;">Status</th></tr></thead>
         <tbody>${list.map(o => `<tr style="border-top:1px solid var(--surface-soft);">
           <td style="padding:4px 8px;">${otFmtDate(o.workDate)}</td>
-          <td style="padding:4px 8px;">${o.userName}</td>
-          <td style="padding:4px 8px;">${o.salaryNo || ""}</td>
-          <td style="padding:4px 8px;">${o.timeType || ""}</td>
+          <td style="padding:4px 8px;">${projEsc(o.userName)}</td>
+          <td style="padding:4px 8px;">${projEsc(o.salaryNo || "")}</td>
+          <td style="padding:4px 8px;">${projEsc(o.timeType || "")}</td>
           <td style="padding:4px 8px;">${Number(o.hours).toFixed(2)}</td>
           <td style="padding:4px 8px;">${o.pay != null ? Number(o.pay).toFixed(2) : ""}</td>
-          <td style="padding:4px 8px;">${o.areaName || ""}</td>
-          <td style="padding:4px 8px;">${o.chargeCode || ""}</td>
-          <td style="padding:4px 8px;">${o.activityName || ""}</td>
-          <td style="padding:4px 8px;white-space:normal;">${o.reason || ""}</td>
-          <td style="padding:4px 8px;">${o.auth || ""}</td>
+          <td style="padding:4px 8px;">${projEsc(o.areaName || "")}</td>
+          <td style="padding:4px 8px;">${projEsc(o.chargeCode || "")}</td>
+          <td style="padding:4px 8px;">${projEsc(o.activityName || "")}</td>
+          <td style="padding:4px 8px;white-space:normal;">${projEsc(o.reason || "")}</td>
+          <td style="padding:4px 8px;">${projEsc(o.auth || "")}</td>
           <td style="padding:4px 8px;">${otStatusPill(o.status, o.approvalType)}</td>
         </tr>`).join("")}</tbody></table></div>`;
   },
@@ -484,8 +484,8 @@ const overtimeAdminModule = {
             <th style="padding:4px 8px;text-align:right;">Pay hours</th>
             <th style="padding:4px 8px;text-align:right;">Pay £</th></tr></thead>
           <tbody>${people.map(r => `<tr style="border-top:1px solid var(--surface-soft);">
-            <td style="padding:4px 8px;">${r.name}</td>
-            <td style="padding:4px 8px;">${r.salaryNo || ""}</td>
+            <td style="padding:4px 8px;">${projEsc(r.name)}</td>
+            <td style="padding:4px 8px;">${projEsc(r.salaryNo || "")}</td>
             <td style="padding:4px 8px;text-align:right;font-weight:700;">${Number(r.hours).toFixed(2)}</td>
             <td style="padding:4px 8px;text-align:right;font-weight:600;color:var(--blue-dark);">£${Number(r.pay).toLocaleString("en-GB",{minimumFractionDigits:2})}</td>
           </tr>`).join("")}</tbody>

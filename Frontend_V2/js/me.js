@@ -465,7 +465,7 @@ async function meLoad() {
       <!-- Welcome banner -->
       <section class="me-hello">
         <div>
-          <strong>Hello, ${name.split(" ")[0]}</strong>
+          <strong>Hello, ${meEsc(name.split(" ")[0])}</strong>
           <span>${new Date().toLocaleDateString("en-GB",{weekday:"long",day:"numeric",month:"long",year:"numeric"})}</span>
         </div>
         <dl>
@@ -518,7 +518,7 @@ async function meLoad() {
                   <td>${meUkDate((e.entryDate||e.EntryDate||"").split("T")[0])}</td>
                   <td><span style="background:${col}1f;color:var(--text);border-radius:6px;padding:2px 7px;font-size:11px;font-weight:600;">${lbl}</span></td>
                   <td style="font-weight:700;">${meNum(hrs)}h</td>
-                  <td style="color:var(--slate);max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${e.notes||e.Notes||""}</td>
+                  <td style="color:var(--slate);max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${meEsc(e.notes||e.Notes||"")}</td>
                 </tr>`;
               }).join("")}</tbody>
             </table>
@@ -591,8 +591,8 @@ async function meLoad() {
             return `<div style="border:1px solid var(--line);border-radius:var(--radius-sm);padding:14px;">
               <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:10px;gap:6px;">
                 <div>
-                  <div style="font-size:10px;color:var(--slate);font-weight:600;text-transform:uppercase;letter-spacing:.05em;">${cd}</div>
-                  <div style="font-size:13px;font-weight:700;color:var(--text);">${nm}</div>
+                  <div style="font-size:10px;color:var(--slate);font-weight:600;text-transform:uppercase;letter-spacing:.05em;">${meEsc(cd)}</div>
+                  <div style="font-size:13px;font-weight:700;color:var(--text);">${meEsc(nm)}</div>
                 </div>
                 <span style="background:${rc}14;color:${rc};border:1px solid ${rc}33;border-radius:999px;padding:2px 8px;font-size:10px;font-weight:700;white-space:nowrap;">${rl}</span>
               </div>
@@ -632,7 +632,7 @@ async function meLoad() {
             return `<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--surface-soft);">
               <span style="font-size:18px;">${cfg.emoji}</span>
               <div style="flex:1;">
-                <div style="font-size:12px;font-weight:600;color:${cfg.col};">${cfg.label}</div>
+                <div style="font-size:12px;font-weight:600;color:${cfg.col};">${meEsc(cfg.label)}</div>
                 <div style="font-size:11px;color:var(--slate);">${s}${s!==e?` → ${e}`:""}</div>
               </div>
               <button data-me-del="${id}" style="width:20px;height:20px;border:1px solid var(--line);border-radius:999px;background:var(--surface-soft);cursor:pointer;font-size:10px;color:var(--slate);">✕</button>
@@ -646,7 +646,7 @@ async function meLoad() {
           ${todayAbsent.length ? `<div style="display:flex;flex-wrap:wrap;gap:6px;">
             ${todayAbsent.map(h => {
               const n = h.fullName||h.FullName||"Colleague";
-              return `<span style="background:var(--green-soft);border:1px solid var(--green-line);border-radius:999px;padding:5px 12px;font-size:12px;font-weight:600;color:var(--green-dark);">🌴 ${n}</span>`;
+              return `<span style="background:var(--green-soft);border:1px solid var(--green-line);border-radius:999px;padding:5px 12px;font-size:12px;font-weight:600;color:var(--green-dark);">🌴 ${meEsc(n)}</span>`;
             }).join("")}
           </div>` : `<div style="text-align:center;padding:20px;color:var(--slate);font-size:12px;">
             Everyone is in today.
@@ -683,7 +683,7 @@ async function meLoad() {
     console.error('[ME] Dashboard error:', err);
     host.innerHTML = `<div style="padding:32px;background:var(--red-soft);border-radius:16px;margin:16px;">
       <div style="font-size:16px;font-weight:700;color:var(--red);margin-bottom:8px;">⚠ Dashboard error</div>
-      <div style="font-size:13px;color:var(--red-dark);font-family:monospace;">${err.message}</div>
+      <div style="font-size:13px;color:var(--red-dark);font-family:monospace;">${meEsc(err.message)}</div>
       <div style="font-size:11px;color:var(--slate);margin-top:8px;">Check browser console for full details.</div>
     </div>`;
   }

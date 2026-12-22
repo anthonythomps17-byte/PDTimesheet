@@ -40,7 +40,7 @@ function holPresenceChip(p) {
   const type = holPick(p, "presenceType", "PresenceType") || "";
   const cfg  = PRESENCE_CONFIG[type] || { label: type, emoji: "📍", colour: "#5b6e84", bg: "#f7fafd" };
   const name = holPick(p, "fullName", "FullName") || "";
-  return `<span class="presence-chip" style="background:${cfg.bg};color:${cfg.colour};border:1px solid ${cfg.colour}44;">${cfg.emoji} ${name}</span>`;
+  return `<span class="presence-chip" style="background:${cfg.bg};color:${cfg.colour};border:1px solid ${cfg.colour}44;">${cfg.emoji} ${projEsc(name)}</span>`;
 }
 
 
@@ -436,7 +436,7 @@ function holRenderCalendar() {
       const personChips = rows.slice(0, 4).map(row => {
         const name = holPick(row, "fullName", "FullName") || "Holiday";
         const extraRow = holBool(holPick(row, "usesExtraHoursWorked", "UsesExtraHoursWorked"));
-        return `<span class="holiday-person-chip" style="${holPersonStyle(row)}">${extraRow ? "Extra" : "Annual"}: ${name}</span>`;
+        return `<span class="holiday-person-chip" style="${holPersonStyle(row)}">${extraRow ? "Extra" : "Annual"}: ${projEsc(name)}</span>`;
       }).join("");
 
       const more = rows.length > 4
@@ -448,7 +448,7 @@ function holRenderCalendar() {
       const presenceChips  = presenceForDay.map(p => holPresenceChip(p)).join("");
 
       const labels = [
-        bank ? `<span class="holiday-day-label bank">${holPick(bank, "holidayName", "HolidayName") || "Bank Holiday"}</span>` : "",
+        bank ? `<span class="holiday-day-label bank">${projEsc(holPick(bank, "holidayName", "HolidayName") || "Bank Holiday")}</span>` : "",
         dayClass === "non-working" && !outside ? `<span class="holiday-day-label nonwork">Non-working day</span>` : "",
         personChips,
         presenceChips,
@@ -488,14 +488,14 @@ function holRowHtml(row, showUser = false) {
   return `
     <div class="holiday-row ${extra ? "extra" : ""} ${cancelled ? "cancelled" : ""}" style="${holPersonStyle(row)}">
       ${showUser
-        ? `<span class="holiday-row-user"><i class="holiday-user-dot"></i>User: <b>${userName}</b></span>`
+        ? `<span class="holiday-row-user"><i class="holiday-user-dot"></i>User: <b>${projEsc(userName)}</b></span>`
         : `<span>Type: <b>${extra ? "Extra Hours" : "Annual Leave"}</b></span>`
       }
       <span>Start: <b>${holUkDate(holPick(row, "startDate", "StartDate"))}</b></span>
       <span>End: <b>${holUkDate(holPick(row, "endDate", "EndDate"))}</b></span>
       <span>${holBool(holPick(row, "isHalfDay", "IsHalfDay")) ? "<b>Half day</b>" : "<b>Full day</b>"}</span>
-      <span>Status: <b>${status}</b></span>
-      <span>Notes: ${holPick(row, "notes", "Notes") || ""}</span>
+      <span>Status: <b>${projEsc(status)}</b></span>
+      <span>Notes: ${projEsc(holPick(row, "notes", "Notes") || "")}</span>
       ${!showUser && !cancelled ? `<button type="button" class="danger-btn" data-cancel-holiday="${id}">Cancel</button>` : `<span></span>`}
     </div>
   `;
@@ -574,7 +574,7 @@ function holRenderExtraHoursLedger() {
                 <td>${date}</td>
                 <td style="color:${col};font-weight:700;">${hrs>=0?"+":""}${hrs.toFixed(2)}h</td>
                 <td style="font-weight:700;">${r._running.toFixed(2)}h</td>
-                <td style="color:var(--muted);font-size:11px;">${reason}</td>
+                <td style="color:var(--muted);font-size:11px;">${projEsc(reason)}</td>
               </tr>`;
             }).join("")}</tbody>
           </table>
@@ -615,12 +615,12 @@ function holRenderExtraHoursLedger() {
                 ? '<span style="color:var(--red);font-weight:700;">Holiday used</span>'
                 : type === "HolidayRefund"
                   ? '<span style="color:var(--green);font-weight:700;">Holiday refund</span>'
-                  : type;
+                  : projEsc(type);
               return `<tr>
                 <td>${holUkDate(r.entryDate||r.EntryDate)}</td>
                 <td>${lbl}</td>
                 <td style="color:${col};font-weight:700;">${hrs>=0?"+":""}${hrs.toFixed(2)}h</td>
-                <td style="color:var(--muted);">${r.reason||r.Reason||""}</td>
+                <td style="color:var(--muted);">${projEsc(r.reason||r.Reason||"")}</td>
               </tr>`;
             }).join("")}</tbody>
           </table>
@@ -916,9 +916,9 @@ function holRenderPresenceToday() {
     return `<div style="background:${cfg.bg};border:1px solid ${cfg.colour}44;border-radius:14px;padding:10px 14px;display:flex;align-items:center;gap:10px;min-width:180px;">
       <span style="font-size:20px;">${cfg.emoji}</span>
       <div style="flex:1;">
-        <div style="font-weight:700;font-size:13px;">${name}</div>
-        <div style="font-size:11px;color:${cfg.colour};font-weight:600;">${cfg.label}</div>
-        ${note ? `<div style="font-size:11px;color:var(--muted);margin-top:2px;">${note}</div>` : ""}
+        <div style="font-weight:700;font-size:13px;">${projEsc(name)}</div>
+        <div style="font-size:11px;color:${cfg.colour};font-weight:600;">${projEsc(cfg.label)}</div>
+        ${note ? `<div style="font-size:11px;color:var(--muted);margin-top:2px;">${projEsc(note)}</div>` : ""}
       </div>
       ${isMe ? `<button type="button" data-delete-presence="${id}" style="width:24px;height:24px;border:1px solid ${cfg.colour}44;border-radius:999px;background:#fff;cursor:pointer;font-size:12px;color:var(--muted);">✕</button>` : ""}
     </div>`;

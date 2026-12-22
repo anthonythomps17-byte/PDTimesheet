@@ -112,7 +112,7 @@ function tsProjectOptions(selectedId) {
     const id = tsPick(p, "projectId", "ProjectId");
     const code = tsPick(p, "projectCode", "ProjectCode") || "";
     const name = tsPick(p, "projectName", "ProjectName") || "";
-    return `<option value="${id}" ${String(id) === String(selectedId || "") ? "selected" : ""}>${name}</option>`;
+    return `<option value="${id}" ${String(id) === String(selectedId || "") ? "selected" : ""}>${projEsc(name)}</option>`;
   }).join("");
 }
 
@@ -123,7 +123,7 @@ function tsProjectDatalistOptions() {
     const code = tsPick(p, "projectCode", "ProjectCode") || "";
     const name = tsPick(p, "projectName", "ProjectName") || "";
     const id   = tsPick(p, "projectId", "ProjectId");
-    return `<option data-id="${id}" value="${name}"></option>`;
+    return `<option data-id="${id}" value="${projEsc(name)}"></option>`;
   }).join("");
 }
 
@@ -160,7 +160,7 @@ function tsDepartmentOptions(selectedId) {
   return `<option value="">Select department</option>` + timesheetState.departments.map(d => {
     const id = tsPick(d, "departmentId", "DepartmentId");
     const name = tsPick(d, "departmentName", "DepartmentName");
-    return `<option value="${id}" ${String(id) === String(selectedId || "") ? "selected" : ""}>${name}</option>`;
+    return `<option value="${id}" ${String(id) === String(selectedId || "") ? "selected" : ""}>${projEsc(name)}</option>`;
   }).join("");
 }
 
@@ -327,7 +327,7 @@ function tsEntryRow(entry = {}, dateText) {
       </td>
       <td>
         <input data-field="projectSearch" list="${rowUid}" placeholder="Type to search project…"
-          value="${String(projectLabel).replaceAll('"', "&quot;")}"
+          value="${projEsc(projectLabel)}"
           ${isProject ? "" : "disabled"}
           autocomplete="off"
           style="min-width:160px;" />
@@ -338,7 +338,7 @@ function tsEntryRow(entry = {}, dateText) {
         <select data-field="departmentId" ${noProjDept ? "disabled" : ""}>${tsDepartmentOptions(departmentId)}</select>
       </td>
       <td><input data-field="hours" type="number" min="0" max="24" step="0.25" value="${hours}" /></td>
-      <td><input data-field="notes" value="${String(notes).replaceAll('"', "&quot;")}" /><input type="hidden" data-field="taskId" value="${taskId}" /></td>
+      <td><input data-field="notes" value="${projEsc(notes)}" /><input type="hidden" data-field="taskId" value="${taskId}" /></td>
       <td><button type="button" class="table-action-btn danger" data-action="remove-entry">Delete</button></td>
     </tr>
   `;
@@ -357,10 +357,10 @@ function tsDayBlock(dateText, entries) {
   const locked = Boolean(bank || holiday);
 
   const badges = [
-    bank ? `<span class="day-badge bank">${tsPick(bank, "holidayName", "HolidayName") || "Bank Holiday"}</span>` : "",
+    bank ? `<span class="day-badge bank">${projEsc(tsPick(bank, "holidayName", "HolidayName") || "Bank Holiday")}</span>` : "",
     holiday ? `<span class="day-badge holiday">${tsPick(holiday, "usesExtraHoursWorked", "UsesExtraHoursWorked") ? "Extra Hours Leave" : "Annual Leave"}</span>` : "",
     weekend ? `<span class="day-badge weekend">Weekend</span>` : "",
-    nonWorking ? `<span class="day-badge nonwork" title="Not a working day on ${timesheetState.patternName || "your pattern"} — hours here count as extra">Non-working day</span>` : ""
+    nonWorking ? `<span class="day-badge nonwork" title="Not a working day on ${projEsc(timesheetState.patternName || "your pattern")} — hours here count as extra">Non-working day</span>` : ""
   ].join("");
 
   return `
@@ -563,9 +563,9 @@ function tsRenderExtraHours(extraHours) {
                 ${extraHours.map(row => `
                   <tr>
                     <td>${tsUkDate(tsPick(row, "entryDate", "EntryDate"))}</td>
-                    <td>${tsPick(row, "entryType", "EntryType")}</td>
+                    <td>${projEsc(tsPick(row, "entryType", "EntryType"))}</td>
                     <td>${tsNum(tsPick(row, "hours", "Hours"))}</td>
-                    <td>${tsPick(row, "reason", "Reason") || ""}</td>
+                    <td>${projEsc(tsPick(row, "reason", "Reason") || "")}</td>
                   </tr>
                 `).join("")}
               </tbody>
@@ -639,7 +639,7 @@ function tsRenderShell() {
       <div id="tsNotifications" class="ts-notifs" style="display:none;"></div>
       <section class="timesheet-control-card">
         <div class="timesheet-control-grid login-only">
-          <label>User<div class="login-user-chip">${tsCurrentUserName()}</div></label>
+          <label>User<div class="login-user-chip">${projEsc(tsCurrentUserName())}</div></label>
           <label>Week start<input id="tsWeekStart" type="date" value="${timesheetState.weekStart}" /></label>
           <div class="week-toggle-row">
             <button type="button" class="secondary-btn" id="tsThisWeekBtn">This week</button>
@@ -750,7 +750,7 @@ async function tsLoadNotifications() {
     host.style.display = "";
     host.innerHTML = notifications.map(n => {
       const isError = n.level === "error";
-      return `<div class="notif-item ${isError ? "notif-error" : "notif-warning"}"><span class="notif-icon">${isError ? "⚠" : "🔔"}</span><span class="notif-text">${n.message}</span></div>`;
+      return `<div class="notif-item ${isError ? "notif-error" : "notif-warning"}"><span class="notif-icon">${isError ? "⚠" : "🔔"}</span><span class="notif-text">${projEsc(n.message)}</span></div>`;
     }).join("");
   } catch {}
 }
