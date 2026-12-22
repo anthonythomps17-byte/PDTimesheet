@@ -6,7 +6,7 @@ const meState = {};
 
 function meUserId()  { const u = window.getSessionUser?.(); return Number(u?.userId||u?.UserId||0); }
 function meName()    { const u = window.getSessionUser?.(); return u?.fullName||u?.FullName||u?.username||"Me"; }
-function meToday()   { return new Date().toISOString().slice(0,10); }
+function meToday()   { return pdYmd(); }
 function meFYStart() {
   const now = new Date();
   const y   = now.getMonth()+1 >= 4 ? now.getFullYear() : now.getFullYear()-1;
@@ -39,20 +39,18 @@ function meBar(pct, col) {
   </div>`;
 }
 
-// Count working days between two dates (Mon-Fri, excl bank holidays)
-function meWorkingDays(start, end, bankHolidays = []) {
-  let count = 0;
-  const s  = new Date(start + "T00:00:00");
-  const e  = new Date(end   + "T00:00:00");
-  // Accept Set, Array, or anything else safely
-  const bh = bankHolidays instanceof Set ? bankHolidays :
-             Array.isArray(bankHolidays) ? new Set(bankHolidays.map(b => String(b).split("T")[0])) :
-             new Set();
-  for (let d = new Date(s); d <= e; d.setDate(d.getDate()+1)) {
-    const dow = d.getDay();
-    if (dow > 0 && dow < 6 && !bh.has(d.toISOString().slice(0,10))) count++;
+// Days of leave a booking takes, counted as on the Holidays page: the person's own working days, bank holidays
+// left out, half days as half each. from/to: only the part inside those dates.
+function meLeaveDays(h, workDays, bankDates, from = "", to = "9999") {
+  const day = v => String(v || "").split("T")[0];
+  const s = day(h.startDate || h.StartDate), e = day(h.endDate || h.EndDate);
+  if (!s || !e) return 0;
+  let days = 0;
+  for (const d = new Date(s + "T12:00:00"), last = new Date(e + "T12:00:00"); d <= last; d.setDate(d.getDate() + 1)) {
+    const ymd = pdYmd(d);
+    if (ymd >= from && ymd <= to && workDays.includes(d.getDay()) && !bankDates.has(ymd)) days += h.isHalfDay || h.IsHalfDay ? 0.5 : 1;
   }
-  return count;
+  return days;
 }
 
 // ── My Priorities ─────────────────────────────────────────────────────────────
@@ -345,6 +343,7 @@ async function meLoad() {
   const today    = meToday();
   const wkStart  = meWeekStart();
   const fyStart  = meFYStart();
+  const fyEnd    = `${Number(fyStart.slice(0, 4)) + 1}-03-31`;
 
   meState.prioMonth    ||= meMonthKey();
   meState.prioExpanded ||= new Set();
@@ -353,16 +352,17 @@ async function meLoad() {
   try {
     const safe = (p, fallback) => apiRequest(p).catch(() => fallback);
 
-    const [tsRes, holRes, teamHolRes, extraRes, projRes, presRes] = await Promise.all([
+    const [tsRes, holRes, teamHolRes, extraRes, projRes, presRes, , bankRes, patternRes] = await Promise.all([
       safe(`/api/timesheets/user/${uid}/week/${wkStart}`, null),
       safe(`/api/holidays/user/${uid}`, []),
       safe(`/api/holidays/team`, []),
       safe(`/api/extra-hours/user/${uid}`, {}),
       safe(`/api/projects/financial-dashboard`, []),
       safe(`/api/presence/user/${uid}?from=${today}&to=2099-12-31`, []),
-      meFetchPriorities()   // fills meState.priorities
+      meFetchPriorities(),   // fills meState.priorities
+      safe(`/api/bank-holidays?from=${fyStart}&to=${Number(fyEnd.slice(0, 4)) + 1}-12-31`, []),
+      safe(`/api/working-patterns/for-user/${uid}`, null)
     ]);
-    const bankRes = [];
 
     // ── Timesheet ─────────────────────────────────────────────────────────────
     const ts        = tsRes || {};
@@ -387,33 +387,14 @@ async function meLoad() {
     const allHols  = Array.isArray(holRes) ? holRes : [];
     const booked   = allHols.filter(h => (h.status||h.Status) === "Booked");
 
-    // Bank holidays — handle any response shape safely
-    const bankArr   = Array.isArray(bankRes) ? bankRes : [];
-    const bankDates = new Set(bankArr.map(b => {
-      if (!b) return "";
-      if (typeof b === "string") return b.split("T")[0];
-      return String(b.holidayDate||b.HolidayDate||b.date||b.Date||"").split("T")[0];
-    }).filter(s => s.length === 10));
+    const bankDates = new Set((Array.isArray(bankRes) ? bankRes : []).map(b => String(b.holidayDate || b.HolidayDate || "").split("T")[0]));
+    const patternDays = patternRes?.workDays || patternRes?.WorkDays;
+    const workDays = Array.isArray(patternDays) && patternDays.length ? patternDays.map(Number) : [1, 2, 3, 4, 5];
 
-    // Count actual working days for the financial year
+    // Annual leave this holiday year. Leave taken from extra hours has its own balance
     const ANNUAL_ALLOWANCE = 26;
-    const daysTaken = booked
-      .filter(h => (h.startDate||h.StartDate||"").split("T")[0] >= fyStart)
-      .reduce((s, h) => {
-        if (h.isHalfDay||h.IsHalfDay) return s + 0.5;
-        const sd = (h.startDate||h.StartDate||"").split("T")[0];
-        const ed = (h.endDate  ||h.EndDate  ||"").split("T")[0];
-        if (!sd || !ed) return s;
-        let count = 0;
-        const start = new Date(sd + "T00:00:00");
-        const end   = new Date(ed + "T00:00:00");
-        for (let d = new Date(start); d <= end; d.setDate(d.getDate()+1)) {
-          const dow = d.getDay();
-          const ds  = d.toISOString().slice(0,10);
-          if (dow > 0 && dow < 6 && !bankDates.has(ds)) count++;
-        }
-        return s + count;
-      }, 0);
+    const daysTaken = booked.filter(h => !(h.usesExtraHoursWorked || h.UsesExtraHoursWorked))
+      .reduce((n, h) => n + meLeaveDays(h, workDays, bankDates, fyStart, fyEnd), 0);
     const daysRemaining = Math.max(0, ANNUAL_ALLOWANCE - daysTaken);
 
     const upcoming   = booked
@@ -544,9 +525,7 @@ async function meLoad() {
               const e   = meUkDate((h.endDate  ||h.EndDate  ||"").split("T")[0]);
               const ext = h.usesExtraHoursWorked||h.UsesExtraHoursWorked;
               const col = ext?"#6b5bc7":"#15916f";
-              const sd  = (h.startDate||h.StartDate||"").split("T")[0];
-              const ed  = (h.endDate  ||h.EndDate  ||"").split("T")[0];
-              const days= (h.isHalfDay||h.IsHalfDay)?0.5:meWorkingDays(sd,ed,bankDates);
+              const days= meLeaveDays(h, workDays, bankDates);
               return `<div style="display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid var(--surface-soft);">
                 <div style="width:32px;height:32px;border-radius:10px;background:${col}14;display:flex;align-items:center;justify-content:center;font-size:14px;flex-shrink:0;">🌴</div>
                 <div style="flex:1;">

@@ -222,7 +222,8 @@ function pdMenu(at, items, opts = {}) {
   return menu;
 }
 
-function pdYmd(d) {
+// toISOString() is UTC, so in summer time it gives the day before for a date at midnight
+function pdYmd(d = new Date()) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 

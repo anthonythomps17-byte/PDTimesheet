@@ -18,12 +18,12 @@ const dashState = {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-function dashToday() { return new Date().toISOString().slice(0,10); }
+function dashToday() { return pdYmd(); }
 
 function dashWeekStart(d = new Date()) {
   const x = new Date(d);
   x.setDate(x.getDate() - (x.getDay()+6)%7);
-  return x.toISOString().slice(0,10);
+  return pdYmd(x);
 }
 
 function dashMonthStart() {
@@ -46,7 +46,11 @@ function dashFinancialYearEnd() {
 
 function dashRangeForMode(mode) {
   const t = dashToday();
-  if (mode === "week")  return { from: dashWeekStart(), to: t };
+  if (mode === "week") {   // to Sunday: hours count by the day worked, and are set against the whole week's allocated hours
+    const sunday = new Date();
+    sunday.setDate(sunday.getDate() - (sunday.getDay() + 6) % 7 + 6);
+    return { from: dashWeekStart(), to: pdYmd(sunday) };
+  }
   if (mode === "month") return { from: dashMonthStart(), to: t };
   if (mode === "year")  return { from: dashFinancialYearStart(), to: dashFinancialYearEnd() };
   return { from: dashState.from || dashMonthStart(), to: dashState.to || t };

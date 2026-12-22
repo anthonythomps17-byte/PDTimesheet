@@ -892,7 +892,7 @@ function holRenderPresenceToday() {
   const host = document.getElementById("presenceTodayGrid");
   if (!host) return;
 
-  const today   = holDateOnly(new Date().toISOString());
+  const today   = pdYmd();
   const todayEntries = holidaysState.presenceEntries.filter(p => {
     const s = holDateOnly(holPick(p, "startDate", "StartDate"));
     const e = holDateOnly(holPick(p, "endDate",   "EndDate"));
@@ -947,7 +947,7 @@ function holRenderPresenceToday() {
 function holShowPresenceModal() {
   document.getElementById("presenceModal")?.remove();
 
-  const today = holDateOnly(new Date().toISOString());
+  const today = pdYmd();
   const typeOptions = Object.entries(PRESENCE_CONFIG).map(([key, cfg]) =>
     `<button type="button" class="presence-type-btn" data-type="${key}"
       style="background:${cfg.bg};border:2px solid transparent;border-radius:14px;padding:12px 16px;cursor:pointer;text-align:left;display:flex;align-items:center;gap:10px;transition:border-color .15s;">

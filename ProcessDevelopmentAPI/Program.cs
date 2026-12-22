@@ -672,11 +672,16 @@ app.MapGet("/api/resource-loading", async (AppDbContext db) =>
     // Actual project hours: user -> projectId -> hours ; non-project: user -> worktype -> hours
     // Actual counts time booked to ANY project (active, on-hold, or completed) —
     // completing a project doesn't un-spend the hours people put into it.
+    // Counted from 1 April, like the capacity it's set against. everProj keeps the whole life of each project,
+    // which is what its planned hours cover.
+    var everProj   = new Dictionary<(int user, int project), decimal>();
     var actualProj = new Dictionary<int, Dictionary<int, decimal>>();
     var actualType = new Dictionary<int, Dictionary<string, decimal>>();
     foreach (var e in allEntries)
     {
         if (!weekUser.TryGetValue(e.TimesheetWeekId, out var uid)) continue;
+        if (e.ProjectId != null) everProj[(uid, e.ProjectId.Value)] = everProj.GetValueOrDefault((uid, e.ProjectId.Value)) + e.Hours;
+        if (e.EntryDate < fyStart) continue;
         if (e.ProjectId != null)
         {
             if (!actualProj.TryGetValue(uid, out var bp)) { bp = new(); actualProj[uid] = bp; }
@@ -744,7 +749,8 @@ app.MapGet("/api/resource-loading", async (AppDbContext db) =>
                 Kind = "project",
                 Label = projName.TryGetValue(pid, out var n) ? n : $"Project {pid}",
                 Planned = pProj.TryGetValue(pid, out var pl) ? decimal.Round(pl, 2) : 0m,
-                Actual  = aProj.TryGetValue(pid, out var ac) ? decimal.Round(ac, 2) : 0m
+                Actual  = aProj.TryGetValue(pid, out var ac) ? decimal.Round(ac, 2) : 0m,
+                ActualEver = decimal.Round(everProj.GetValueOrDefault((u.UserId, pid)), 2)
             });
         if (pStand != null)
             foreach (var s in pStand)
@@ -1157,14 +1163,20 @@ app.MapGet("/api/timesheets/user/{userId:int}/week/{weekStartDate}", async (int 
     });
 });
 
-app.MapPost("/api/timesheets/save", async (SaveTimesheetRequest request, AppDbContext db) =>
+app.MapPost("/api/timesheets/save", async (SaveTimesheetRequest request, ClaimsPrincipal userClaims, AppDbContext db) =>
 {
+    if (NotYours(userClaims, request.UserId) is { } refused) return refused;
+
     var userExists = await db.Users.AnyAsync(u => u.UserId == request.UserId && u.IsActive);
 
     if (!userExists)
     {
         return Results.BadRequest(new { success = false, message = "User does not exist or is inactive." });
     }
+
+    // Checked before anything is changed, so a refused save leaves the week as it was
+    if (TimesheetRules.CheckWeek(request.WeekStartDate, request.Entries.Select(e => new WeekEntry(e.EntryDate, e.Hours, e.WorkType, e.ProjectId, e.DepartmentId))) is { } problem)
+        return Results.BadRequest(new { success = false, message = problem });
 
     var weekStartDate = request.WeekStartDate.Date;
     var allocatedResult = await CalculateAllocatedHours(db, request.UserId, weekStartDate);
@@ -1201,6 +1213,10 @@ app.MapPost("/api/timesheets/save", async (SaveTimesheetRequest request, AppDbCo
         .Where(e => e.TimesheetWeekId == week.TimesheetWeekId)
         .ToListAsync();
 
+    // Hours logged from My Work or Claude, or in another window, since the page read this week: don't write over them
+    if (request.KnownEntryIds != null && !request.KnownEntryIds.ToHashSet().SetEquals(oldEntries.Select(e => e.TimesheetEntryId)))
+        return Results.Json(new { success = false, changedElsewhere = true, message = "This week was changed somewhere else since you opened it. Load the week again before saving." }, statusCode: 409);
+
     db.TimesheetEntries.RemoveRange(oldEntries);
 
     foreach (var entry in request.Entries)
@@ -1210,25 +1226,11 @@ app.MapPost("/api/timesheets/save", async (SaveTimesheetRequest request, AppDbCo
             continue;
         }
 
-        if (entry.Hours > 15)
-        {
-            return Results.BadRequest(new { success = false, message = "One entry is over 15 hours. Please check the timesheet." });
-        }
-
-        if (entry.WorkType == "Project" && entry.ProjectId == null)
-        {
-            return Results.BadRequest(new { success = false, message = "Project work requires a project." });
-        }
-
         if (entry.WorkType == "Training" || entry.WorkType == "Other"
             || entry.WorkType == "Admin" || entry.WorkType == "Reporting")
         {
             entry.ProjectId    = null;
             entry.DepartmentId = null;
-        }
-        else if (entry.WorkType == "DepartmentSupport" && entry.DepartmentId == null)
-        {
-            return Results.BadRequest(new { success = false, message = "Department support requires a department." });
         }
 
         db.TimesheetEntries.Add(new TimesheetEntry
@@ -1257,7 +1259,7 @@ app.MapPost("/api/timesheets/save", async (SaveTimesheetRequest request, AppDbCo
 });
 
 
-app.MapPost("/api/timesheets/entry/delete", async (DeleteTimesheetEntryRequest request, AppDbContext db) =>
+app.MapPost("/api/timesheets/entry/delete", async (DeleteTimesheetEntryRequest request, ClaimsPrincipal userClaims, AppDbContext db) =>
 {
     var entry = await db.TimesheetEntries
         .FirstOrDefaultAsync(e => e.TimesheetEntryId == request.TimesheetEntryId);
@@ -1269,6 +1271,8 @@ app.MapPost("/api/timesheets/entry/delete", async (DeleteTimesheetEntryRequest r
 
     var week = await db.TimesheetWeeks
         .FirstOrDefaultAsync(w => w.TimesheetWeekId == entry.TimesheetWeekId);
+
+    if (NotYours(userClaims, week?.UserId ?? 0) is { } refused) return refused;
 
     if (week != null && week.Submitted)
     {
@@ -1282,13 +1286,19 @@ app.MapPost("/api/timesheets/entry/delete", async (DeleteTimesheetEntryRequest r
 });
 
 
-app.MapPost("/api/timesheets/replace-week", async (ReplaceTimesheetWeekRequest request, AppDbContext db) =>
+app.MapPost("/api/timesheets/replace-week", async (ReplaceTimesheetWeekRequest request, ClaimsPrincipal userClaims, AppDbContext db) =>
 {
+    if (NotYours(userClaims, request.UserId) is { } refused) return refused;
+
     var userExists = await db.Users.AnyAsync(u => u.UserId == request.UserId && u.IsActive);
     if (!userExists)
     {
         return Results.BadRequest(new { success = false, message = "User does not exist or is inactive." });
     }
+
+    // Checked before anything is changed, so a refused save leaves the week as it was
+    if (TimesheetRules.CheckWeek(request.WeekStartDate, request.Entries.Select(e => new WeekEntry(e.EntryDate, e.Hours, e.WorkType, e.ProjectId, e.DepartmentId))) is { } problem)
+        return Results.BadRequest(new { success = false, message = problem });
 
     var weekStartDate = request.WeekStartDate.Date;
     var allocatedResult = await CalculateAllocatedHours(db, request.UserId, weekStartDate);
@@ -1324,15 +1334,10 @@ app.MapPost("/api/timesheets/replace-week", async (ReplaceTimesheetWeekRequest r
         .Where(e => e.TimesheetWeekId == week.TimesheetWeekId)
         .ToListAsync();
     db.TimesheetEntries.RemoveRange(oldEntries);
-    await db.SaveChangesAsync();
 
     foreach (var entry in request.Entries)
     {
         if (entry.Hours <= 0) continue;
-        if (entry.Hours > 15)
-        {
-            return Results.BadRequest(new { success = false, message = "One entry is over 15 hours. Please check the timesheet." });
-        }
         db.TimesheetEntries.Add(new TimesheetEntry
         {
             TimesheetWeekId = week.TimesheetWeekId,
@@ -1349,32 +1354,13 @@ app.MapPost("/api/timesheets/replace-week", async (ReplaceTimesheetWeekRequest r
 
     await db.SaveChangesAsync();
 
-    var reason = $"Extra hours worked from week starting {weekStartDate:yyyy-MM-dd}";
-    var oldAccruals = await db.ExtraHoursLedger
-        .Where(e => e.UserId == request.UserId && e.EntryType == "Accrued" && e.Reason == reason)
-        .ToListAsync();
-    db.ExtraHoursLedger.RemoveRange(oldAccruals);
-    await db.SaveChangesAsync();
-
     var totalHours = await db.TimesheetEntries
         .Where(e => e.TimesheetWeekId == week.TimesheetWeekId)
         .SumAsync(e => e.Hours);
 
     var extraHoursWorked = await CalculateDailyExtraHoursWorked(db, request.UserId, weekStartDate, week.TimesheetWeekId);
 
-    if (extraHoursWorked > 0)
-    {
-        db.ExtraHoursLedger.Add(new ExtraHoursLedger
-        {
-            UserId = request.UserId,
-            EntryDate = weekStartDate,
-            Hours = extraHoursWorked,
-            EntryType = "Accrued",
-            Reason = reason,
-            CreatedAt = DateTime.UtcNow
-        });
-        await db.SaveChangesAsync();
-    }
+    await SetWeekExtraHours(db, request.UserId, weekStartDate, extraHoursWorked);
 
     var newBalance = await db.ExtraHoursLedger
         .Where(e => e.UserId == request.UserId)
@@ -1393,8 +1379,10 @@ app.MapPost("/api/timesheets/replace-week", async (ReplaceTimesheetWeekRequest r
     });
 });
 
-app.MapPost("/api/timesheets/submit", async (SubmitTimesheetRequest request, AppDbContext db) =>
+app.MapPost("/api/timesheets/submit", async (SubmitTimesheetRequest request, ClaimsPrincipal userClaims, AppDbContext db) =>
 {
+    if (NotYours(userClaims, request.UserId) is { } refused) return refused;
+
     var week = await db.TimesheetWeeks
         .FirstOrDefaultAsync(w => w.UserId == request.UserId && w.WeekStartDate == request.WeekStartDate.Date);
 
@@ -1439,30 +1427,7 @@ app.MapPost("/api/timesheets/submit", async (SubmitTimesheetRequest request, App
 
     var extraHoursWorked = await CalculateDailyExtraHoursWorked(db, request.UserId, request.WeekStartDate.Date, week.TimesheetWeekId);
 
-    if (extraHoursWorked > 0)
-    {
-        var reason = $"Extra hours worked from week starting {request.WeekStartDate:yyyy-MM-dd}";
-
-        var existingAccrual = await db.ExtraHoursLedger.AnyAsync(e =>
-            e.UserId == request.UserId &&
-            e.EntryType == "Accrued" &&
-            e.Reason == reason);
-
-        if (!existingAccrual)
-        {
-            db.ExtraHoursLedger.Add(new ExtraHoursLedger
-            {
-                UserId = request.UserId,
-                EntryDate = request.WeekStartDate.Date,
-                Hours = extraHoursWorked,
-                EntryType = "Accrued",
-                Reason = reason,
-                CreatedAt = DateTime.UtcNow
-            });
-
-            await db.SaveChangesAsync();
-        }
-    }
+    await SetWeekExtraHours(db, request.UserId, request.WeekStartDate.Date, extraHoursWorked);   // replaces what an earlier submit put in
 
     return Results.Ok(new
     {
@@ -1476,8 +1441,10 @@ app.MapPost("/api/timesheets/submit", async (SubmitTimesheetRequest request, App
     });
 });
 
-app.MapPost("/api/timesheets/reopen", async (ReopenTimesheetRequest request, AppDbContext db) =>
+app.MapPost("/api/timesheets/reopen", async (ReopenTimesheetRequest request, ClaimsPrincipal userClaims, AppDbContext db) =>
 {
+    if (NotYours(userClaims, request.UserId) is { } refused) return refused;
+
     var week = await db.TimesheetWeeks
         .FirstOrDefaultAsync(w => w.UserId == request.UserId && w.WeekStartDate == request.WeekStartDate.Date);
 
@@ -1497,6 +1464,7 @@ app.MapPost("/api/timesheets/reopen", async (ReopenTimesheetRequest request, App
     week.ApprovedAt = null;
 
     await db.SaveChangesAsync();
+    await SetWeekExtraHours(db, request.UserId, week.WeekStartDate, 0);   // worked out again when it's submitted
 
     return Results.Ok(new
     {
@@ -1568,8 +1536,10 @@ app.MapGet("/api/holidays/team", async (ClaimsPrincipal userClaims, AppDbContext
     return Results.Ok(result);
 });
 
-app.MapPost("/api/holidays/book", async (BookHolidayRequest request, AppDbContext db) =>
+app.MapPost("/api/holidays/book", async (BookHolidayRequest request, ClaimsPrincipal userClaims, AppDbContext db) =>
 {
+    if (NotYours(userClaims, request.UserId) is { } refused) return refused;
+
     if (request.EndDate.Date < request.StartDate.Date)
     {
         return Results.BadRequest(new { success = false, message = "End date cannot be before start date." });
@@ -1614,6 +1584,11 @@ app.MapPost("/api/holidays/book", async (BookHolidayRequest request, AppDbContex
     {
         return Results.BadRequest(new { success = false, message = capCheck.Message });
     }
+
+    // Managers and admins can go past it, for carried-over or extra days that have been agreed
+    if (!request.UsesExtraHoursWorked && !IsLeadOrAdmin(userClaims)
+        && await CheckLeaveAllowance(db, request.UserId, request.StartDate.Date, request.EndDate.Date, request.IsHalfDay) is { } over)
+        return Results.BadRequest(new { success = false, message = over });
 
     if (request.UsesExtraHoursWorked)
     {
@@ -1687,7 +1662,7 @@ app.MapPost("/api/holidays/book", async (BookHolidayRequest request, AppDbContex
     });
 });
 
-app.MapPost("/api/holidays/cancel", async (CancelHolidayRequest request, AppDbContext db) =>
+app.MapPost("/api/holidays/cancel", async (CancelHolidayRequest request, ClaimsPrincipal userClaims, AppDbContext db) =>
 {
     var holiday = await db.HolidayRequests
         .FirstOrDefaultAsync(h => h.HolidayRequestId == request.HolidayRequestId);
@@ -1696,6 +1671,8 @@ app.MapPost("/api/holidays/cancel", async (CancelHolidayRequest request, AppDbCo
     {
         return Results.BadRequest(new { success = false, message = "Holiday request not found." });
     }
+
+    if (NotYours(userClaims, holiday.UserId) is { } refused) return refused;
 
     if (holiday.Status == "Cancelled")
     {
@@ -1989,8 +1966,10 @@ app.MapGet("/api/dashboard/overview", async (DateTime? from, DateTime? to, int? 
     }
 
     // ── Timesheet data ─────────────────────────────────────────────────────
+    // Weeks with any day in the range; then only the hours worked on days in it
+    var firstWeek = dateFrom.AddDays(-6);
     var weekQuery = db.TimesheetWeeks
-        .Where(w => w.WeekStartDate >= dateFrom && w.WeekStartDate <= dateTo);
+        .Where(w => w.WeekStartDate >= firstWeek && w.WeekStartDate <= dateTo);
     if (filteredUserIds != null)
         weekQuery = weekQuery.Where(w => filteredUserIds.Contains(w.UserId));
 
@@ -1999,15 +1978,16 @@ app.MapGet("/api/dashboard/overview", async (DateTime? from, DateTime? to, int? 
     var weekIds = allWeeks.Select(w => w.TimesheetWeekId).ToList();
 
     var allEntries = await db.TimesheetEntries
-        .Where(e => weekIds.Contains(e.TimesheetWeekId))
+        .Where(e => weekIds.Contains(e.TimesheetWeekId) && e.EntryDate >= dateFrom && e.EntryDate <= dateTo)
         .ToListAsync();
+    var allocatedFor = await AllocatedInRange(db, allWeeks, dateFrom, dateTo);
 
     var projects    = await db.Projects.ToListAsync();
     var departments = await db.Departments.ToListAsync();
     var users       = await db.Users.Where(u => u.IsActive).ToListAsync();
 
     var totalWorked    = allEntries.Sum(e => e.Hours);
-    var totalAllocated = allWeeks.Sum(w => w.AllocatedHours);
+    var totalAllocated = allocatedFor.Values.Sum();
     var projectHours   = allEntries.Where(e => e.WorkType == "Project").Sum(e => e.Hours);
     var supportHours   = allEntries.Where(e => e.WorkType == "DepartmentSupport").Sum(e => e.Hours);
     var trainingHours  = allEntries.Where(e => e.WorkType == "Training").Sum(e => e.Hours);
@@ -2050,7 +2030,7 @@ app.MapGet("/api/dashboard/overview", async (DateTime? from, DateTime? to, int? 
         {
             var wIds   = g.Select(w => w.TimesheetWeekId).ToList();
             var wHours = allEntries.Where(e => wIds.Contains(e.TimesheetWeekId)).Sum(e => e.Hours);
-            var wAlloc = g.Sum(w => w.AllocatedHours);
+            var wAlloc = g.Sum(w => allocatedFor[w.TimesheetWeekId]);
             return new { weekStart = g.Key, worked = wHours, allocated = wAlloc };
         })
         .OrderBy(x => x.weekStart)
@@ -2577,13 +2557,15 @@ app.MapGet("/api/admin/roles", async (AppDbContext db) =>
     return Results.Ok(await db.Roles.OrderBy(r => r.RoleName).ToListAsync());
 });
 
-app.MapPost("/api/admin/users/create", async (CreateUserRequest request, AppDbContext db) =>
+app.MapPost("/api/admin/users/create", async (CreateUserRequest request, ClaimsPrincipal userClaims, AppDbContext db) =>
 {
     if (string.IsNullOrWhiteSpace(request.Username)) return Results.BadRequest(new { success = false, message = "Username is required." });
     if (string.IsNullOrWhiteSpace(request.FullName)) return Results.BadRequest(new { success = false, message = "Full name is required." });
     if (string.IsNullOrWhiteSpace(request.Password)) return Results.BadRequest(new { success = false, message = "Password is required." });
     if (await db.Users.AnyAsync(u => u.Username == request.Username))
         return Results.BadRequest(new { success = false, message = $"Username '{request.Username}' is already taken." });
+
+    if (await AdminAccountCheck(db, userClaims, 0, (request.Roles ?? []).Contains("Admin", StringComparer.OrdinalIgnoreCase), true) is { } refused) return refused;
 
     var user = new User
     {
@@ -2620,10 +2602,12 @@ app.MapGet("/api/admin/users/{userId:int}", async (int userId, AppDbContext db) 
     });
 });
 
-app.MapPost("/api/admin/users/update", async (UpdateUserRequest request, AppDbContext db) =>
+app.MapPost("/api/admin/users/update", async (UpdateUserRequest request, ClaimsPrincipal userClaims, AppDbContext db) =>
 {    var user = await db.Users.FirstOrDefaultAsync(u => u.UserId == request.UserId);
     if (user == null) return Results.BadRequest(new { success = false, message = "User not found." });
     if (string.IsNullOrWhiteSpace(request.FullName)) return Results.BadRequest(new { success = false, message = "Full name is required." });
+
+    if (await AdminAccountCheck(db, userClaims, user.UserId, (request.Roles ?? []).Contains("Admin", StringComparer.OrdinalIgnoreCase), request.IsActive) is { } refused) return refused;
 
     if (!string.IsNullOrWhiteSpace(request.Username))
     {
@@ -2648,27 +2632,30 @@ app.MapPost("/api/admin/users/update", async (UpdateUserRequest request, AppDbCo
     return Results.Ok(new { success = true, message = "User updated." });
 });
 
-app.MapPost("/api/admin/users/deactivate", async (UserIdRequest request, AppDbContext db) =>
+app.MapPost("/api/admin/users/deactivate", async (UserIdRequest request, ClaimsPrincipal userClaims, AppDbContext db) =>
 {
     var user = await db.Users.FirstOrDefaultAsync(u => u.UserId == request.UserId);
     if (user == null) return Results.BadRequest(new { success = false, message = "User not found." });
+    if (await AdminAccountCheck(db, userClaims, user.UserId, await IsAdminAccount(db, user.UserId), false) is { } refused) return refused;
     user.IsActive = false; await db.SaveChangesAsync();
     return Results.Ok(new { success = true, message = "User deactivated." });
 });
 
-app.MapPost("/api/admin/users/reactivate", async (UserIdRequest request, AppDbContext db) =>
+app.MapPost("/api/admin/users/reactivate", async (UserIdRequest request, ClaimsPrincipal userClaims, AppDbContext db) =>
 {
     var user = await db.Users.FirstOrDefaultAsync(u => u.UserId == request.UserId);
     if (user == null) return Results.BadRequest(new { success = false, message = "User not found." });
+    if (await AdminAccountCheck(db, userClaims, user.UserId, await IsAdminAccount(db, user.UserId), true) is { } refused) return refused;
     user.IsActive = true; await db.SaveChangesAsync();
     return Results.Ok(new { success = true, message = "User reactivated." });
 });
 
-app.MapPost("/api/admin/users/reset-password", async (ResetPasswordRequest request, AppDbContext db) =>
+app.MapPost("/api/admin/users/reset-password", async (ResetPasswordRequest request, ClaimsPrincipal userClaims, AppDbContext db) =>
 {
     if (string.IsNullOrWhiteSpace(request.NewPassword)) return Results.BadRequest(new { success = false, message = "Password required." });
     var user = await db.Users.FirstOrDefaultAsync(u => u.UserId == request.UserId);
     if (user == null) return Results.BadRequest(new { success = false, message = "User not found." });
+    if (await AdminAccountCheck(db, userClaims, user.UserId, await IsAdminAccount(db, user.UserId), true) is { } refused) return refused;
     user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.NewPassword);
     await db.SaveChangesAsync();
     return Results.Ok(new { success = true, message = "Password reset." });
@@ -2840,7 +2827,9 @@ app.MapPost("/api/costs/import", async (HttpRequest httpReq, ClaimsPrincipal use
             var cells = rows[i].Cells(1, headers.Count).ToList();
             var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             for (int c = 0; c < headers.Count; c++)
-                dict[headers[c]] = c < cells.Count ? cells[c].GetString().Trim() : "";
+                dict[headers[c]] = c >= cells.Count ? ""
+                    : cells[c].DataType == ClosedXML.Excel.XLDataType.DateTime ? cells[c].GetDateTime().ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)   // the same whatever this PC's date style
+                    : cells[c].GetString().Trim();
             result.Add(dict);
         }
         return result;
@@ -2894,16 +2883,11 @@ app.MapPost("/api/costs/import", async (HttpRequest httpReq, ClaimsPrincipal use
     var perProject = new Dictionary<string, (int count, decimal total)>();
     var valueChanged = new List<object>();
 
-    DateTime ParseDate(string s)
-    {
-        if (DateTime.TryParse(s, out var d)) return d.Date;
-        if (s.Length == 8 && int.TryParse(s, out _))
-            return new DateTime(int.Parse(s[..4]), int.Parse(s.Substring(4,2)), int.Parse(s.Substring(6,2)));
-        return DateTime.UtcNow.Date;
-    }
+    var notImported = new List<object>();   // new lines that need sorting out in the sheet first
+    int undated = 0;
 
     // Lines that have a value and a project, before checking the ledger
-    var candidates = new List<(Dictionary<string, string> b, string req, string item, string po, decimal amount, string cur, decimal rate, decimal gbp, string order, Project project)>();
+    var candidates = new List<(Dictionary<string, string> b, string req, string item, string po, decimal amount, string cur, decimal rate, decimal gbp, string order, Project project, DateTime? date, string? problem)>();
     foreach (var b in basicRows)
     {
         var req = b.GetValueOrDefault("Purchase Requisition", "").Trim();
@@ -2923,10 +2907,14 @@ app.MapPost("/api/costs/import", async (HttpRequest httpReq, ClaimsPrincipal use
         // currency
         var cur = b.GetValueOrDefault("Currency", "GBP").Trim().ToUpper();
         if (cur == "") cur = "GBP";
-        var rate = fx.TryGetValue(cur, out var rr) ? rr : 1m;
+        string? problem = null;
+        if (!fx.TryGetValue(cur, out var rate)) { rate = 1m; problem = $"No exchange rate for {cur}. Put the value in pounds, or add the cost by hand."; }
+        var rawDate = b.GetValueOrDefault("Release Date", "").Trim();
+        var date = CostImportRules.ReadDate(rawDate);
+        if (date == null && rawDate != "") problem ??= $"Couldn't read the release date \"{rawDate}\". Use dd/mm/yyyy.";
         var gbp = Math.Round(amount / rate, 2);
         var po = b.GetValueOrDefault("Purchase order", "").Trim();
-        candidates.Add((b, req, item, po, amount, cur, rate, gbp, order, project));
+        candidates.Add((b, req, item, po, amount, cur, rate, gbp, order, project, date, problem));
     }
 
     // Already recorded: the same requisition line, or an older row with the same PO and text
@@ -2935,11 +2923,17 @@ app.MapPost("/api/costs/import", async (HttpRequest httpReq, ClaimsPrincipal use
 
     for (int ci = 0; ci < candidates.Count; ci++)
     {
-        var (b, req, item, po, amount, cur, rate, gbp, order, project) = candidates[ci];
+        var (b, req, item, po, amount, cur, rate, gbp, order, project, date, problem) = candidates[ci];
         var match = matches[ci];
-        if (match.Match == CostLineMatch.ValueChanged)
+        if (match.Match == CostLineMatch.ValueChanged && problem == null)
             valueChanged.Add(new { po, text = b.GetValueOrDefault("Short Text", ""), ledgerAmount = match.ExistingAmount, sapAmount = gbp, costReportId = match.ExistingId });
         if (match.Match != CostLineMatch.New) { skippedDup++; continue; }
+        if (problem != null)
+        {
+            notImported.Add(new { po = po != "" ? po : req, text = b.GetValueOrDefault("Short Text", ""), reason = problem });
+            continue;
+        }
+        if (date == null) undated++;
 
         var note = b.GetValueOrDefault("Short Text", "");
         if (cur != "GBP") { note = $"{note} [{cur} {amount:N2} @ {rate}]"; converted++; }
@@ -2963,7 +2957,7 @@ app.MapPost("/api/costs/import", async (HttpRequest httpReq, ClaimsPrincipal use
             OpexAccountNumber     = null,
             CostCentreCode        = null,
             RequisitionNumber     = reference,
-            RequisitionDate       = ParseDate(b.GetValueOrDefault("Release Date", "")),
+            RequisitionDate       = date ?? DateTime.Today,
             SupplierName          = string.IsNullOrWhiteSpace(supplier) ? null : supplier,
             Amount                = gbp,
             Notes                 = note,
@@ -2997,8 +2991,12 @@ app.MapPost("/api/costs/import", async (HttpRequest httpReq, ClaimsPrincipal use
         suppliersAdded,
         breakdown,
         valueChanged,
+        notImported,
+        undated,
         message = $"Imported {imported} cost line(s) totalling £{importedTotal:N2}. " +
                   $"Skipped {skippedDup} already-recorded, {skippedNoProject} with no matching project." +
+                  (notImported.Count > 0 ? $" {notImported.Count} not imported: see why below." : "") +
+                  (undated > 0 ? $" {undated} had no release date, so they're dated today." : "") +
                   (valueChanged.Count > 0 ? $" {valueChanged.Count} recorded line(s) have a different value in SAP now: check them below." : "")
     });
 });
@@ -3019,7 +3017,7 @@ app.MapPost("/api/auth/change-password", async (ChangePasswordRequest request, A
     if (user == null)
         return Results.BadRequest(new { success = false, message = "User not found." });
 
-    if (!BCrypt.Net.BCrypt.Verify(request.CurrentPassword, user.PasswordHash))
+    if (!PasswordMatches(request.CurrentPassword, user.PasswordHash))
         return Results.BadRequest(new { success = false, message = "Current password is incorrect." });
 
     user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.NewPassword);
@@ -3115,8 +3113,10 @@ app.MapGet("/api/presence/user/{userId:int}", async (int userId, AppDbContext db
     return Results.Ok(entries);
 });
 
-app.MapPost("/api/presence/save", async (SavePresenceRequest request, AppDbContext db) =>
+app.MapPost("/api/presence/save", async (SavePresenceRequest request, ClaimsPrincipal userClaims, AppDbContext db) =>
 {
+    if (NotYours(userClaims, request.UserId) is { } refused) return refused;
+
     if (request.UserId <= 0)
         return Results.BadRequest(new { success = false, message = "UserId is required." });
     if (string.IsNullOrWhiteSpace(request.PresenceType))
@@ -3140,11 +3140,12 @@ app.MapPost("/api/presence/save", async (SavePresenceRequest request, AppDbConte
     return Results.Ok(new { success = true, message = "Presence entry saved.", entry.PresenceEntryId });
 });
 
-app.MapPost("/api/presence/delete", async (DeletePresenceRequest request, AppDbContext db) =>
+app.MapPost("/api/presence/delete", async (DeletePresenceRequest request, ClaimsPrincipal userClaims, AppDbContext db) =>
 {
     var entry = await db.PresenceEntries.FirstOrDefaultAsync(p => p.PresenceEntryId == request.PresenceEntryId);
     if (entry == null)
         return Results.BadRequest(new { success = false, message = "Entry not found." });
+    if (NotYours(userClaims, entry.UserId) is { } refused) return refused;
     db.PresenceEntries.Remove(entry);
     await db.SaveChangesAsync();
     return Results.Ok(new { success = true, message = "Presence entry deleted." });
@@ -3218,12 +3219,13 @@ app.MapGet("/api/timesheets/support-breakdown", async (ClaimsPrincipal userClaim
     (userId, _) = OwnOnly(userClaims, userId, null);
     var dateTo   = (to   ?? DateTime.UtcNow.Date).Date;
     var dateFrom = (from ?? dateTo.AddDays(-27)).Date;
-    var weekQuery = db.TimesheetWeeks.Where(w => w.WeekStartDate >= dateFrom && w.WeekStartDate <= dateTo);
+    var firstWeek = dateFrom.AddDays(-6);
+    var weekQuery = db.TimesheetWeeks.Where(w => w.WeekStartDate >= firstWeek && w.WeekStartDate <= dateTo);
     if (userId.HasValue && userId.Value > 0)
         weekQuery = weekQuery.Where(w => w.UserId == userId.Value);
     var weekIds = await weekQuery.Select(w => w.TimesheetWeekId).ToListAsync();
     var entries = await db.TimesheetEntries
-        .Where(e => weekIds.Contains(e.TimesheetWeekId) && e.WorkType == "DepartmentSupport")
+        .Where(e => weekIds.Contains(e.TimesheetWeekId) && e.WorkType == "DepartmentSupport" && e.EntryDate >= dateFrom && e.EntryDate <= dateTo)
         .ToListAsync();
     var departments = await db.Departments.ToListAsync();
     var bySubCategory = entries.GroupBy(e => e.SubCategory ?? "Unspecified")
@@ -3312,7 +3314,7 @@ app.MapGet("/api/projects/{projectId:int}/updates", async (int projectId, AppDbC
     return Results.Ok(updates);
 });
 
-app.MapPost("/api/projects/updates/save", async (SaveProjectUpdateRequest request, AppDbContext db) =>
+app.MapPost("/api/projects/updates/save", async (SaveProjectUpdateRequest request, ClaimsPrincipal userClaims, AppDbContext db) =>
 {
     if (request.ProjectId <= 0)
         return Results.BadRequest(new { success = false, message = "ProjectId is required." });
@@ -3321,23 +3323,14 @@ app.MapPost("/api/projects/updates/save", async (SaveProjectUpdateRequest reques
     if (string.IsNullOrWhiteSpace(request.UpdateText) && string.IsNullOrWhiteSpace(request.PlannedText))
         return Results.BadRequest(new { success = false, message = "Enter progress and/or plans." });
 
-    // Permission: only the project manager or an admin may write updates
+    // Permission: the same people who may edit the project
     var project = await db.Projects.FirstOrDefaultAsync(p => p.ProjectId == request.ProjectId);
     if (project == null)
         return Results.BadRequest(new { success = false, message = "Project not found." });
 
-    var user = await db.Users.FirstOrDefaultAsync(u => u.UserId == request.UserId);
-    if (user == null)
-        return Results.BadRequest(new { success = false, message = "User not found." });
-
-    var roles = await (from ur in db.UserRoles
-                       join r in db.Roles on ur.RoleId equals r.RoleId
-                       where ur.UserId == request.UserId
-                       select r.RoleName).ToListAsync();
-    var isAdmin   = roles.Any(r => r.ToLower().Contains("admin"));
-    var isManager = project.ProjectManagerUserId == request.UserId;
-    if (!isAdmin && !isManager)
-        return Results.Json(new { success = false, message = "Only the project manager or an admin can write updates." }, statusCode: 403);
+    var me = GetCurrentUserId(userClaims) ?? 0;   // the person signed in, whoever the request says it is
+    if (!CanEditProject(userClaims, project))
+        return Results.Json(new { success = false, message = "Only the project's lead, a manager or an admin can write updates." }, statusCode: 403);
 
     // One update per project per month — upsert
     var existing = await db.ProjectUpdates
@@ -3348,7 +3341,7 @@ app.MapPost("/api/projects/updates/save", async (SaveProjectUpdateRequest reques
         existing.UpdateText      = request.UpdateText?.Trim() ?? "";
         existing.PlannedText     = request.PlannedText?.Trim();
         existing.IsSubmitted     = request.IsSubmitted;
-        existing.CreatedByUserId = request.UserId;
+        existing.CreatedByUserId = me;
         existing.UpdatedAt       = DateTime.UtcNow;
     }
     else
@@ -3360,7 +3353,7 @@ app.MapPost("/api/projects/updates/save", async (SaveProjectUpdateRequest reques
             UpdateText      = request.UpdateText?.Trim() ?? "",
             PlannedText     = request.PlannedText?.Trim(),
             IsSubmitted     = request.IsSubmitted,
-            CreatedByUserId = request.UserId,
+            CreatedByUserId = me,
             CreatedAt       = DateTime.UtcNow,
             UpdatedAt       = DateTime.UtcNow
         });
@@ -4441,10 +4434,15 @@ app.MapPost("/api/overtime/decide", async (OvertimeDecisionRequest request, Clai
     if (entry == null) return Results.NotFound(new { success = false, message = "Overtime entry not found." });
     if (entry.Status != "Pending") return Results.BadRequest(new { success = false, message = "This entry has already been decided." });
 
+    if (entry.UserId == approverId)
+        return Results.Json(new { success = false, message = "You can't decide your own overtime. Ask another manager." }, statusCode: 403);
+    var decision = (request.Decision ?? "").Trim().ToLowerInvariant();
+    if (decision is not ("approve" or "reject"))
+        return Results.BadRequest(new { success = false, message = "Choose approve or reject." });
+
     var approverName = await db.Users.Where(u => u.UserId == approverId).Select(u => u.FullName).FirstOrDefaultAsync();
     var nowUtc = DateTime.UtcNow;
 
-    var decision = (request.Decision ?? "").Trim().ToLower();
     if (decision == "reject")
     {
         entry.Status = "Rejected";
@@ -4526,9 +4524,9 @@ app.MapGet("/api/overtime/stats", async (DateTime? from, DateTime? to, AppDbCont
         .Select(g => new { UserId = g.Key, Hours = g.Sum(e => e.Hours) })
         .OrderByDescending(x => x.Hours).FirstOrDefault();
 
-    // Cost = Pay Hours only × person's stored rate
-    var totalCost = worked.Where(e => e.TimeType == "Pay Hours")
-        .Sum(e => e.Hours * (rateById.TryGetValue(e.UserId, out var r) ? r : 0m));
+    // Cost = Pay Hours only, at the pay stored when it was logged (as the pay summary), else × the person's current rate
+    var totalCost = worked.Where(e => (e.TimeType ?? "").Trim() == "Pay Hours")
+        .Sum(e => e.Pay ?? decimal.Round(e.Hours * (rateById.TryGetValue(e.UserId, out var r) ? r : 0m), 2));
 
     var biggestArea = worked.Where(e => !string.IsNullOrWhiteSpace(e.AreaName))
         .GroupBy(e => e.AreaName!)
@@ -5526,6 +5524,95 @@ static bool IsLeadOrAdmin(ClaimsPrincipal userClaims) =>
         .Any(c => string.Equals(c.Value, "Admin", StringComparison.OrdinalIgnoreCase)
                || string.Equals(c.Value, "Manager", StringComparison.OrdinalIgnoreCase));
 
+// A person changes their own timesheet, leave and whereabouts; managers and admins can change anyone's. Null = allowed
+static IResult? NotYours(ClaimsPrincipal userClaims, int userId) =>
+    GetCurrentUserId(userClaims) == userId || IsLeadOrAdmin(userClaims) ? null
+        : Results.Json(new { success = false, message = "You can only change your own. Ask a manager to change someone else's." }, statusCode: 403);
+
+// Making someone an admin, or changing an admin's account, takes an admin; and there's always one left.
+// With no active admin at all a manager may do it, so nobody is locked out. Null = allowed
+static async Task<IResult?> AdminAccountCheck(AppDbContext db, ClaimsPrincipal userClaims, int userId, bool staysAdmin, bool staysActive)
+{
+    var admins = await db.UserRoles.Join(db.Roles.Where(r => r.RoleName == "Admin"), ur => ur.RoleId, r => r.RoleId, (ur, r) => ur.UserId)
+        .Join(db.Users, id => id, u => u.UserId, (id, u) => new { u.UserId, u.IsActive }).Distinct().ToListAsync();
+    var wasAdmin = admins.Any(a => a.UserId == userId);
+    if (!wasAdmin && !staysAdmin) return null;
+    if (!FeatureAuth.IsAdmin(userClaims) && admins.Any(a => a.IsActive))
+        return Results.Json(new { success = false, message = wasAdmin ? "Only an admin can change an admin's account." : "Only an admin can make someone an admin." }, statusCode: 403);
+    if (admins.Any(a => a.UserId == userId && a.IsActive) && !(staysAdmin && staysActive) && !admins.Any(a => a.IsActive && a.UserId != userId))
+        return Results.BadRequest(new { success = false, message = "This is the only admin. Make someone else an admin first." });
+    return null;
+}
+
+static Task<bool> IsAdminAccount(AppDbContext db, int userId) =>
+    db.UserRoles.Where(ur => ur.UserId == userId).Join(db.Roles, ur => ur.RoleId, x => x.RoleId, (ur, x) => x.RoleName).AnyAsync(n => n == "Admin");
+
+static bool PasswordMatches(string typed, string? stored) =>
+    !string.IsNullOrWhiteSpace(stored) && stored.StartsWith("$2") ? BCrypt.Net.BCrypt.Verify(typed, stored)
+        : !string.IsNullOrWhiteSpace(stored) && stored == typed;   // an account from before passwords were scrambled
+
+// The extra hours a week earned, in place of whatever was recorded for that week before (0 = none)
+static async Task SetWeekExtraHours(AppDbContext db, int userId, DateTime weekStart, decimal hours)
+{
+    var reason = $"Extra hours worked from week starting {weekStart:yyyy-MM-dd}";
+    db.ExtraHoursLedger.RemoveRange(await db.ExtraHoursLedger.Where(e => e.UserId == userId && e.EntryType == "Accrued" && e.Reason == reason).ToListAsync());
+    if (hours > 0)
+        db.ExtraHoursLedger.Add(new ExtraHoursLedger
+        {
+            UserId = userId, EntryDate = weekStart, Hours = hours, EntryType = "Accrued", Reason = reason, CreatedAt = DateTime.UtcNow
+        });
+    await db.SaveChangesAsync();
+}
+
+// Annual leave a year, 1 April to 31 March. The Holidays page and My Dashboard show the same figure
+static async Task<string?> CheckLeaveAllowance(AppDbContext db, int userId, DateTime start, DateTime end, bool halfDay)
+{
+    const decimal allowance = 26m;
+    var pattern = await GetUserWorkingPattern(db, userId);
+    var booked = await db.HolidayRequests.Where(h => h.UserId == userId && h.Status == "Booked" && !h.UsesExtraHoursWorked).ToListAsync();
+    var bank = await db.BankHolidays.Select(b => b.HolidayDate.Date).ToListAsync();
+    for (var y = start.Month >= 4 ? start.Year : start.Year - 1; new DateTime(y, 4, 1) <= end; y++)
+    {
+        var (from, to) = (new DateTime(y, 4, 1), new DateTime(y + 1, 3, 31));
+        decimal Days(DateTime s, DateTime e, bool half) =>
+            GetWorkingDatesInRange(pattern, s < from ? from : s, e > to ? to : e, bank).Count * (half ? 0.5m : 1m);
+        var taken = booked.Sum(h => Days(h.StartDate.Date, h.EndDate.Date, h.IsHalfDay));
+        var asked = Days(start, end, halfDay);
+        if (asked > 0 && taken + asked > allowance)
+            return $"That's {asked:0.#} days and there are {Math.Max(0, allowance - taken):0.#} of {allowance:0} left for {y}/{(y + 1) % 100:00}. A manager can book it if it's been agreed.";
+    }
+    return null;
+}
+
+// Each week's allocated hours that fall in the range. A week only partly in it counts by its working days there,
+// after bank holidays and booked leave
+static async Task<Dictionary<int, decimal>> AllocatedInRange(AppDbContext db, List<TimesheetWeek> weeks, DateTime from, DateTime to)
+{
+    var result = weeks.ToDictionary(w => w.TimesheetWeekId, w => w.AllocatedHours);
+    var partial = weeks.Where(w => w.WeekStartDate.Date < from || w.WeekStartDate.Date.AddDays(6) > to).ToList();
+    if (partial.Count == 0) return result;
+    var ids = partial.Select(w => w.UserId).Distinct().ToList();
+    var (first, last) = (partial.Min(w => w.WeekStartDate).Date, partial.Max(w => w.WeekStartDate).Date.AddDays(6));
+    var patterns = await db.WorkingPatterns.Where(p => p.IsActive).ToListAsync();
+    var patternIds = await db.Users.Where(u => ids.Contains(u.UserId)).ToDictionaryAsync(u => u.UserId, u => u.WorkingPatternId);
+    var bank = await db.BankHolidays.Where(b => b.HolidayDate >= first && b.HolidayDate <= last).Select(b => b.HolidayDate.Date).ToListAsync();
+    var leave = await db.HolidayRequests.Where(h => ids.Contains(h.UserId) && h.Status == "Booked" && !h.UsesExtraHoursWorked && h.StartDate <= last && h.EndDate >= first).ToListAsync();
+    foreach (var w in partial)
+    {
+        var pattern = patterns.FirstOrDefault(p => p.WorkingPatternId == patternIds.GetValueOrDefault(w.UserId)) ?? patterns.FirstOrDefault(p => p.IsDefault);
+        decimal inside = 0, all = 0;
+        foreach (var d in GetWorkingDatesInRange(pattern, w.WeekStartDate.Date, w.WeekStartDate.Date.AddDays(6), bank))
+        {
+            var off = leave.Where(h => h.UserId == w.UserId && h.StartDate.Date <= d && h.EndDate.Date >= d).Sum(h => h.IsHalfDay ? 0.5m : 1m);
+            var share = Math.Max(0, 1 - off);
+            all += share;
+            if (d >= from && d <= to) inside += share;
+        }
+        result[w.TimesheetWeekId] = all == 0 ? 0 : decimal.Round(w.AllocatedHours * inside / all, 2);
+    }
+    return result;
+}
+
 // Whose figures to show: whoever a manager or admin asked for; anyone else gets their own, whatever they asked
 static (int? userId, int? groupId) OwnOnly(ClaimsPrincipal userClaims, int? userId, int? groupId) =>
     IsLeadOrAdmin(userClaims) ? (userId, groupId) : (GetCurrentUserId(userClaims) ?? int.MaxValue, null);
@@ -5973,7 +6060,7 @@ static async Task<HolidayCapValidationResult> ValidateDepartmentHolidayCap(AppDb
 }
 
 // Hours a booking costs: the person's working days in the range (per their pattern,
-// excluding bank holidays) × their daily hours. A half day is half of one working day.
+// excluding bank holidays) × their daily hours. A half day over several days is half of each.
 static async Task<decimal> CalculateHolidayHours(AppDbContext db, int userId, DateTime startDate, DateTime endDate, bool isHalfDay)
 {
     var pattern = await GetUserWorkingPattern(db, userId);
@@ -5986,12 +6073,7 @@ static async Task<decimal> CalculateHolidayHours(AppDbContext db, int userId, Da
 
     var workingDates = GetWorkingDatesInRange(pattern, startDate.Date, endDate.Date, bankHolidayDates);
 
-    if (isHalfDay)
-    {
-        return workingDates.Count > 0 ? decimal.Round(dailyHours / 2, 2) : 0m;
-    }
-
-    return decimal.Round(workingDates.Count * dailyHours, 2);
+    return decimal.Round(workingDates.Count * (isHalfDay ? dailyHours / 2 : dailyHours), 2);
 }
 
 
@@ -6407,6 +6489,7 @@ public class SaveTimesheetRequest
     public DateTime WeekStartDate { get; set; }
     public decimal AllocatedHours { get; set; }
     public List<SaveTimesheetEntryRequest> Entries { get; set; } = new();
+    public List<int>? KnownEntryIds { get; set; }   // the entries the page read; left out = not checked
 }
 
 public class SaveTimesheetEntryRequest

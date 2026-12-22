@@ -109,4 +109,23 @@ public class CostImportRulesTests
         Assert.Equal("MJA59 base [req:1/10] ok", CostImportRules.KeepTags("MJA59 base [req:1/10]", "MJA59 base [req:1/10] ok"));
         Assert.Equal("Manual", CostImportRules.KeepTags(null, "Manual"));
     }
+
+    [Theory]
+    [InlineData("2026-07-05", 5, 7)]
+    [InlineData("20260705", 5, 7)]
+    [InlineData("05/07/2026", 5, 7)]
+    [InlineData("5.7.2026", 5, 7)]
+    [InlineData("05/07/2026 00:00:00", 5, 7)]
+    [InlineData("15 Jul 2026", 15, 7)]
+    public void Dates_are_read_day_first(string text, int day, int month) =>
+        Assert.Equal(new DateTime(2026, month, day), CostImportRules.ReadDate(text));
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(null)]
+    [InlineData("20261345")]
+    [InlineData("07/25/2026")]
+    [InlineData("soon")]
+    [InlineData("00.00.0000")]
+    public void Anything_else_is_not_guessed(string? text) => Assert.Null(CostImportRules.ReadDate(text));
 }

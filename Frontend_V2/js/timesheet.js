@@ -12,6 +12,7 @@ const timesheetState = {
   includeSunday: false,
   workDays: [1, 2, 3, 4, 5],   // JS day numbers the person works, from their working pattern
   patternName: "",
+  knownIds: null,   // the entries the server had when the week was read (null: it didn't say)
   tableBound: false
 };
 
@@ -47,7 +48,7 @@ function tsMonday(date = new Date()) {
   const day = d.getDay();
   const diff = (day + 6) % 7;
   d.setDate(d.getDate() - diff);
-  return d.toISOString().slice(0, 10);
+  return pdYmd(d);
 }
 
 function tsToday() {
@@ -120,40 +121,27 @@ function tsProjectOptions(selectedId) {
 // The option value is the displayed text; a hidden field stores the real id.
 function tsProjectDatalistOptions() {
   return timesheetState.projects.map(p => {
-    const code = tsPick(p, "projectCode", "ProjectCode") || "";
-    const name = tsPick(p, "projectName", "ProjectName") || "";
     const id   = tsPick(p, "projectId", "ProjectId");
-    return `<option data-id="${id}" value="${projEsc(name)}"></option>`;
+    return `<option data-id="${id}" value="${projEsc(tsProjectLabel(p))}"></option>`;
   }).join("");
 }
 
-// Resolve a typed/selected project label back to its id
+// What a project is called in the list: its name, with its code in front when another project has the same name
+function tsProjectLabel(p) {
+  const name = tsPick(p, "projectName", "ProjectName") || "";
+  const same = timesheetState.projects.filter(q => (tsPick(q, "projectName", "ProjectName") || "").toLowerCase() === name.toLowerCase());
+  return same.length > 1 ? `${tsPick(p, "projectCode", "ProjectCode") || "#" + tsPick(p, "projectId", "ProjectId")} - ${name}` : name;
+}
+
+// The id of the project typed or picked: by its label, name or code. Only an exact match, and only one:
+// anything else is left for the person to pick, so hours never go to a project they didn't choose.
 function tsResolveProjectId(label) {
-  if (!label) return "";
-  const want = label.trim().toLowerCase();
-  // 1. Exact "code - name" match
-  let match = timesheetState.projects.find(p => {
-    const code = tsPick(p, "projectCode", "ProjectCode") || "";
-    const name = tsPick(p, "projectName", "ProjectName") || "";
-    return `${code} - ${name}`.toLowerCase() === want;
-  });
-  // 2. Match on code alone or name alone
-  if (!match) {
-    match = timesheetState.projects.find(p => {
-      const code = (tsPick(p, "projectCode", "ProjectCode") || "").toLowerCase();
-      const name = (tsPick(p, "projectName", "ProjectName") || "").toLowerCase();
-      return code === want || name === want;
-    });
-  }
-  // 3. Partial — label contains code or name
-  if (!match) {
-    match = timesheetState.projects.find(p => {
-      const code = (tsPick(p, "projectCode", "ProjectCode") || "").toLowerCase();
-      const name = (tsPick(p, "projectName", "ProjectName") || "").toLowerCase();
-      return (code && want.includes(code)) || (name && want.includes(name));
-    });
-  }
-  return match ? tsPick(match, "projectId", "ProjectId") : "";
+  const want = String(label || "").trim().toLowerCase();
+  if (!want) return "";
+  const lower = v => String(v || "").toLowerCase();
+  const found = test => { const m = timesheetState.projects.filter(test); return m.length === 1 ? tsPick(m[0], "projectId", "ProjectId") : ""; };
+  const code = p => lower(tsPick(p, "projectCode", "ProjectCode")), name = p => lower(tsPick(p, "projectName", "ProjectName"));
+  return found(p => lower(tsProjectLabel(p)) === want) || found(p => `${code(p)} - ${name(p)}` === want) || found(p => code(p) === want || name(p) === want);
 }
 
 function tsDepartmentOptions(selectedId) {
@@ -200,38 +188,29 @@ function tsGetRows() {
   return [...document.querySelectorAll("[data-ts-entry-row]")];
 }
 
+// Every row on screen, as typed
+function tsReadRows() {
+  return tsGetRows().map(row => {
+    const field = name => row.querySelector(`[data-field='${name}']`)?.value || "";
+    const workType = field("workType");
+    const projectText = field("projectSearch").trim();
+    // Some browsers don't fire change/input on a datalist pick, so the hidden id may not be set yet
+    const projectId = field("projectId") || (workType === "Project" ? tsResolveProjectId(projectText) : "");
+    return {
+      entryDate: row.dataset.date,
+      workType,
+      projectId: projectId ? Number(projectId) : null,
+      departmentId: field("departmentId") ? Number(field("departmentId")) : null,
+      hours: Number(field("hours") || 0),
+      notes: field("notes"),
+      taskId: field("taskId") ? Number(field("taskId")) : null,
+      projectText
+    };
+  });
+}
+
 function tsGetEntries() {
-  return tsGetRows()
-    .map(row => {
-      const date = row.dataset.date;
-      const workType = row.querySelector("[data-field='workType']").value;
-      let   projectRaw = row.querySelector("[data-field='projectId']").value;
-      const departmentRaw = row.querySelector("[data-field='departmentId']").value;
-      const hours = Number(row.querySelector("[data-field='hours']").value || 0);
-      const notes = row.querySelector("[data-field='notes']").value;
-      const taskRaw = row.querySelector("[data-field='taskId']")?.value;
-
-      // Fallback: if the hidden projectId wasn't set by the event handler
-      // (some browsers don't fire change/input on datalist pick), resolve it
-      // now from the visible search text.
-      if (workType === "Project" && !projectRaw) {
-        const search = row.querySelector("[data-field='projectSearch']");
-        if (search && search.value.trim()) {
-          projectRaw = tsResolveProjectId(search.value.trim());
-        }
-      }
-
-      return {
-        entryDate: date,
-        workType,
-        projectId: projectRaw ? Number(projectRaw) : null,
-        departmentId: departmentRaw ? Number(departmentRaw) : null,
-        hours,
-        notes,
-        taskId: taskRaw ? Number(taskRaw) : null
-      };
-    })
-    .filter(e => e.entryDate && e.hours > 0);
+  return tsReadRows().filter(e => e.entryDate && e.hours > 0).map(({ projectText, ...entry }) => entry);
 }
 
 function tsDayTotal(dateText) {
@@ -307,10 +286,10 @@ function tsEntryRow(entry = {}, dateText) {
     const p = timesheetState.projects.find(pp =>
       String(tsPick(pp, "projectId", "ProjectId")) === String(projectId));
     if (p) {
-      const code = tsPick(p, "projectCode", "ProjectCode") || "";
-      const name = tsPick(p, "projectName", "ProjectName") || "";
-      projectLabel = `${name}`;
+      projectLabel = tsProjectLabel(p);
     }
+  } else {
+    projectLabel = entry.projectText || "";   // typed but not matched yet
   }
 
   return `
@@ -337,7 +316,7 @@ function tsEntryRow(entry = {}, dateText) {
       <td>
         <select data-field="departmentId" ${noProjDept ? "disabled" : ""}>${tsDepartmentOptions(departmentId)}</select>
       </td>
-      <td><input data-field="hours" type="number" min="0" max="24" step="0.25" value="${hours}" /></td>
+      <td><input data-field="hours" type="number" min="0" max="15" step="0.25" value="${hours}" /></td>
       <td><input data-field="notes" value="${projEsc(notes)}" /><input type="hidden" data-field="taskId" value="${taskId}" /></td>
       <td><button type="button" class="table-action-btn danger" data-action="remove-entry">Delete</button></td>
     </tr>
@@ -387,6 +366,44 @@ function tsDayBlock(dateText, entries) {
       </tr>
     </tbody>
   `;
+}
+
+// Put what's on screen (or other entries) into the table again, for a change of days shown
+function tsRedraw(rows = tsReadRows()) {
+  timesheetState.timesheet = { ...timesheetState.timesheet, entries: rows };
+  tsRenderTable();
+}
+
+function tsWeekendButtons() {
+  document.getElementById("tsToggleSatBtn").textContent = timesheetState.includeSaturday ? "Hide Saturday" : "Add Saturday";
+  document.getElementById("tsToggleSunBtn").textContent = timesheetState.includeSunday ? "Hide Sunday" : "Add Sunday";
+}
+
+// Show or hide Saturday (5) or Sunday (6). A day with hours stays on screen: saving keeps only what's shown
+function tsToggleWeekend(offset) {
+  const key = offset === 5 ? "includeSaturday" : "includeSunday";
+  const date = tsAddDays(timesheetState.weekStart, offset);
+  if (timesheetState[key] && tsDayTotal(date) > 0) {
+    showToast(`${offset === 5 ? "Saturday" : "Sunday"} has hours on it. Delete them first if you don't want them.`, "error");
+    return;
+  }
+  timesheetState[key] = !timesheetState[key];
+  tsWeekendButtons();
+  tsRedraw(tsReadRows().filter(e => timesheetState[key] || e.entryDate !== date));
+}
+
+// Weekend days that have hours are always shown
+function tsShowWeekendsWithHours() {
+  const entries = tsPick(timesheetState.timesheet || {}, "entries", "Entries") || [];
+  const has = offset => entries.some(e => tsDateOnly(tsPick(e, "entryDate", "EntryDate")) === tsAddDays(timesheetState.weekStart, offset));
+  if (has(5)) timesheetState.includeSaturday = true;
+  if (has(6)) timesheetState.includeSunday = true;
+  tsWeekendButtons();
+}
+
+function tsEntryIds(timesheet) {
+  const ids = (tsPick(timesheet || {}, "entries", "Entries") || []).map(e => Number(tsPick(e, "timesheetEntryId", "TimesheetEntryId")));
+  return ids.every(id => id > 0) ? ids : null;
 }
 
 function tsRenderTable() {
@@ -506,11 +523,13 @@ async function tsLoadWeek() {
 
   const extraHoursRows = tsAsArray(extraHours);
   timesheetState.timesheet = timesheet;
+  timesheetState.knownIds = tsEntryIds(timesheet);
   timesheetState.bankHolidays = bankHolidays || [];
   timesheetState.holidays = tsAsArray(holidays);
   timesheetState.extraHours = extraHoursRows;
 
   tsRenderStatusCards(timesheet, extraHoursRows);
+  tsShowWeekendsWithHours();
   tsRenderTable();
   tsRenderExtraHours(extraHoursRows);
 }
@@ -579,6 +598,23 @@ function tsRenderExtraHours(extraHours) {
   if (search) search.addEventListener("input", tsFilterExtraLedger);
 }
 
+// Hours were added to this week elsewhere (My Work, Claude) while it was open here: bring them in beside what's
+// typed, and say so. False when it was changed some other way, so the two can't be put together.
+async function tsBringInNewEntries(userId, weekStart) {
+  const now = await api.timesheet(userId, weekStart);
+  const ids = tsEntryIds(now), known = timesheetState.knownIds;
+  if (!ids || !known || !known.every(id => ids.includes(id))) return false;
+  const added = (tsPick(now, "entries", "Entries") || []).filter(e => !known.includes(Number(tsPick(e, "timesheetEntryId", "TimesheetEntryId"))));
+  const rows = [...tsReadRows(), ...added];
+  timesheetState.timesheet = now;
+  timesheetState.knownIds = ids;
+  timesheetState.timesheet.entries = rows;
+  tsShowWeekendsWithHours();
+  tsRenderTable();
+  return true;
+}
+
+// True once it's saved
 async function tsSaveWeek() {
   const userId = timesheetState.selectedUserId || tsCurrentUserId();
   const weekStart = timesheetState.weekStart || document.getElementById("tsWeekStart").value;
@@ -588,24 +624,33 @@ async function tsSaveWeek() {
   const unresolved = entries.filter(e => e.workType === "Project" && !e.projectId);
   if (unresolved.length) {
     showToast("One or more project rows don't match a project. Pick a project from the list.", "error");
-    return;
+    return false;
   }
 
-  const result = await api.replaceTimesheetWeek({
-    userId,
-    weekStartDate: weekStart,
-    allocatedHours: Number(tsPick(timesheetState.timesheet, "allocatedHours", "AllocatedHours") || 0),
-    entries
-  });
+  let result;
+  try {
+    result = await api.replaceTimesheetWeek({
+      userId,
+      weekStartDate: weekStart,
+      allocatedHours: Number(tsPick(timesheetState.timesheet, "allocatedHours", "AllocatedHours") || 0),
+      entries,
+      knownEntryIds: timesheetState.knownIds
+    });
+  } catch (err) {
+    if (err.status !== 409 || !await tsBringInNewEntries(userId, weekStart)) throw err;
+    showToast("Not saved yet: hours were added to this week somewhere else. They're now shown with yours. Check them, then save again.", "error");
+    return false;
+  }
 
   showToast(result.message || "Timesheet saved.", "success");
   await tsLoadWeek();
+  return true;
 }
 
 async function tsSubmitWeek() {
   const userId = timesheetState.selectedUserId;
   const weekStart = timesheetState.weekStart;
-  await tsSaveWeek();
+  if (!await tsSaveWeek()) return;   // never submit a week that didn't save
   const result = await api.submitTimesheet({ userId, weekStartDate: weekStart });
   showToast(result.message || "Timesheet submitted.", "success");
   await tsLoadWeek();
@@ -657,7 +702,7 @@ function tsRenderShell() {
         <article class="timesheet-summary-card"><span>Allocated</span><strong id="tsAllocatedValue">0.00h</strong><small>After bank holidays and booked leave</small></article>
         <article class="timesheet-summary-card"><span>Worked</span><strong id="tsWorkedValue">0.00h</strong><small>All entries below</small></article>
         <article class="timesheet-summary-card"><span>Worked vs allocated</span><strong id="tsBalanceValue">0.00h</strong><small>A guide: extra hours are worked out per day</small></article>
-        <article class="timesheet-summary-card"><span>Extra hours balance</span><strong id="tsExtraBalanceValue">0.00h</strong><small>Updates when you save</small></article>
+        <article class="timesheet-summary-card"><span>Extra hours balance</span><strong id="tsExtraBalanceValue">0.00h</strong><small>Updates when you submit</small></article>
         <article class="timesheet-summary-card open" id="tsStatusCard"><span>Status</span><strong id="tsStatusValue">Open</strong><small id="tsStatusDetail">Editable</small></article>
       </section>
       <p class="ts-split"><b>Hours by type</b>
@@ -699,16 +744,8 @@ function tsRenderShell() {
   document.getElementById("tsLoadBtn").addEventListener("click", () => tsLoadWeek().catch(err => showToast(err.message, "error")));
   document.getElementById("tsThisWeekBtn").addEventListener("click", () => { tsSetWeek(0); tsLoadWeek().catch(err => showToast(err.message, "error")); });
   document.getElementById("tsLastWeekBtn").addEventListener("click", () => { tsSetWeek(-1); tsLoadWeek().catch(err => showToast(err.message, "error")); });
-  document.getElementById("tsToggleSatBtn").addEventListener("click", () => {
-    timesheetState.includeSaturday = !timesheetState.includeSaturday;
-    document.getElementById("tsToggleSatBtn").textContent = timesheetState.includeSaturday ? "Hide Saturday" : "Add Saturday";
-    tsRenderTable();
-  });
-  document.getElementById("tsToggleSunBtn").addEventListener("click", () => {
-    timesheetState.includeSunday = !timesheetState.includeSunday;
-    document.getElementById("tsToggleSunBtn").textContent = timesheetState.includeSunday ? "Hide Sunday" : "Add Sunday";
-    tsRenderTable();
-  });
+  document.getElementById("tsToggleSatBtn").addEventListener("click", () => tsToggleWeekend(5));
+  document.getElementById("tsToggleSunBtn").addEventListener("click", () => tsToggleWeekend(6));
   document.getElementById("tsWeekStart").addEventListener("change", (event) => {
     // Snap any picked day back to that week's Monday, so mid-week selections
     // load the correct week (and its already-saved entries) rather than a

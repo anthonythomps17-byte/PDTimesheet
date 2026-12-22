@@ -223,10 +223,16 @@
 
     ["GET", "/api/timesheets/user/:id/week/:start", ([, start]) => {
       const w = week(start);
+      w.entries.forEach(e => e.timesheetEntryId ||= nextId++);
       return { exists: w.entries.length > 0, weekStartDate: start, allocatedHours: allocated(start), submitted: w.submitted, submittedAt: w.submittedAt,
         entries: [...w.entries].sort((a, b) => a.entryDate.localeCompare(b.entryDate)) };
     }],
-    ["POST", "/api/timesheets/save", (_, b) => { week(b.weekStartDate).entries = b.entries; return { message: "Timesheet saved (preview only)." }; }],
+    ["POST", "/api/timesheets/save", (_, b) => {
+      const w = week(b.weekStartDate), known = b.knownEntryIds;
+      if (known && (known.length !== w.entries.length || w.entries.some(e => !known.includes(e.timesheetEntryId))))
+        throw Object.assign(new Error("This week was changed somewhere else since you opened it. Load the week again before saving."), { status: 409 });
+      w.entries = b.entries.map(e => ({ ...e, timesheetEntryId: nextId++ }));
+      return { message: "Timesheet saved (preview only)." }; }],
     ["POST", "/api/timesheets/submit", (_, b) => { Object.assign(week(b.weekStartDate), { submitted: true, submittedAt: today }); return { message: "Timesheet submitted (preview only)." }; }],
     ["POST", "/api/timesheets/reopen", (_, b) => { week(b.weekStartDate).submitted = false; return { message: "Timesheet reopened." }; }],
 

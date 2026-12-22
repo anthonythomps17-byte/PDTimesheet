@@ -290,10 +290,27 @@ public static class HandOffRules
 
 // ── Logging hours from a task ────────────────────────────────────────────────
 
+public record WeekEntry(DateTime Date, decimal Hours, string? WorkType, int? ProjectId, int? DepartmentId);
+
 public static class TimesheetRules
 {
     public const decimal MaxEntryHours = 15m;   // same limit as the timesheet page
     public const decimal MaxDayHours   = 24m;
+
+    // Null when a whole week can be saved. Rows with no hours are left out of the save, so they aren't checked
+    public static string? CheckWeek(DateTime weekStart, IEnumerable<WeekEntry> entries)
+    {
+        var rows = entries.Where(e => e.Hours > 0).ToList();
+        var last = weekStart.Date.AddDays(6);
+        if (rows.Any(e => e.Hours > MaxEntryHours)) return $"One entry is over {MaxEntryHours:0} hours. Please check the timesheet.";
+        if (rows.FirstOrDefault(e => e.Date.Date < weekStart.Date || e.Date.Date > last) is { } outside)
+            return $"{outside.Date:dd/MM/yyyy} isn't in the week starting {weekStart:dd/MM/yyyy}.";
+        if (rows.GroupBy(e => e.Date.Date).FirstOrDefault(g => g.Sum(e => e.Hours) > MaxDayHours) is { } day)
+            return $"{day.Key:dd/MM/yyyy} comes to {day.Sum(e => e.Hours):0.##} hours. A day can't be over {MaxDayHours:0}.";
+        if (rows.Any(e => e.WorkType == "Project" && e.ProjectId == null)) return "Project work requires a project.";
+        if (rows.Any(e => e.WorkType == "DepartmentSupport" && e.DepartmentId == null)) return "Department support requires a department.";
+        return null;
+    }
 
     // Null when the entry can go on the timesheet, otherwise the message for the user.
     // Mirrors /api/timesheets/save: hours over 0 and at most 15, project work needs a project,

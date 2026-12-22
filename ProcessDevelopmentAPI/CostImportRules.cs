@@ -45,6 +45,17 @@ public static class CostImportRules
         return string.IsNullOrWhiteSpace(newNotes) ? string.Join(" ", lost) : $"{newNotes.TrimEnd()} {string.Join(" ", lost)}";
     }
 
+    // A date from the sheet: yyyy-MM-dd, SAP's yyyymmdd, or day first (15/07/2026, 15.07.2026, 15 Jul 2026). Null when it isn't one
+    public static DateTime? ReadDate(string? text)
+    {
+        var t = (text ?? "").Trim();
+        var uk = System.Globalization.CultureInfo.GetCultureInfo("en-GB");
+        if (DateTime.TryParseExact(t, ["yyyy-MM-dd", "yyyyMMdd", "d/M/yyyy", "d.M.yyyy", "d-M-yyyy"], uk, System.Globalization.DateTimeStyles.None, out var d)
+            || DateTime.TryParse(t, uk, System.Globalization.DateTimeStyles.None, out d))
+            return d.Year is >= 2000 and <= 2100 ? d.Date : null;
+        return null;
+    }
+
     // The Short Text part of a note: what comes before the first " [" (currency and tags)
     public static string TextOf(string? notes)
     {

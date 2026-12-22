@@ -92,7 +92,7 @@ async function apiRequest(path, options = {}) {
       data?.message || data?.error || data?.detail || data?.title ||
       (typeof data === "string" ? data : "") ||
       `${options.method || "GET"} failed: ${path}`;
-    throw new Error(message);
+    throw Object.assign(new Error(message), { status: response.status, data });
   }
 
   return data;

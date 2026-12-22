@@ -81,7 +81,7 @@ function costClearForm() {
 }
 
 function costToday() {
-  return new Date().toISOString().slice(0, 10);
+  return pdYmd();
 }
 
 function costMonthStart() {
@@ -671,6 +671,10 @@ function costWireImport() {
           ${rows ? `<table style="margin-top:10px;font-size:12px;border-collapse:collapse;width:100%;">
             <thead><tr style="color:var(--muted);text-align:left;"><th style="padding:3px 10px;">Project</th><th style="padding:3px 10px;text-align:right;">Lines</th><th style="padding:3px 10px;text-align:right;">Total</th></tr></thead>
             <tbody>${rows}</tbody></table>` : ""}
+          ${(res.notImported || []).length ? `<div style="margin-top:10px;font-size:12px;color:var(--red-dark);font-weight:700;">Not imported. Put these right in the sheet and import it again: lines already in are skipped.</div>
+            <table style="margin-top:4px;font-size:12px;border-collapse:collapse;width:100%;">
+            <thead><tr style="color:var(--muted);text-align:left;"><th style="padding:3px 10px;">PO</th><th style="padding:3px 10px;">Line</th><th style="padding:3px 10px;">Why</th></tr></thead>
+            <tbody>${res.notImported.map(v => `<tr><td style="padding:3px 10px;">${costEsc(v.po)}</td><td style="padding:3px 10px;">${costEsc(v.text)}</td><td style="padding:3px 10px;">${costEsc(v.reason)}</td></tr>`).join("")}</tbody></table>` : ""}
           ${(res.valueChanged || []).length ? `<div style="margin-top:10px;font-size:12px;color:var(--amber-dark);font-weight:700;">Already recorded, but SAP now shows a different value. Not imported again: edit the ledger line if the new value is right.</div>
             <table style="margin-top:4px;font-size:12px;border-collapse:collapse;width:100%;">
             <thead><tr style="color:var(--muted);text-align:left;"><th style="padding:3px 10px;">PO</th><th style="padding:3px 10px;">Line</th><th style="padding:3px 10px;text-align:right;">In ledger</th><th style="padding:3px 10px;text-align:right;">In SAP</th></tr></thead>
@@ -825,7 +829,7 @@ function costBindEvents() {
     // Ensure date is full ISO format so .NET DateTime deserialises correctly
     const reqDate = data.requisitionDate
       ? (data.requisitionDate.length === 10 ? data.requisitionDate + "T00:00:00" : data.requisitionDate)
-      : new Date().toISOString().slice(0, 10) + "T00:00:00";
+      : costToday() + "T00:00:00";
 
     const costType = data.costType || "OPEX";
 

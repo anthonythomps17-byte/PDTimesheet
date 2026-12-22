@@ -233,8 +233,8 @@ const overtimeAdminModule = {
     // Default all periods to the current month
     const now = new Date();
     const first = new Date(now.getFullYear(), now.getMonth(), 1);
-    const firstStr = first.toISOString().slice(0,10);
-    const nowStr = now.toISOString().slice(0,10);
+    const firstStr = pdYmd(first);
+    const nowStr = pdYmd(now);
     document.getElementById("otStatFrom").value = firstStr;
     document.getElementById("otStatTo").value = nowStr;
     document.getElementById("otPayFrom").value = firstStr;
@@ -347,10 +347,10 @@ const overtimeAdminModule = {
           </div>
           <div style="font-size:12px;color:var(--muted);margin:4px 0;">${projEsc([o.timeType, o.areaName, o.chargeCode, o.activityName].filter(Boolean).join(" · "))}${o.pay != null ? ` · £${Number(o.pay).toFixed(2)}` : ""}</div>
           <p style="color:var(--muted);font-size:13px;margin:6px 0;">${projEsc(o.reason || "")}</p>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          ${Number(o.userId) === getCurrentUserId() ? `<p style="margin:0;font-size:12px;color:var(--muted);">This is yours: another manager needs to decide it.</p>` : `<div style="display:flex;gap:6px;flex-wrap:wrap;">
             <button class="primary-btn" style="font-size:12px;padding:4px 16px;" data-ot-approve="${o.overtimeEntryId}">Approve</button>
             <button class="danger-btn" style="font-size:12px;padding:4px 16px;" data-ot-reject="${o.overtimeEntryId}">Reject</button>
-          </div>
+          </div>`}
         </div>`).join("");
 
       el.querySelectorAll("[data-ot-approve]").forEach(btn => btn.addEventListener("click", async () => {

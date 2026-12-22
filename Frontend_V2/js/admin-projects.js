@@ -1040,7 +1040,7 @@ const projectsModule = {
       host.querySelectorAll(".report-preset").forEach(btn => {
         btn.addEventListener("click", () => {
           const now = new Date();
-          const iso = d => d.toISOString().slice(0,10);
+          const iso = pdYmd;
           if (btn.dataset.preset === "month") {
             setReportDates(iso(new Date(now.getFullYear(), now.getMonth(), 1)),
                            iso(new Date(now.getFullYear(), now.getMonth()+1, 0)));
@@ -1258,7 +1258,8 @@ function teamLoadingCard(person, detailed) {
     kind:    l.kind    ?? l.Kind    ?? "project",
     label:   l.label   ?? l.Label   ?? "—",
     planned: num(l.planned ?? l.Planned),
-    actual:  num(l.actual  ?? l.Actual)
+    actual:  num(l.actual  ?? l.Actual),
+    ever:    num(l.actualEver ?? l.ActualEver ?? l.actual ?? l.Actual)   // the project's whole life, as its planned hours are
   }));
 
   const STANDING_PALETTE = ["#5b6e84","#7f91a6","#a9b7c6"];
@@ -1292,10 +1293,10 @@ function teamLoadingCard(person, detailed) {
               : l.kind === "standing" ? " ·reserved"
               : l.kind === "leave"    ? " ·leave" : "";
     // On the ACTUAL breakdown, flag a project that has exceeded its planned hours.
-    const overspent = key === "actual" && l.kind === "project" && l.planned > 0 && l.actual > l.planned;
+    const overspent = key === "actual" && l.kind === "project" && l.planned > 0 && l.ever > l.planned;
     if (overspent) {
-      const pctOver = Math.round(((l.actual - l.planned) / l.planned) * 100);
-      return `<span title="${projEsc(l.label)}: ${fmt(l.actual)} actual vs ${fmt(l.planned)} planned — over by ${pctOver}%" style="display:inline-flex;align-items:center;gap:5px;background:var(--red-soft);border:1px solid var(--red-line);border-radius:999px;padding:3px 9px 3px 6px;font-size:11px;font-weight:700;color:var(--red-dark);white-space:nowrap;">
+      const pctOver = Math.round(((l.ever - l.planned) / l.planned) * 100);
+      return `<span title="${projEsc(l.label)}: ${fmt(l.ever)} booked in all vs ${fmt(l.planned)} planned — over by ${pctOver}%" style="display:inline-flex;align-items:center;gap:5px;background:var(--red-soft);border:1px solid var(--red-line);border-radius:999px;padding:3px 9px 3px 6px;font-size:11px;font-weight:700;color:var(--red-dark);white-space:nowrap;">
         <span style="width:7px;height:7px;border-radius:50%;background:var(--red);flex-shrink:0;"></span>
         ${projEsc(l.label)}<span style="color:var(--red);font-weight:700;margin-left:2px;">${fmt(l.actual)} ⚠ +${pctOver}%</span>
       </span>`;
@@ -1335,7 +1336,7 @@ function teamLoadingCard(person, detailed) {
       </details>`) : `<div style="margin:6px 0 12px;font-size:11px;color:var(--slate);">No planned allocations.</div>`}
 
       <div style="display:flex;justify-content:space-between;font-size:10px;font-weight:600;color:var(--slate);text-transform:uppercase;letter-spacing:.04em;margin-bottom:3px;">
-        <span>Actual ${fmt(actual)}</span><span style="color:var(--slate);">of ${fmt(elapsed)} to date</span>
+        <span>Actual ${fmt(actual)}</span><span style="color:var(--slate);">of ${fmt(elapsed)} since 1 April</span>
       </div>
       <div style="height:13px;background:var(--surface-soft);border-radius:999px;overflow:hidden;display:flex;border:1px solid var(--line);">
         ${seg(actualLines, "actual", actualScale)}
@@ -2733,9 +2734,9 @@ async function projLoadDetailTab(tab, projectId, orderNumber, fmtMoney, fmtDate,
       const updates = await apiRequest(`/api/projects/${projectId}/updates`).catch(() => []);
       const list    = Array.isArray(updates) ? updates : [];
 
-      // Permission: only project manager or admin can write
+      // Permission: the project's lead, a manager or an admin can write (as the API)
       const myId    = getCurrentUserId();
-      const canEdit = isAdmin() || Number(managerUserId) === Number(myId);
+      const canEdit = isManager() || Number(managerUserId) === Number(myId);
 
       // Month picker — default to current month
       const now      = new Date();
