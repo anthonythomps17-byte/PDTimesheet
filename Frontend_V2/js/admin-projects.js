@@ -467,7 +467,7 @@ const projectsModule = {
           api.users().catch(() => []),
           api.workingPatterns().catch(() => []),
           apiRequest("/api/standing-allocations").catch(() => []),
-          api.adminOverview().catch(() => null)
+          canViewAll ? api.adminOverview().catch(() => null) : null
         ]);
 
         projectDashboardState.allRawProjects    = projectAsArray(
@@ -695,7 +695,7 @@ const projectsModule = {
       // Populate from the resource-loading people (everyone with allocations or
       // booked time), not just project managers — so any team member is selectable.
       let teamLoadingData = null;
-      try { teamLoadingData = await apiRequest("/api/resource-loading").catch(() => null); } catch {}
+      if (canViewAll) try { teamLoadingData = await apiRequest("/api/resource-loading").catch(() => null); } catch {}
       const teamPeopleNames = Array.isArray(teamLoadingData)
         ? [...new Set(teamLoadingData.map(r => r.userName || r.UserName).filter(Boolean))]
         : [];
@@ -737,7 +737,7 @@ const projectsModule = {
               <strong>${projectHours(totalActualHours)}</strong>
               <small>Budget ${projectHours(totalBudgetHours)}</small>
             </article>
-            <article class="project-summary-card">
+            <article class="project-summary-card" data-costs>
               <span>Cost spent</span>
               <strong>${projectMoney(totalActualCost)}</strong>
               <small>Budget ${projectMoney(totalBudgetCost)}</small>
@@ -786,12 +786,12 @@ const projectsModule = {
               <option value="risk" ${projectDashboardState.sort === "risk" ? "selected" : ""}>Sort by risk</option>
               <option value="name" ${projectDashboardState.sort === "name" ? "selected" : ""}>Sort by name</option>
               <option value="time" ${projectDashboardState.sort === "time" ? "selected" : ""}>Sort by time used</option>
-              <option value="cost" ${projectDashboardState.sort === "cost" ? "selected" : ""}>Sort by cost used</option>
+              ${canViewAll ? `<option value="cost" ${projectDashboardState.sort === "cost" ? "selected" : ""}>Sort by cost used</option>` : ""}
             </select>
           </section>
 
           <!-- PDF REPORT -->
-          <section class="project-card" style="margin-bottom:16px;">
+          <section class="project-card" data-costs style="margin-bottom:16px;">
             <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
               <div>
                 <h3 style="margin:0;">Generate PDF Report</h3>
@@ -903,7 +903,7 @@ const projectsModule = {
                 <p><b>Internal order:</b> ${projEsc(p.order)}</p>
                 ${projLink(p.folderUrl) ? `<p><a href="${projEsc(projLink(p.folderUrl))}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation();" style="display:inline-flex;align-items:center;gap:5px;color:var(--blue);font-weight:600;text-decoration:none;font-size:13px;">📁 Open project folder</a></p>` : ""}
                 ${projectProgressBar(p.timePercent, "Time vs budget")}
-                ${projectProgressBar(p.costPercent, "Cost vs budget")}
+                <div data-costs>${projectProgressBar(p.costPercent, "Cost vs budget")}</div>
                 ${p.timeElapsedPct !== null ? (() => {
                   const col   = p.isPastDue ? "#d63a47" : p.timeElapsedPct >= 90 ? "#f0a51f" : "#0a7b8e";
                   const label = p.isPastDue
@@ -923,7 +923,7 @@ const projectsModule = {
                 })() : '<div style="font-size:11px;color:var(--slate);margin:6px 0 2px;font-style:italic;">No dates set — use Edit to add start &amp; end dates</div>'}
                 <div class="project-card-metrics">
                   <span>${projectHours(p.actualHours)} / ${projectHours(p.budgetHours)}${p.taskHoursLeft > 0 ? `<span title="Hours logged plus the hours left on the project's open tasks" style="display:block;font-size:11px;font-weight:700;color:${p.budgetHours > 0 && p.forecastHours > p.budgetHours ? "#d63a47" : "#5b6e84"};">Forecast ${projectHours(p.forecastHours)}${p.budgetHours > 0 && p.forecastHours > p.budgetHours ? " ⚠ over budget" : ""}</span>` : ""}</span>
-                  <span>${projectMoney(p.actualCost)} / ${projectMoney(p.budgetCost)}</span>
+                  <span data-costs>${projectMoney(p.actualCost)} / ${projectMoney(p.budgetCost)}</span>
                 </div>
                 ${p.endDate ? `<div style="font-size:11px;color:var(--muted);margin-top:6px;display:flex;align-items:center;gap:4px;">
                   <span>📅</span>
@@ -952,7 +952,7 @@ const projectsModule = {
                   style="width:100%;max-width:320px;margin-bottom:10px;padding:7px 12px;border:1px solid var(--line);border-radius:10px;font-size:13px;" />
                 <table class="ledger-table">
                   <thead><tr>
-                    <th>Project</th><th>Manager</th><th>Finished</th><th>Budget hrs</th><th>Actual hrs</th><th>Budget cost</th><th>Actual cost</th><th></th>
+                    <th>Project</th><th>Manager</th><th>Finished</th><th>Budget hrs</th><th>Actual hrs</th><th data-costs>Budget cost</th><th data-costs>Actual cost</th><th></th>
                   </tr></thead>
                   <tbody>
                     ${done.map(p => `
@@ -962,8 +962,8 @@ const projectsModule = {
                       <td style="color:var(--muted);">${p.endDate ? p.endDate.split("-").reverse().join("/") : "—"}</td>
                       <td>${projectHours(p.budgetHours)}</td>
                       <td>${projectHours(p.actualHours)}</td>
-                      <td>${projectMoney(p.budgetCost)}</td>
-                      <td>${projectMoney(p.actualCost)}</td>
+                      <td data-costs>${projectMoney(p.budgetCost)}</td>
+                      <td data-costs>${projectMoney(p.actualCost)}</td>
                       <td>
                         ${(canViewAll || p.managerId === currentId) ? `<button class="table-action-btn" style="font-size:10px;padding:2px 8px;"
                           data-edit-proj="${adminPick(p.raw,'projectId','ProjectId')}">Edit</button>` : ""}
@@ -993,7 +993,7 @@ const projectsModule = {
                   style="width:100%;max-width:320px;margin-bottom:10px;padding:7px 12px;border:1px solid var(--line);border-radius:10px;font-size:13px;" />
                 <table class="ledger-table" id="inactiveProjectTable">
                   <thead><tr>
-                    <th>Project</th><th>Manager</th><th>Budget hrs</th><th>Actual hrs</th><th>Budget cost</th><th>Actual cost</th><th></th>
+                    <th>Project</th><th>Manager</th><th>Budget hrs</th><th>Actual hrs</th><th data-costs>Budget cost</th><th data-costs>Actual cost</th><th></th>
                   </tr></thead>
                   <tbody>
                     ${inactive.map(p => `
@@ -1002,8 +1002,8 @@ const projectsModule = {
                       <td style="color:var(--muted);">${projEsc(p.manager)}</td>
                       <td>${projectHours(p.budgetHours)}</td>
                       <td>${projectHours(p.actualHours)}</td>
-                      <td>${projectMoney(p.budgetCost)}</td>
-                      <td>${projectMoney(p.actualCost)}</td>
+                      <td data-costs>${projectMoney(p.budgetCost)}</td>
+                      <td data-costs>${projectMoney(p.actualCost)}</td>
                       <td>
                         ${canViewAll ? `<button class="table-action-btn" style="font-size:10px;padding:2px 8px;background:var(--green-soft);color:var(--green);border-color:var(--green-line);"
                           data-reactivate-proj="${adminPick(p.raw,'projectId','ProjectId')}">Reactivate</button>` : ""}
@@ -1411,7 +1411,7 @@ function projShowEditModal(project, allUsers) {
           <label style="display:grid;gap:4px;font-size:12px;font-weight:700;color:var(--muted);">Budget hours
             <input id="peBudgH" type="number" readonly value="${budgH}" placeholder="sum of team hours" style="min-height:38px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;background:var(--surface-soft);color:var(--muted);" />
           </label>
-          <label style="display:grid;gap:4px;font-size:12px;font-weight:700;color:var(--muted);">Budget cost (£)
+          <label data-costs style="display:grid;gap:4px;font-size:12px;font-weight:700;color:var(--muted);">Budget cost (£)
             <input id="peBudgC" type="number" min="0" step="0.01" value="${budgC}" style="min-height:38px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;" />
           </label>
           <label style="display:grid;gap:4px;font-size:12px;font-weight:700;color:var(--muted);">Start date
@@ -2453,13 +2453,13 @@ async function projShowDetailPanel(project) {
         <!-- KPI row -->
         <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:12px;margin-bottom:20px;">
           <div style="background:var(--surface-soft);border:1px solid var(--line);border-radius:14px;padding:12px 16px;">
-            <div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;margin-bottom:6px;">Hours</div>
+            <div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;margin-bottom:6px;">${project.ownHoursOnly ? "My hours" : "Hours"}</div>
             <div style="font-size:20px;font-weight:700;">${actH.toFixed(1)}h <span style="font-size:13px;color:var(--muted);">/ ${budgH.toFixed(1)}h</span></div>
             ${bar(pct(actH,budgH), pct(actH,budgH)>=100?"#d63a47":pct(actH,budgH)>=75?"#f0a51f":"#0a7b8e")}
             <div style="font-size:11px;color:var(--muted);margin-top:4px;">${pct(actH,budgH)}% of budget used</div>
             ${leftH > 0 ? `<div style="font-size:11px;margin-top:2px;color:${budgH > 0 && foreH > budgH ? "#d63a47;font-weight:600" : "#5b6e84"};" title="Hours logged plus the hours left on the project's open tasks">Forecast ${foreH.toFixed(1)}h (${leftH.toFixed(1)}h left on tasks)${budgH > 0 && foreH > budgH ? ` · ${(foreH - budgH).toFixed(1)}h over budget` : ""}</div>` : ""}
           </div>
-          <div style="background:var(--surface-soft);border:1px solid var(--line);border-radius:14px;padding:12px 16px;">
+          <div data-costs style="background:var(--surface-soft);border:1px solid var(--line);border-radius:14px;padding:12px 16px;">
             <div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;margin-bottom:6px;">Cost</div>
             <div style="font-size:20px;font-weight:700;">${fmtMoney(actC)} <span style="font-size:13px;color:var(--muted);">/ ${fmtMoney(budgC)}</span></div>
             ${bar(pct(actC,budgC), pct(actC,budgC)>=100?"#d63a47":pct(actC,budgC)>=75?"#f0a51f":"#15916f")}
@@ -2478,11 +2478,11 @@ async function projShowDetailPanel(project) {
 
         <!-- Tabs -->
         <div style="display:flex;flex-wrap:wrap;gap:0 2px;margin-bottom:16px;border-bottom:2px solid var(--line);">
-          <button class="proj-detail-tab active" data-tab="costs" style="padding:8px 10px;white-space:nowrap;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:var(--blue);border-bottom:2px solid var(--blue);margin-bottom:-2px;">Cost Entries</button>
+          <button class="proj-detail-tab active" data-costs data-tab="costs" style="padding:8px 10px;white-space:nowrap;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:var(--blue);border-bottom:2px solid var(--blue);margin-bottom:-2px;">Cost Entries</button>
           <button class="proj-detail-tab" data-tab="time" style="padding:8px 10px;white-space:nowrap;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:var(--muted);">Time Entries</button>
           <button class="proj-detail-tab" data-tab="updates" style="padding:8px 10px;white-space:nowrap;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:var(--muted);">Monthly Updates</button>
           <button class="proj-detail-tab" data-tab="phases" style="padding:8px 10px;white-space:nowrap;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:var(--muted);">Phases</button>
-          <button class="proj-detail-tab" data-tab="estimate" style="padding:8px 10px;white-space:nowrap;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:var(--muted);">Estimate to complete</button>
+          <button class="proj-detail-tab" ${projCanEditRaw(project) ? "" : "hidden"} data-tab="estimate" style="padding:8px 10px;white-space:nowrap;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:var(--muted);">Estimate to complete</button>
           ${window.hasFeature?.("Meetings") ? `<button class="proj-detail-tab" data-tab="meetings" style="padding:8px 10px;white-space:nowrap;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:var(--muted);">Meetings</button>` : ""}
           ${window.hasFeature?.("Meetings") ? `<button class="proj-detail-tab" data-tab="actions" style="padding:8px 10px;white-space:nowrap;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:var(--muted);">Actions</button>` : ""}
           <button class="proj-detail-tab" data-tab="notes" style="padding:8px 10px;white-space:nowrap;border:none;background:none;cursor:pointer;font-size:13px;font-weight:700;color:var(--muted);">Notes</button>
@@ -2542,8 +2542,9 @@ async function projShowDetailPanel(project) {
     });
   });
 
-  // Load costs tab by default
-  await projLoadDetailTab("costs", id, order, fmtMoney, fmtDate, managerUserId);
+  // Load costs tab by default, or time entries for those who can't see costs
+  if (isManager()) await projLoadDetailTab("costs", id, order, fmtMoney, fmtDate, managerUserId);
+  else panel.querySelector('.proj-detail-tab[data-tab="time"]').click();
 }
 
 // Month to re-select after a monthly update is saved and the Updates tab reloads

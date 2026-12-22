@@ -448,7 +448,7 @@ public class User
     public string Username { get; set; } = "";
     public string FullName { get; set; } = "";
     public string? Email { get; set; }
-    public string PasswordHash { get; set; } = "";
+    [System.Text.Json.Serialization.JsonIgnore] public string PasswordHash { get; set; } = "";   // never leaves the server
     public int? DepartmentId { get; set; }
     public int? WorkingPatternId { get; set; }
     public string? SalaryNumber { get; set; }

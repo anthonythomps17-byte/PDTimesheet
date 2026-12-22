@@ -49,8 +49,12 @@ const pageMeta = {
   }
 };
 
+// Costs, other people's hours and running the app. The API refuses these to anyone else
+const MANAGER_PAGES = ["costs", "teamOverview", "overtimeAdmin", "admin"];
+
 function navigateTo(pageName) {
-  const page = pageName || "dashboard";
+  let page = pageName || "dashboard";
+  if (MANAGER_PAGES.includes(page) && !isManager()) page = "dashboard";
 
   document.querySelectorAll(".nav-btn").forEach(btn => {
     btn.classList.toggle("active", btn.dataset.page === page);

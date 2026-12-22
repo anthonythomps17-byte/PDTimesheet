@@ -399,3 +399,6 @@
   opacity: 1;
   background: rgba(0,0,0,0.08);
 }
+
+/* Costs, for managers and admins only (applyNavVisibility in auth.js). The API doesn't send them to anyone else; this tidies away the empty places. */
+.no-costs [data-costs], .proj-detail-tab[hidden] { display: none !important; }

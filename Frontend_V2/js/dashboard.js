@@ -814,8 +814,8 @@ function dashRender() {
     <section class="dashboard-kpis">
       ${dashKpi("Hours worked",          `${dashNum(d.totalWorked)}h`,  `${dashNum(d.projectHours)}h project / ${dashNum(d.supportHours)}h support`, "var(--blue)")}
       ${dashKpi("Project utilisation",   dashPct(projectShare),         `${dashNum(d.projectHours)}h of ${dashNum(d.totalWorked)}h logged on projects`, projShareColour)}
-      ${dashKpi("Total spend",        dashMoney(d.totalCost),            `${d.costCount} cost line(s)`, "var(--purple)")}
-      ${dashKpi("Account 13701",      dashMoney(d.acct13701),            "Consumable Materials", "var(--amber)")}
+      ${!dashCanViewAll() ? "" : dashKpi("Total spend",        dashMoney(d.totalCost),            `${d.costCount} cost line(s)`, "var(--purple)")}
+      ${!dashCanViewAll() ? "" : dashKpi("Account 13701",      dashMoney(d.acct13701),            "Consumable Materials", "var(--amber)")}
       ${dashKpi("Extra hrs balance",  `${dashNum(d.extraHoursBalance||0,2)}h`, `${holidays.length} holiday booking(s)`, "var(--green)")}
     </section>
 
@@ -901,9 +901,7 @@ function dashRender() {
         ${dashInsight(d.insights?.projectSplit)}
         ${dashInsight(d.insights?.topProject)}
         ${dashInsight(d.insights?.topSupport)}
-        ${dashInsight(d.insights?.topSupplier)}
-        ${dashInsight(d.insights?.acct13701Msg)}
-        ${dashInsight(d.insights?.capexVsOpex)}
+        ${dashCanViewAll() ? [d.insights?.topSupplier, d.insights?.acct13701Msg, d.insights?.capexVsOpex].map(dashInsight).join("\n        ") : ""}
         ${dashInsight(d.insights?.holidayMsg)}
         ${dashInsight(d.insights?.extraMsg)}
       </div>
@@ -982,14 +980,14 @@ function dashRender() {
     </div>
 
     <!-- COST TREND -->
-    <section class="dash-chart-card">
+    <section class="dash-chart-card" data-costs>
       <h3>Monthly cost</h3>
       <p class="dash-sub">Total spend by month — bar + trend line.</p>
       <div style="height:200px;"><canvas id="dashCostTrend"></canvas></div>
     </section>
 
     <!-- SUPPLIER + ACCOUNT BARS -->
-    <div class="dash-two-col">
+    <div class="dash-two-col" data-costs>
       <section class="dash-chart-card">
         <h3>Spend by supplier <span style="font-size:11px;font-weight:700;color:var(--muted);margin-left:4px;">Click bar for details →</span></h3>
         <p class="dash-sub">Top 10 suppliers. Click a bar to see all transactions.</p>

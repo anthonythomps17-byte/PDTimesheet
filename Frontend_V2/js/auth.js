@@ -59,12 +59,15 @@ function initialiseAuth() {
     applyNavVisibility();
   }
 
-  // Overtime Admin tab is for managers/admins only. (Shift engineers use the
-  // standalone overtime.html page and don't sign in to the main platform.)
+  // Costs, other people's hours and the admin pages are for managers and admins only; the API enforces it.
+  // (Shift engineers use the standalone overtime.html page and don't sign in to the main platform.)
   function applyNavVisibility() {
-    const canManage = (window.isManager && window.isManager()) || (window.isAdmin && window.isAdmin());
-    const btn = document.querySelector('.nav-btn[data-page="overtimeAdmin"]');
-    if (btn) btn.style.display = canManage ? "" : "none";
+    const canManage = isManager();
+    MANAGER_PAGES.forEach(page => {
+      const btn = document.querySelector(`.nav-btn[data-page="${page}"]`);
+      if (btn) btn.style.display = canManage ? "" : "none";
+    });
+    document.body.classList.toggle("no-costs", !canManage);
   }
 
   function showLogin() {
@@ -102,6 +105,14 @@ function initialiseAuth() {
     }
   });
 
+  document.addEventListener("pd:expired", () => {
+    if (!apiStateRef().token) return;   // several requests can come back at once
+    setSessionSafe("", null);
+    showLogin();
+    loginMessage.textContent = "Your sign-in has ended. Please sign in again.";
+    document.dispatchEvent(new CustomEvent("pd:logout"));
+  });
+
   logoutBtn.addEventListener("click", () => {
     setSessionSafe("", null);
     showLogin();
@@ -119,6 +130,8 @@ function initialiseAuth() {
       if (!fresh) return;
       setSessionSafe(apiStateRef().token, { ...(getSessionUserSafe() || {}), ...fresh });
       showApp();
+      const open = document.querySelector(".nav-btn.active")?.dataset.page;
+      if (MANAGER_PAGES.includes(open) && !isManager()) navigateTo("dashboard");
     } catch {
       /* keep the saved session */
     }

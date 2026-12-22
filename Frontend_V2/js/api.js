@@ -52,17 +52,11 @@ function getCurrentUserRoles() {
 }
 
 function isAdmin() {
-  return getCurrentUserRoles().some(r => r === "admin" || r.startsWith("admin"));
+  return getCurrentUserRoles().includes("admin");
 }
 
 function isManager() {
-  const roles = getCurrentUserRoles();
-  // Any role that is not exactly "user" gets manager-level access
-  return roles.some(r =>
-    r === "admin" || r === "manager" ||
-    r.startsWith("admin") || r.startsWith("manager") ||
-    (r.length > 0 && r !== "user")
-  );
+  return getCurrentUserRoles().some(r => r === "admin" || r === "manager");   // the same as the API (AccessRules.cs)
 }
 
 // ── Core request ──────────────────────────────────────────────────────────────
@@ -92,6 +86,8 @@ async function apiRequest(path, options = {}) {
   }
 
   if (!response.ok) {
+    // Signed out by the server (it lasts a set time, or the account was closed): back to the sign-in page
+    if (response.status === 401 && headers.Authorization && !path.startsWith("/api/auth/login")) document.dispatchEvent(new CustomEvent("pd:expired"));
     const message =
       data?.message || data?.error || data?.detail || data?.title ||
       (typeof data === "string" ? data : "") ||

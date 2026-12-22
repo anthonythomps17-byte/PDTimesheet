@@ -1,0 +1,37 @@
+public class AccessRulesTests
+{
+    [Theory]
+    [InlineData("GET", "/api/health", Access.Public)]
+    [InlineData("POST", "/api/auth/login", Access.Public)]
+    [InlineData("GET", "/api/auth/me", Access.SignedIn)]
+    [InlineData("GET", "/api/something-new", Access.SignedIn)]
+    [InlineData("GET", "/api/costs/reports", Access.Manager)]
+    [InlineData("POST", "/api/costs/reports/create", Access.Manager)]
+    [InlineData("GET", "/api/team-overview", Access.Manager)]
+    [InlineData("GET", "/api/team-overview/capacity", Access.Manager)]
+    [InlineData("GET", "/API/Dashboard/department/", Access.Manager)]
+    [InlineData("GET", "/api/dashboard/overview", Access.SignedIn)]
+    [InlineData("GET", "/api/standing-allocations", Access.SignedIn)]
+    [InlineData("POST", "/api/standing-allocations/save", Access.Manager)]
+    [InlineData("POST", "/api/admin/users/reset-password", Access.Manager)]
+    [InlineData("GET", "/api/admin/manager-message", Access.SignedIn)]
+    [InlineData("POST", "/api/admin/manager-message/save", Access.Manager)]
+    [InlineData("GET", "/api/settings/target-utilisation", Access.SignedIn)]
+    [InlineData("POST", "/api/settings/target-utilisation", Access.Manager)]
+    [InlineData("GET", "/api/overtime/mine", Access.SignedIn)]
+    [InlineData("GET", "/api/overtime/my-report/pdf", Access.SignedIn)]
+    [InlineData("GET", "/api/overtime/pay-summary/excel", Access.Manager)]
+    [InlineData("GET", "/api/timesheets/user/{userId:int}/week/{weekStartDate}", Access.Self)]
+    [InlineData("GET", "/api/holidays/team", Access.SignedIn)]
+    [InlineData("GET", "/api/projects/{projectId:int}/allocations", Access.Lead)]
+    [InlineData("GET", "/api/projects/{projectId:int}/phases", Access.SignedIn)]
+    public void Each_address_has_the_right_lock(string method, string route, Access need) => Assert.Equal(need, AccessRules.Need(method, route));
+
+    [Theory]
+    [InlineData("Admin", true)]
+    [InlineData("manager", true)]
+    [InlineData("User", false)]
+    [InlineData("Shift Engineer", false)]
+    [InlineData(null, false)]
+    public void Only_managers_and_admins_are_managers(string? role, bool yes) => Assert.Equal(yes, AccessRules.IsManagerRole(role));
+}

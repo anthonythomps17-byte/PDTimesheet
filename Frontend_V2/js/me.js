@@ -598,11 +598,11 @@ async function meLoad() {
               </div>
               <div style="margin-bottom:6px;">
                 <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--slate);margin-bottom:2px;">
-                  <span>Hours</span><span style="font-weight:600;color:var(--text);">${meNum(aH)}h / ${meNum(bH)}h</span>
+                  <span>${p.ownHoursOnly ? "My hours" : "Hours"}</span><span style="font-weight:600;color:var(--text);">${meNum(aH)}h / ${meNum(bH)}h</span>
                 </div>
                 ${meBar(hp, Number(hp)>=90?"#d63a47":Number(hp)>=70?"#f0a51f":"#0a7b8e")}
               </div>
-              <div>
+              <div data-costs>
                 <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--slate);margin-bottom:2px;">
                   <span>Cost</span><span style="font-weight:600;color:var(--text);">${meMoney(aC)} / ${meMoney(bC)}</span>
                 </div>

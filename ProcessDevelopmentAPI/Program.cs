@@ -79,6 +79,7 @@ var app = builder.Build();
 
 app.UseCors("AllowLocalFrontend");
 app.UseAuthentication();
+app.UseAccessRules();   // who may call what: AccessRules.cs
 app.UseAuthorization();
 app.UsePdKeyForMcp("/mcp");
 
@@ -210,7 +211,9 @@ app.MapGet("/api/auth/me", async (ClaimsPrincipal userClaims, AppDbContext db) =
 
 // ============================================================
 
-app.MapGet("/api/projects/financial-dashboard", async (AppDbContext db) =>
+// Managers and admins: everything. Anyone else: no costs, the full hours only on projects they lead,
+// and on the rest just their own hours.
+app.MapGet("/api/projects/financial-dashboard", async (ClaimsPrincipal userClaims, AppDbContext db) =>
 {
     var projects = await db.Projects.OrderBy(p => p.IsActive ? 0 : 1).ThenBy(p => p.ProjectName).ToListAsync();
     var users = await db.Users.ToListAsync();
@@ -232,7 +235,7 @@ app.MapGet("/api/projects/financial-dashboard", async (AppDbContext db) =>
     // shows an overrun before the project ends
     var openTasks = await db.Tasks.AsNoTracking()
         .Where(t => t.ProjectId != null && !t.IsDraft && t.Status != TaskCodes.Done && t.Status != TaskCodes.Cancelled)
-        .Select(t => new { t.Id, ProjectId = t.ProjectId!.Value, t.EstHours, t.RemainingHours }).ToListAsync();
+        .Select(t => new { t.Id, ProjectId = t.ProjectId!.Value, t.EstHours, t.RemainingHours, t.AssigneeId }).ToListAsync();
     var loggedByTask = timeEntries.Where(e => e.TaskId != null).GroupBy(e => e.TaskId!.Value).ToDictionary(g => g.Key, g => g.Sum(e => e.Hours));
     var taskHoursLeft = openTasks.GroupBy(t => t.ProjectId).ToDictionary(g => g.Key,
         g => g.Sum(t => t.RemainingHours ?? EstimateRules.DefaultRemaining(t.EstHours, loggedByTask.GetValueOrDefault(t.Id)) ?? 0));
@@ -288,6 +291,36 @@ app.MapGet("/api/projects/financial-dashboard", async (AppDbContext db) =>
             CurrentMonthUpdated = submittedThisMonth.Contains(p.ProjectId)
         };
     }).ToList();
+
+    if (!IsLeadOrAdmin(userClaims))
+    {
+        var me = GetCurrentUserId(userClaims);
+        var myWeeks = (await db.TimesheetWeeks.Where(w => w.UserId == me).Select(w => w.TimesheetWeekId).ToListAsync()).ToHashSet();
+        var myPlan = (await db.ProjectAllocations.Where(a => a.UserId == me).ToListAsync()).GroupBy(a => a.ProjectId).ToDictionary(g => g.Key, g => g.Sum(a => a.AllocatedHours));
+        var own = cards.Select(c =>
+        {
+            var lead = c.ProjectManagerUserId == me;
+            var budget = lead ? c.BudgetHours : myPlan.GetValueOrDefault(c.ProjectId);
+            var actual = lead ? c.ActualHours : decimal.Round(timeEntries.Where(e => e.ProjectId == c.ProjectId && myWeeks.Contains(e.TimesheetWeekId)).Sum(e => e.Hours), 2);
+            var left = lead ? c.TaskHoursLeft : decimal.Round(openTasks.Where(t => t.ProjectId == c.ProjectId && t.AssigneeId == me)
+                .Sum(t => t.RemainingHours ?? EstimateRules.DefaultRemaining(t.EstHours, loggedByTask.GetValueOrDefault(t.Id)) ?? 0), 2);
+            var used = budget > 0 ? Math.Round(actual / budget * 100, 1) : 0;
+            return new
+            {
+                c.ProjectId, c.ProjectCode, c.ProjectNumber, c.ProjectName, c.InternalOrderNumber, c.StartDate, c.TargetEndDate, c.Status, c.ProjectFolderUrl,
+                c.LifecycleStage, c.ProjectType, c.StartFY, c.EndFY, c.IsActive, c.ProjectManagerUserId, c.ProjectManagerName,
+                BudgetHours = budget, ActualHours = actual, RemainingHours = budget - actual, TaskHoursLeft = left, ForecastHours = actual + left, HoursPercentUsed = used,
+                OwnHoursOnly = !lead,
+                RiskLevel = used >= 100 ? "At risk" : used >= 75 ? "Potential risk" : "No risk", RiskColour = used >= 100 ? "red" : used >= 75 ? "amber" : "green",
+                c.CurrentMonthUpdated
+            };
+        }).ToList();
+        return Results.Ok(new
+        {
+            totalProjects = own.Count, totalBudgetHours = own.Sum(c => c.BudgetHours), totalActualHours = own.Sum(c => c.ActualHours),
+            atRiskCount = own.Count(c => c.RiskColour == "red"), potentialRiskCount = own.Count(c => c.RiskColour == "amber"), projects = own, userLoading = Array.Empty<object>()
+        });
+    }
 
     // ── Resource loading per person ───────────────────────────────────────────
     // Available hours = 52w × 37.5h − 26 days AL × 7.5h − 8 bank holidays × 7.5h = 1,695h
@@ -391,7 +424,8 @@ app.MapGet("/api/admin/overview", async (AppDbContext db) =>
         }
     };
 
-    return Results.Ok(new { apiInfo, users, groups, unassignedUsers });
+    // Never the whole row: it holds the password hash, salary number and hourly rate
+    return Results.Ok(new { apiInfo, users = users.Select(u => new { u.UserId, u.Username, u.FullName, u.Email, u.DepartmentId, u.WorkingPatternId, u.IsActive, u.CreatedAt }), groups, unassignedUsers });
 });
 
 app.MapGet("/api/departments", async (AppDbContext db) =>
@@ -520,11 +554,17 @@ app.MapPost("/api/admin/department-holiday-caps/save", async (SaveDepartmentHoli
 // PROJECTS
 // ============================================================
 
-app.MapGet("/api/projects", async (AppDbContext db) =>
+app.MapGet("/api/projects", async (ClaimsPrincipal userClaims, AppDbContext db) =>
 {
-    var projects = await db.Projects
+    var projects = await db.Projects.AsNoTracking()
         .OrderBy(p => p.ProjectName)
         .ToListAsync();
+    if (!IsLeadOrAdmin(userClaims))
+        foreach (var p in projects)
+        {
+            p.BudgetCost = null;
+            if (p.ProjectManagerUserId != GetCurrentUserId(userClaims)) p.BudgetHours = null;
+        }
 
     return Results.Ok(projects);
 });
@@ -788,7 +828,7 @@ app.MapGet("/api/projects/{projectId:int}/spent-breakdown", async (int projectId
     });
 });
 
-app.MapPost("/api/projects/update", async (ProjectUpdateRequest request, AppDbContext db) =>
+app.MapPost("/api/projects/update", async (ProjectUpdateRequest request, ClaimsPrincipal userClaims, AppDbContext db) =>
 {    var project = await db.Projects.FirstOrDefaultAsync(p => p.ProjectId == request.ProjectId);
 
     if (project == null)
@@ -801,13 +841,16 @@ app.MapPost("/api/projects/update", async (ProjectUpdateRequest request, AppDbCo
         return Results.BadRequest(new { success = false, message = "Project name is required." });
     }
 
+    if (!CanEditProject(userClaims, project))
+        return Results.Json(new { success = false, message = "Only managers, admins and the project's own manager can change it." }, statusCode: 403);
+
     project.ProjectCode = request.ProjectCode;
     project.ProjectName = request.ProjectName;
     project.ProjectManagerUserId = request.ProjectManagerUserId;
     // Budget hours = sum of allocations when provided
     var updAlloc = request.Allocations ?? new List<ProjectAllocationInput>();
     project.BudgetHours = updAlloc.Any() ? updAlloc.Sum(a => a.AllocatedHours) : request.BudgetHours;
-    project.BudgetCost = request.BudgetCost;
+    if (IsLeadOrAdmin(userClaims)) project.BudgetCost = request.BudgetCost;   // others can't see it, so their form can't set it
     var others = await db.Projects.AsNoTracking().Where(p => p.ProjectId != project.ProjectId && p.InternalOrderNumber != null)
         .Select(p => new { p.ProjectName, p.InternalOrderNumber }).ToListAsync();
     var (orders, orderError) = ProjectOrders.Check(request.InternalOrderNumber,
@@ -1477,7 +1520,7 @@ app.MapGet("/api/holidays/user/{userId:int}", async (int userId, AppDbContext db
     return Results.Ok(holidays);
 });
 
-app.MapGet("/api/holidays/team", async (AppDbContext db) =>
+app.MapGet("/api/holidays/team", async (ClaimsPrincipal userClaims, AppDbContext db) =>
 {
     var holidays = await db.HolidayRequests
         .Join(db.Users,
@@ -1506,6 +1549,8 @@ app.MapGet("/api/holidays/team", async (AppDbContext db) =>
     // on days they'd normally work.
     var activePatterns = await db.WorkingPatterns.Where(w => w.IsActive).ToListAsync();
     var defaultPattern = activePatterns.FirstOrDefault(w => w.IsDefault);
+    var me = GetCurrentUserId(userClaims);
+    var manager = IsLeadOrAdmin(userClaims);
     var result = holidays.Select(h =>
     {
         var pattern = (h.WorkingPatternId.HasValue
@@ -1515,7 +1560,7 @@ app.MapGet("/api/holidays/team", async (AppDbContext db) =>
         {
             h.HolidayRequestId, h.UserId, h.FullName, h.DepartmentId,
             h.StartDate, h.EndDate, h.HoursPerDay, h.IsHalfDay, h.UsesExtraHoursWorked,
-            h.Status, h.Notes, h.CreatedAt,
+            h.Status, Notes = manager || h.UserId == me ? h.Notes : null, h.CreatedAt,   // dates are for everyone, the note isn't
             WorkDays = PatternWorkDays(pattern)
         };
     });
@@ -1918,8 +1963,10 @@ app.MapGet("/api/costs/cost-centres", async (string? search, AppDbContext db) =>
 // DASHBOARD OVERVIEW  (single call returns everything)
 // ============================================================
 
-app.MapGet("/api/dashboard/overview", async (DateTime? from, DateTime? to, int? userId, int? groupId, AppDbContext db) =>
+app.MapGet("/api/dashboard/overview", async (DateTime? from, DateTime? to, int? userId, int? groupId, ClaimsPrincipal userClaims, AppDbContext db) =>
 {
+    var showCosts = IsLeadOrAdmin(userClaims);
+    (userId, groupId) = OwnOnly(userClaims, userId, groupId);
     var dateTo   = (to   ?? DateTime.UtcNow.Date).Date;
     var dateFrom = (from ?? dateTo.AddDays(-27)).Date;   // default: rolling 4 weeks
 
@@ -2034,7 +2081,7 @@ app.MapGet("/api/dashboard/overview", async (DateTime? from, DateTime? to, int? 
         costQuery = costQuery.Where(c => c.CreatedByUserId == filteredUserIds[0]);
     else if (filteredUserIds != null && filteredUserIds.Count > 1)
         costQuery = costQuery.Where(c => c.CreatedByUserId != null && filteredUserIds.Contains(c.CreatedByUserId!.Value));
-    var costs = await costQuery.ToListAsync();
+    var costs = showCosts ? await costQuery.ToListAsync() : [];
 
     var totalCost  = costs.Sum(c => c.Amount);
     var capexTotal = costs.Where(c => c.CostType == "CAPEX").Sum(c => c.Amount);
@@ -2986,13 +3033,16 @@ app.MapPost("/api/auth/change-password", async (ChangePasswordRequest request, A
 // TIMESHEET ENTRIES BY PROJECT — for project detail panel
 // ============================================================
 
-app.MapGet("/api/timesheets/project/{projectId:int}", async (int projectId, AppDbContext db) =>
+// Everyone's for managers, admins and the project's lead; anyone else gets their own
+app.MapGet("/api/timesheets/project/{projectId:int}", async (int projectId, ClaimsPrincipal userClaims, AppDbContext db) =>
 {
+    var me = GetCurrentUserId(userClaims);
+    var all = IsLeadOrAdmin(userClaims) || await db.Projects.AnyAsync(p => p.ProjectId == projectId && p.ProjectManagerUserId == me);
     // Return ALL entries for this project — submitted and unsubmitted
     // so the detail panel shows current work in progress too
     var entries = await db.TimesheetEntries
         .Where(e => e.ProjectId == projectId)
-        .Join(db.TimesheetWeeks, e => e.TimesheetWeekId, w => w.TimesheetWeekId,
+        .Join(db.TimesheetWeeks.Where(w => all || w.UserId == me), e => e.TimesheetWeekId, w => w.TimesheetWeekId,
             (e, w) => new { e, w })
         .Join(db.Users, x => x.w.UserId, u => u.UserId,
             (x, u) => new
@@ -3025,28 +3075,32 @@ app.MapGet("/api/presence/types", () => Results.Ok(new[]
     new { key = "OnSite",   label = "On site",           emoji = "🔧", colour = "#0891b2" }
 }));
 
-app.MapGet("/api/presence/team", async (AppDbContext db, DateTime? from, DateTime? to) =>
+app.MapGet("/api/presence/team", async (ClaimsPrincipal userClaims, AppDbContext db, DateTime? from, DateTime? to) =>
 {
+    var me = GetCurrentUserId(userClaims);
+    var manager = IsLeadOrAdmin(userClaims);   // others see who and where, not the note
     var dateFrom = (from ?? DateTime.UtcNow.Date).Date;
     var dateTo   = (to   ?? DateTime.UtcNow.Date).Date;
     var entries  = await db.PresenceEntries
         .Where(p => p.StartDate <= dateTo && p.EndDate >= dateFrom)
         .Join(db.Users, p => p.UserId, u => u.UserId,
             (p, u) => new { p.PresenceEntryId, p.UserId, FullName = u.FullName,
-                            p.StartDate, p.EndDate, p.PresenceType, p.Notes, p.CreatedAt })
+                            p.StartDate, p.EndDate, p.PresenceType, Notes = manager || p.UserId == me ? p.Notes : null, p.CreatedAt })
         .OrderBy(p => p.FullName).ThenBy(p => p.StartDate)
         .ToListAsync();
     return Results.Ok(entries);
 });
 
-app.MapGet("/api/presence/team/today", async (AppDbContext db) =>
+app.MapGet("/api/presence/team/today", async (ClaimsPrincipal userClaims, AppDbContext db) =>
 {
+    var me = GetCurrentUserId(userClaims);
+    var manager = IsLeadOrAdmin(userClaims);   // others see who and where, not the note
     var today   = DateTime.UtcNow.Date;
     var entries = await db.PresenceEntries
         .Where(p => p.StartDate <= today && p.EndDate >= today)
         .Join(db.Users, p => p.UserId, u => u.UserId,
             (p, u) => new { p.PresenceEntryId, p.UserId, FullName = u.FullName,
-                            p.PresenceType, p.Notes, p.StartDate, p.EndDate })
+                            p.PresenceType, Notes = manager || p.UserId == me ? p.Notes : null, p.StartDate, p.EndDate })
         .OrderBy(p => p.FullName).ToListAsync();
     return Results.Ok(entries);
 });
@@ -3159,8 +3213,9 @@ app.MapGet("/api/notifications/timesheet/{userId:int}", async (int userId, AppDb
 // SUPPORT BREAKDOWN
 // ============================================================
 
-app.MapGet("/api/timesheets/support-breakdown", async (AppDbContext db, DateTime? from, DateTime? to, int? userId) =>
+app.MapGet("/api/timesheets/support-breakdown", async (ClaimsPrincipal userClaims, AppDbContext db, DateTime? from, DateTime? to, int? userId) =>
 {
+    (userId, _) = OwnOnly(userClaims, userId, null);
     var dateTo   = (to   ?? DateTime.UtcNow.Date).Date;
     var dateFrom = (from ?? dateTo.AddDays(-27)).Date;
     var weekQuery = db.TimesheetWeeks.Where(w => w.WeekStartDate >= dateFrom && w.WeekStartDate <= dateTo);
@@ -3188,8 +3243,9 @@ app.MapGet("/api/timesheets/support-breakdown", async (AppDbContext db, DateTime
 // STANDING ALLOCATIONS (non-project loading, per person)
 // ============================================================
 
-app.MapGet("/api/standing-allocations", async (AppDbContext db, int? userId) =>
+app.MapGet("/api/standing-allocations", async (ClaimsPrincipal userClaims, AppDbContext db, int? userId) =>
 {
+    (userId, _) = OwnOnly(userClaims, userId, null);
     var query = db.StandingAllocations.Where(a => a.IsActive);
     if (userId.HasValue && userId.Value > 0)
         query = query.Where(a => a.UserId == userId.Value);
@@ -5470,6 +5526,10 @@ static bool IsLeadOrAdmin(ClaimsPrincipal userClaims) =>
         .Any(c => string.Equals(c.Value, "Admin", StringComparison.OrdinalIgnoreCase)
                || string.Equals(c.Value, "Manager", StringComparison.OrdinalIgnoreCase));
 
+// Whose figures to show: whoever a manager or admin asked for; anyone else gets their own, whatever they asked
+static (int? userId, int? groupId) OwnOnly(ClaimsPrincipal userClaims, int? userId, int? groupId) =>
+    IsLeadOrAdmin(userClaims) ? (userId, groupId) : (GetCurrentUserId(userClaims) ?? int.MaxValue, null);
+
 // Managers/admins can change any project's dates and phases; a project's own manager can change theirs
 static bool CanEditProject(ClaimsPrincipal userClaims, Project project)
 {
@@ -5661,6 +5721,8 @@ static async Task<object> PhaseView(AppDbContext db, Project project, ClaimsPrin
     var wanted    = allocated.Concat(pdTeam).Concat(members.Select(m => m.UserId)).Distinct().ToList();
     var users     = await db.Users.Where(u => wanted.Contains(u.UserId)).ToListAsync();
     string NameOf(int id) => users.FirstOrDefault(u => u.UserId == id)?.FullName ?? $"User {id}";
+    var seesHours = CanEditProject(userClaims, project);   // others see who and when, and only their own hours
+    var me = GetCurrentUserId(userClaims);
 
     return new
     {
@@ -5687,7 +5749,7 @@ static async Task<object> PhaseView(AppDbContext db, Project project, ClaimsPrin
             sortOrder = ph.SortOrder,
             notes     = ph.Notes,
             members   = members.Where(m => m.ProjectPhaseId == ph.ProjectPhaseId)
-                .Select(m => new { id = m.UserId, name = NameOf(m.UserId), hours = m.PlannedHours,
+                .Select(m => new { id = m.UserId, name = NameOf(m.UserId), hours = seesHours || m.UserId == me ? m.PlannedHours : null,
                     start = m.StartDate.HasValue ? Ymd(m.StartDate.Value) : null, end = m.EndDate.HasValue ? Ymd(m.EndDate.Value) : null }).OrderBy(m => m.name).ToList()
         }).ToList(),
         people = users.Where(u => u.IsActive)
