@@ -202,7 +202,7 @@
     ["GET", "/api/health", () => ({ status: "ok" })],
     ["GET", "/api/auth/me", () => me],
     ["POST", "/api/auth/login", () => ({ token: "preview", user: me })],
-    ["GET", "/api/me/features", () => ({ features: ["MyTasks", "Planner", "Meetings"] })],
+    ["GET", "/api/me/features", () => ({ features: ["MyTasks", "Planner", "Meetings", "WorkBoard", "Copilot"] })],
     ["GET", "/api/admin/manager-message", () => ({ message: "Offline preview: all names and figures are made up" })],
     ["GET", "/api/projects", () => projects],
     ["GET", "/api/departments", () => departments],

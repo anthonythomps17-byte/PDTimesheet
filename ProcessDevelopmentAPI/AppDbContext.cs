@@ -84,6 +84,8 @@ public class AppDbContext : DbContext
     public DbSet<TaskItem> Tasks { get; set; }
     public DbSet<TaskComment> TaskComments { get; set; }
     public DbSet<TaskRepeat> TaskRepeats { get; set; }
+    public DbSet<DiaryEntry> DiaryEntries { get; set; }   // see Tasks/WorkBoard.cs
+    public DbSet<WorkRisk> WorkRisks { get; set; }
 
     // MEETINGS (see Meetings/MeetingEntities.cs)
     public DbSet<Meeting> Meetings { get; set; }
@@ -120,6 +122,7 @@ public class AppDbContext : DbContext
 
         MntModel.Configure(modelBuilder);
         TaskModel.Configure(modelBuilder);
+        WorkBoardModel.Configure(modelBuilder);
         MeetingModel.Configure(modelBuilder);
         ProjectNote.Configure(modelBuilder);
         PlannerModel.Configure(modelBuilder);

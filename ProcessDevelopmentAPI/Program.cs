@@ -5425,6 +5425,7 @@ app.MapMaintenance();
 
 app.MapFeatures();
 app.MapTasks();
+app.MapWorkBoard();
 app.MapMeetings();
 app.MapProjectNotes();
 app.MapPlanner();

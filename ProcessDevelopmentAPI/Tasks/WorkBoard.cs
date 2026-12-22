@@ -1,0 +1,391 @@
+using System.Globalization;
+using System.Security.Claims;
+using Microsoft.EntityFrameworkCore;
+
+// ============================================================
+// MY WORK BOARD (/api/my-work/...) — the panels beside the task list on My Work: a daily diary,
+// your own risks, a focus for the day, what's coming up and (managers) what you've given people.
+// Diary and risks belong to one person: every query here is limited to the signed-in user, and
+// no endpoint shows them to anyone else, managers included.
+// Tables: add_my_work_board.sql. Feature flags: WorkBoard, and Copilot for /facts.
+// Costs, budgets and rates are never part of /facts, because it is copied out of the app.
+// ============================================================
+
+public class DiaryEntry
+{
+    public int      UserId    { get; set; }
+    public DateTime EntryDate { get; set; }
+    public string?  Text      { get; set; }   // your own notes
+    public string?  Log       { get; set; }   // what happened, one per line (added from Copilot's suggestions)
+    public string?  Focus     { get; set; }   // JSON [{Label, Text}], 4 at most
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+}
+
+public class WorkRisk
+{
+    public int       Id        { get; set; }
+    public int       OwnerId   { get; set; }
+    public string    Title     { get; set; } = "";
+    public string    Rating    { get; set; } = WorkBoardRules.Amber;   // Red / Amber / Green
+    public int?      ProjectId { get; set; }
+    public string?   Note      { get; set; }
+    public DateTime  CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime  UpdatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? ClosedAt  { get; set; }
+}
+
+public class DiarySaveRequest  { public string? Text { get; set; } public string[]? Log { get; set; } }   // null = leave as it is
+public class DiaryLogRequest   { public string[]? Lines { get; set; } }
+public class FocusSaveRequest  { public FocusItem[]? Items { get; set; } }
+public class RiskSaveRequest
+{
+    public string? Title     { get; set; }
+    public string? Rating    { get; set; }
+    public int?    ProjectId { get; set; }
+    public string? Note      { get; set; }
+    public bool    Closed    { get; set; }
+}
+
+public static class WorkBoardModel
+{
+    public static void Configure(ModelBuilder mb)
+    {
+        mb.Entity<DiaryEntry>(e =>
+        {
+            e.ToTable("DiaryEntries", "projects");
+            e.HasKey(x => new { x.UserId, x.EntryDate });
+            e.Property(x => x.EntryDate).HasColumnType("date");
+        });
+        mb.Entity<WorkRisk>(e =>
+        {
+            e.ToTable("Risks", "projects");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Title).HasMaxLength(200).IsRequired();
+            e.Property(x => x.Rating).HasMaxLength(10).IsRequired();
+            e.Property(x => x.Note).HasMaxLength(WorkBoardRules.MaxRiskNote);
+            e.HasIndex(x => new { x.OwnerId, x.ClosedAt });
+        });
+    }
+}
+
+public static class WorkBoardEndpoints
+{
+    static IResult Bad(string message) => Results.BadRequest(new { success = false, message });
+    static IResult RiskNotFound() => Results.NotFound(new { success = false, message = "Risk not found." });
+    static string Ymd(DateTime d) => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+    static string? Ymd(DateTime? d) => d != null ? Ymd(d.Value) : null;
+
+    // Times are stored in UTC; days here are UK days (the API runs on PC5, whose clock is UK time)
+    static DateTime Local(DateTime utc) => DateTime.SpecifyKind(utc, DateTimeKind.Utc).ToLocalTime();
+    static DateTime Utc(DateTime localDay) => DateTime.SpecifyKind(localDay.Date, DateTimeKind.Local).ToUniversalTime();
+
+    static bool IsOpen(TaskItem t) => TaskCodes.IsOpen(t.Status);
+
+    static async Task<Dictionary<int, string>> ProjectNames(AppDbContext db, IEnumerable<int?> ids)
+    {
+        var list = ids.Where(i => i != null).Select(i => i!.Value).Distinct().ToList();
+        return await db.Projects.AsNoTracking().Where(p => list.Contains(p.ProjectId)).ToDictionaryAsync(p => p.ProjectId, p => p.ProjectName);
+    }
+
+    static async Task<Dictionary<int, string>> UserNames(AppDbContext db, IEnumerable<int?> ids)
+    {
+        var list = ids.Where(i => i != null).Select(i => i!.Value).Distinct().ToList();
+        return await db.Users.AsNoTracking().Where(u => list.Contains(u.UserId)).ToDictionaryAsync(u => u.UserId, u => u.FullName);
+    }
+
+    static string? For(Dictionary<int, string> projects, int? id) => id != null ? projects.GetValueOrDefault(id.Value) : null;
+
+    static async Task<List<object>> Risks(AppDbContext db, int me)
+    {
+        var risks = await db.WorkRisks.AsNoTracking().Where(r => r.OwnerId == me && r.ClosedAt == null).ToListAsync();
+        var projects = await ProjectNames(db, risks.Select(r => r.ProjectId));
+        return risks.OrderBy(r => WorkBoardRules.Rank(r.Rating)).ThenBy(r => r.CreatedAt).ThenBy(r => r.Id)
+            .Select(r => (object)new { r.Id, r.Title, r.Rating, r.ProjectId, projectName = For(projects, r.ProjectId), r.Note, updated = Ymd(Local(r.UpdatedAt)) })
+            .ToList();
+    }
+
+    // The projects I manage or have hours on
+    static async Task<List<Project>> MyProjects(AppDbContext db, int userId)
+    {
+        var allocated = await db.ProjectAllocations.AsNoTracking().Where(a => a.UserId == userId).Select(a => a.ProjectId).ToListAsync();
+        return (await db.Projects.AsNoTracking().Where(p => p.ProjectManagerUserId == userId || allocated.Contains(p.ProjectId)).ToListAsync())
+            .Where(TaskOps.IsOpenProject).OrderBy(p => p.ProjectName).ToList();
+    }
+
+    record Coming(string Date, string? Time, string Title, string Kind, int? Id);
+
+    // My meetings, booked holidays and bank holidays, and the finish dates of my projects
+    static async Task<List<Coming>> ComingUp(AppDbContext db, int me, DateTime today, DateTime to, bool meetingsOn, List<Project> projects)
+    {
+        var list = new List<Coming>();
+        var end = to.AddDays(1);
+        if (meetingsOn)
+            list.AddRange((await db.Meetings.AsNoTracking()
+                    .Where(m => m.MeetingDate >= today && m.MeetingDate < end &&
+                                (m.CreatedById == me || db.MeetingAttendees.Any(a => a.MeetingId == m.Id && a.UserId == me)))
+                    .Select(m => new { m.Id, m.Title, m.MeetingDate }).ToListAsync())
+                .Select(m => new Coming(Ymd(m.MeetingDate), m.MeetingDate.TimeOfDay > TimeSpan.Zero ? m.MeetingDate.ToString("HH:mm", CultureInfo.InvariantCulture) : null, m.Title, "Meeting", m.Id)));
+        list.AddRange((await db.HolidayRequests.AsNoTracking()
+                .Where(h => h.UserId == me && h.Status == "Booked" && h.EndDate >= today && h.StartDate < end).ToListAsync())
+            .Select(h => new Coming(Ymd(h.StartDate < today ? today : h.StartDate), null,
+                h.EndDate.Date > h.StartDate.Date ? $"Your holiday, until {TaskOps.DayText(h.EndDate)}" : h.IsHalfDay ? "Your holiday (half day)" : "Your holiday", "Holiday", null)));
+        list.AddRange((await db.BankHolidays.AsNoTracking().Where(b => b.HolidayDate >= today && b.HolidayDate < end).ToListAsync())
+            .Select(b => new Coming(Ymd(b.HolidayDate), null, b.HolidayName, "BankHoliday", null)));
+        list.AddRange(projects.Select(p => (p, finish: p.ForecastEndDate ?? p.TargetEndDate)).Where(x => x.finish >= today && x.finish < end)
+            .Select(x => new Coming(Ymd(x.finish!.Value), null, $"{x.p.ProjectName}: planned finish", "Project", x.p.ProjectId)));
+        return list.OrderBy(c => c.Date).ThenBy(c => c.Time ?? "").ThenBy(c => c.Title).ToList();
+    }
+
+    static async Task<DiaryEntry> Entry(AppDbContext db, int me, DateTime date)
+    {
+        var entry = await db.DiaryEntries.FindAsync(me, date.Date);
+        if (entry == null) db.DiaryEntries.Add(entry = new DiaryEntry { UserId = me, EntryDate = date.Date });
+        entry.UpdatedAt = DateTime.UtcNow;
+        return entry;
+    }
+
+    // An entry with nothing left in it goes, so the list of days shows only days with something
+    static async Task Save(AppDbContext db, DiaryEntry entry)
+    {
+        if (entry.Text == null && entry.Log == null && entry.Focus == null)
+            db.Entry(entry).State = db.Entry(entry).State == EntityState.Added ? EntityState.Detached : EntityState.Deleted;
+        await db.SaveChangesAsync();
+    }
+
+    public static void MapWorkBoard(this WebApplication app)
+    {
+        var board = app.MapGroup("/api/my-work").RequireAuthorization().RequireFeature(FeatureKeys.MyTasks).RequireFeature(FeatureKeys.WorkBoard);
+
+        board.MapGet("/board", async (ClaimsPrincipal user, AppDbContext db, FeatureService features) =>
+        {
+            var me = FeatureAuth.UserId(user)!.Value;
+            var today = DateTime.Today;
+            // The focus set for the latest day: once tomorrow's is written, that's the one to show
+            var focus = await db.DiaryEntries.AsNoTracking().Where(d => d.UserId == me && d.Focus != null)
+                .OrderByDescending(d => d.EntryDate).Select(d => new { d.EntryDate, d.Focus }).FirstOrDefaultAsync();
+            var coming = await ComingUp(db, me, today, today.AddDays(42), await features.IsEnabledAsync(me, FeatureKeys.Meetings), await MyProjects(db, me));
+
+            object? team = null;
+            if (FeatureAuth.IsManagerOrAdmin(user))
+            {
+                var given = await db.Tasks.AsNoTracking()
+                    .Where(t => t.AssignedById == me && t.AssigneeId != null && t.AssigneeId != me && !t.IsDraft &&
+                                t.Status != TaskCodes.Done && t.Status != TaskCodes.Cancelled).ToListAsync();
+                var names = await UserNames(db, given.Select(t => t.AssigneeId));
+                team = given.GroupBy(t => t.AssigneeId!.Value).Select(g => new
+                {
+                    userId = g.Key, name = names.GetValueOrDefault(g.Key) ?? "", open = g.Count(),
+                    overdue = g.Count(t => TaskBuckets.IsOverdue(t.Status, t.DueDate, today)),
+                    pushedBack = g.Count(t => t.Accepted == false),
+                    // What to ask them about: pushed back and overdue first, then what's due soonest
+                    ask = g.OrderBy(t => t.Accepted == false ? 0 : 1).ThenBy(t => t.DueDate ?? DateTime.MaxValue).Take(4)
+                        .Select(t => new { t.Id, t.Title, dueDate = Ymd(t.DueDate), overdue = TaskBuckets.IsOverdue(t.Status, t.DueDate, today), pushedBack = t.Accepted == false })
+                }).OrderByDescending(p => p.overdue).ThenBy(p => p.name).ToList();
+            }
+            return Results.Ok(new
+            {
+                today = Ymd(today),
+                focus = focus == null ? null : new { date = Ymd(focus.EntryDate), items = WorkBoardRules.ReadFocus(focus.Focus) },
+                risks = await Risks(db, me),
+                comingUp = coming.Take(12),
+                team
+            });
+        });
+
+        // ── Focus ────────────────────────────────────────────────────────────
+        board.MapPut("/focus/{date:datetime}", async (DateTime date, FocusSaveRequest r, ClaimsPrincipal user, AppDbContext db) =>
+        {
+            if (WorkBoardRules.CheckDiaryDate(date, DateTime.Today, focusOnly: true) is { } error) return Bad(error);
+            var entry = await Entry(db, FeatureAuth.UserId(user)!.Value, date);
+            entry.Focus = WorkBoardRules.FocusJson(r.Items);
+            await Save(db, entry);
+            return Results.Ok(new { success = true, message = entry.Focus == null ? "Focus cleared." : "Focus saved." });
+        });
+
+        // ── Diary ────────────────────────────────────────────────────────────
+        // One day: your notes, and what the app already knows about the day
+        board.MapGet("/diary/{date:datetime}", async (DateTime date, ClaimsPrincipal user, AppDbContext db) =>
+        {
+            var me = FeatureAuth.UserId(user)!.Value;
+            var today = DateTime.Today;
+            if (WorkBoardRules.CheckDiaryDate(date, today) is { } error) return Bad(error);
+            DateTime day = date.Date, next = day.AddDays(1), from = Utc(day), to = Utc(next);
+            var entry = await db.DiaryEntries.AsNoTracking().FirstOrDefaultAsync(d => d.UserId == me && d.EntryDate == day);
+
+            var tasks = await db.Tasks.AsNoTracking()
+                .Where(t => !t.IsDraft && (t.AssigneeId == me || t.AssignedById == me || t.CreatedById == me) &&
+                            ((t.Status == TaskCodes.Done && t.CompletedAt >= from && t.CompletedAt < to) || (t.CreatedAt >= from && t.CreatedAt < to && t.Status != TaskCodes.Cancelled)))
+                .ToListAsync();
+            var comments = await db.TaskComments.AsNoTracking()
+                .Where(c => c.UserId == me && !c.IsSystem && c.CreatedAt >= from && c.CreatedAt < to).OrderBy(c => c.CreatedAt)
+                .Join(db.Tasks, c => c.TaskId, t => t.Id, (c, t) => new { t.Id, t.Title, c.Text }).ToListAsync();
+            var time = await db.TimesheetEntries.AsNoTracking().Where(e => e.EntryDate >= day && e.EntryDate < next)
+                .Join(db.TimesheetWeeks.Where(w => w.UserId == me), e => e.TimesheetWeekId, w => w.TimesheetWeekId, (e, w) => e).ToListAsync();
+            var updates = await db.ProjectUpdates.AsNoTracking().Where(u => u.CreatedByUserId == me && u.UpdatedAt >= from && u.UpdatedAt < to).ToListAsync();
+            var meetings = await db.Meetings.AsNoTracking()
+                .Where(m => m.MeetingDate >= day && m.MeetingDate < next && (m.CreatedById == me || db.MeetingAttendees.Any(a => a.MeetingId == m.Id && a.UserId == me)))
+                .OrderBy(m => m.MeetingDate).Select(m => new { m.Id, m.Title, m.MeetingDate }).ToListAsync();
+            var projects = await ProjectNames(db, tasks.Select(t => t.ProjectId).Concat(time.Select(t => t.ProjectId)).Concat(updates.Select(u => (int?)u.ProjectId)));
+            var people = await UserNames(db, tasks.Select(t => t.AssigneeId));
+            object Row(TaskItem t) => new { t.Id, t.Title, projectName = For(projects, t.ProjectId), person = t.AssigneeId != null && t.AssigneeId != me ? people.GetValueOrDefault(t.AssigneeId.Value) : null };
+            var done = tasks.Where(t => t.Status == TaskCodes.Done && t.CompletedAt >= from && t.CompletedAt < to).ToList();
+
+            // The days to pick from: the last 60 with something in them
+            DateTime since = today.AddDays(-60), sinceUtc = Utc(since);
+            var written = await db.DiaryEntries.AsNoTracking().Where(d => d.UserId == me && d.EntryDate >= since && d.EntryDate <= today && (d.Text != null || d.Log != null))
+                .Select(d => d.EntryDate).ToListAsync();
+            var doneDays = (await db.Tasks.AsNoTracking().Where(t => t.AssigneeId == me && !t.IsDraft && t.Status == TaskCodes.Done && t.CompletedAt >= sinceUtc)
+                .Select(t => t.CompletedAt!.Value).ToListAsync()).GroupBy(d => Local(d).Date).ToDictionary(g => g.Key, g => g.Count());
+
+            return Results.Ok(new
+            {
+                date = Ymd(day), today = Ymd(today), text = entry?.Text, log = WorkBoardRules.SplitLog(entry?.Log),
+                meetings = meetings.Select(m => new { m.Id, m.Title, time = m.MeetingDate.ToString("HH:mm", CultureInfo.InvariantCulture) }),
+                done = done.Select(Row),
+                updates = comments,
+                projectUpdates = updates.Select(u => new { projectName = For(projects, u.ProjectId), text = u.UpdateText }),
+                added = tasks.Where(t => t.CreatedAt >= from && t.CreatedAt < to && !done.Contains(t)).Select(Row),
+                time = time.GroupBy(e => For(projects, e.ProjectId) ?? e.WorkType).Select(g => new { what = g.Key, hours = g.Sum(e => e.Hours) }).OrderByDescending(x => x.hours),
+                days = written.Concat(doneDays.Keys).Append(today).Append(day).Distinct().OrderByDescending(d => d)
+                    .Select(d => new { date = Ymd(d), notes = written.Contains(d), done = doneDays.GetValueOrDefault(d) })
+            });
+        });
+
+        board.MapPut("/diary/{date:datetime}", async (DateTime date, DiarySaveRequest r, ClaimsPrincipal user, AppDbContext db) =>
+        {
+            if (WorkBoardRules.CheckDiaryDate(date, DateTime.Today) is { } error) return Bad(error);
+            if (r.Text?.Length > WorkBoardRules.MaxText) return Bad($"That's too long to save: keep a day under {WorkBoardRules.MaxText:N0} characters.");
+            var entry = await Entry(db, FeatureAuth.UserId(user)!.Value, date);
+            if (r.Text != null) entry.Text = TaskOps.Clean(r.Text, WorkBoardRules.MaxText);
+            if (r.Log != null) entry.Log = WorkBoardRules.JoinLog(r.Log);
+            await Save(db, entry);
+            return Results.Ok(new { success = true, message = "Diary saved." });
+        });
+
+        // Adds lines to the day's log, leaving what's there
+        board.MapPost("/diary/{date:datetime}/log", async (DateTime date, DiaryLogRequest r, ClaimsPrincipal user, AppDbContext db) =>
+        {
+            if (WorkBoardRules.CheckDiaryDate(date, DateTime.Today) is { } error) return Bad(error);
+            if (WorkBoardRules.CleanLog(r.Lines).Count == 0) return Bad("There's nothing to add.");
+            var entry = await Entry(db, FeatureAuth.UserId(user)!.Value, date);
+            entry.Log = WorkBoardRules.JoinLog(WorkBoardRules.SplitLog(entry.Log).Concat(r.Lines!));
+            await Save(db, entry);
+            return Results.Ok(new { success = true, message = "Added to the diary." });
+        });
+
+        // ── Risks ────────────────────────────────────────────────────────────
+        async Task<IResult> SaveRisk(AppDbContext db, WorkRisk risk, RiskSaveRequest r, string message)
+        {
+            var title = TaskOps.Clean(r.Title, 200);
+            if (title == null) return Bad("Say what the risk is.");
+            var rating = WorkBoardRules.Rating(r.Rating);
+            if (rating == null) return Bad("The rating is Red, Amber or Green.");
+            if (r.Note?.Trim().Length > WorkBoardRules.MaxRiskNote) return Bad($"Keep the detail under {WorkBoardRules.MaxRiskNote:N0} characters.");
+            if (r.ProjectId != null && r.ProjectId != risk.ProjectId && !await db.Projects.AnyAsync(p => p.ProjectId == r.ProjectId)) return Bad("That project wasn't found.");
+            risk.Title = title; risk.Rating = rating; risk.ProjectId = r.ProjectId; risk.Note = TaskOps.Clean(r.Note, WorkBoardRules.MaxRiskNote);
+            risk.ClosedAt = r.Closed ? risk.ClosedAt ?? DateTime.UtcNow : null;
+            risk.UpdatedAt = DateTime.UtcNow;
+            if (risk.Id == 0) db.WorkRisks.Add(risk);
+            await db.SaveChangesAsync();
+            return Results.Ok(new { success = true, message, id = risk.Id });
+        }
+
+        board.MapPost("/risks", (RiskSaveRequest r, ClaimsPrincipal user, AppDbContext db) =>
+            SaveRisk(db, new WorkRisk { OwnerId = FeatureAuth.UserId(user)!.Value }, r, "Risk added."));
+
+        // Also closes and reopens it (Closed)
+        board.MapPut("/risks/{id:int}", async (int id, RiskSaveRequest r, ClaimsPrincipal user, AppDbContext db) =>
+        {
+            var me = FeatureAuth.UserId(user)!.Value;
+            var risk = await db.WorkRisks.FirstOrDefaultAsync(x => x.Id == id && x.OwnerId == me);
+            return risk == null ? RiskNotFound() : await SaveRisk(db, risk, r, r.Closed ? "Risk closed." : "Risk saved.");
+        });
+
+        board.MapDelete("/risks/{id:int}", async (int id, ClaimsPrincipal user, AppDbContext db) =>
+        {
+            var me = FeatureAuth.UserId(user)!.Value;
+            var risk = await db.WorkRisks.FirstOrDefaultAsync(x => x.Id == id && x.OwnerId == me);
+            if (risk == null) return RiskNotFound();
+            db.WorkRisks.Remove(risk);
+            await db.SaveChangesAsync();
+            return Results.Ok(new { success = true, message = "Risk deleted." });
+        });
+
+        // ── The facts for Copilot ────────────────────────────────────────────
+        // What the page turns into text for the user to read and copy. The app sends nothing to Copilot itself.
+        // personId (managers): that person's tasks, for a 1:1. projectId: one project.
+        board.MapGet("/facts", async (DateTime from, DateTime to, int? personId, int? projectId, ClaimsPrincipal user, AppDbContext db, FeatureService features) =>
+        {
+            var me = FeatureAuth.UserId(user)!.Value;
+            var manager = FeatureAuth.IsManagerOrAdmin(user);
+            if (WorkBoardRules.CheckRange(from, to) is { } error) return Bad(error);
+            if (personId != null && personId != me && !manager) return Results.Json(new { success = false, message = "Only managers can prepare a 1:1 brief." }, statusCode: 403);
+            var today = DateTime.Today;
+            DateTime start = from.Date, end = to.Date.AddDays(1), fromUtc = Utc(start), toUtc = Utc(end);
+            var who = personId ?? me;
+
+            var q = db.Tasks.AsNoTracking().Where(t => !t.IsDraft && t.Status != TaskCodes.Cancelled &&
+                (t.Status != TaskCodes.Done || (t.CompletedAt >= fromUtc && t.CompletedAt < toUtc)));
+            q = projectId != null ? q.Where(t => t.ProjectId == projectId)
+                : personId != null ? q.Where(t => t.AssigneeId == who)
+                : q.Where(t => t.AssigneeId == me || t.AssignedById == me);
+            var tasks = await q.OrderBy(t => t.DueDate == null).ThenBy(t => t.DueDate).ThenBy(t => t.Id).Take(300).ToListAsync();
+            // Comments only from tasks this person can open
+            var ids = tasks.Where(t => TaskOps.CanEdit(t, me, manager)).Select(t => t.Id).ToList();
+            var comments = await db.TaskComments.AsNoTracking()
+                .Where(c => ids.Contains(c.TaskId) && !c.IsSystem && c.CreatedAt >= fromUtc && c.CreatedAt < toUtc).OrderBy(c => c.CreatedAt).ToListAsync();
+
+            var taskProjects = tasks.Where(t => t.ProjectId != null).Select(t => t.ProjectId!.Value).Distinct().ToList();
+            var projects = projectId != null
+                ? await db.Projects.AsNoTracking().Where(p => p.ProjectId == projectId).ToListAsync()
+                : (await MyProjects(db, who)).UnionBy((await db.Projects.AsNoTracking().Where(p => taskProjects.Contains(p.ProjectId)).ToListAsync()).Where(TaskOps.IsOpenProject), p => p.ProjectId)
+                    .OrderBy(p => p.ProjectName).ToList();
+            var projectIds = projects.Select(p => p.ProjectId).ToList();
+            var latest = (await db.ProjectUpdates.AsNoTracking().Where(u => projectIds.Contains(u.ProjectId)).ToListAsync())
+                .GroupBy(u => u.ProjectId).ToDictionary(g => g.Key, g => g.OrderByDescending(u => u.MonthYear).First());
+            var hours = (await db.TimesheetEntries.AsNoTracking().Where(e => e.EntryDate >= start && e.EntryDate < end && e.ProjectId != null)
+                    .Join(db.TimesheetWeeks.Where(w => w.UserId == who), e => e.TimesheetWeekId, w => w.TimesheetWeekId, (e, w) => new { e.ProjectId, e.Hours }).ToListAsync())
+                .GroupBy(e => e.ProjectId!.Value).ToDictionary(g => g.Key, g => g.Sum(e => e.Hours));
+
+            var risks = await db.WorkRisks.AsNoTracking().Where(r => r.OwnerId == me && r.ClosedAt == null).ToListAsync();
+            if (projectId != null) risks = risks.Where(r => r.ProjectId == projectId).ToList();
+            else if (personId != null) risks = risks.Where(r => r.ProjectId != null && projectIds.Contains(r.ProjectId.Value)).ToList();
+            var diary = await db.DiaryEntries.AsNoTracking().Where(d => d.UserId == me && d.EntryDate >= start && d.EntryDate < end && (d.Text != null || d.Log != null))
+                .OrderBy(d => d.EntryDate).ToListAsync();
+            var names = await UserNames(db, tasks.SelectMany(t => new[] { t.AssigneeId, t.WithUserId }).Concat(comments.Select(c => (int?)c.UserId))
+                .Concat(projects.Select(p => p.ProjectManagerUserId)).Append(me).Append(who));
+            var projectNames = await ProjectNames(db, tasks.Select(t => t.ProjectId).Concat(risks.Select(r => r.ProjectId)));
+            string? Name(int? id) => id != null ? names.GetValueOrDefault(id.Value) : null;
+            bool InPeriod(DateTime? utc) => utc >= fromUtc && utc < toUtc;
+
+            return Results.Ok(new
+            {
+                today = Ymd(today), from = Ymd(start), to = Ymd(to), me = Name(me), person = Name(who),
+                people = names.Values.Distinct().OrderBy(n => n),
+                projects = projects.Select(p => new
+                {
+                    p.ProjectId, name = p.ProjectName, lead = Name(p.ProjectManagerUserId), stage = p.LifecycleStage, p.Status,
+                    finish = Ymd(p.ForecastEndDate ?? p.TargetEndDate),
+                    finishPassed = IsLate(p, today),
+                    hours = hours.GetValueOrDefault(p.ProjectId),
+                    canUpdate = p.ProjectManagerUserId == me || FeatureAuth.IsAdmin(user),
+                    update = latest.TryGetValue(p.ProjectId, out var u) ? new { month = u.MonthYear, progress = u.UpdateText, planned = u.PlannedText, submitted = u.IsSubmitted } : null
+                }),
+                tasks = tasks.Select(t => new
+                {
+                    t.Id, t.Title, person = Name(t.AssigneeId) ?? t.ExternalOwnerName, projectName = For(projectNames, t.ProjectId), t.Priority, t.Status,
+                    dueDate = Ymd(t.DueDate), overdue = TaskBuckets.IsOverdue(t.Status, t.DueDate, today),
+                    doneOn = t.Status == TaskCodes.Done && t.CompletedAt != null ? Ymd(Local(t.CompletedAt.Value)) : null,
+                    added = InPeriod(t.CreatedAt), blockedReason = t.Status == TaskCodes.Blocked ? t.BlockedReason : null,
+                    with = t.Status == TaskCodes.WithOthers ? Name(t.WithUserId) ?? t.WithName : null, chase = t.Status == TaskCodes.WithOthers ? Ymd(t.NextChaseDate) : null,
+                    updates = comments.Where(c => c.TaskId == t.Id).Select(c => new { date = Ymd(Local(c.CreatedAt)), by = Name(c.UserId), c.Text })
+                }),
+                risks = risks.OrderBy(r => WorkBoardRules.Rank(r.Rating)).Select(r => new { r.Id, r.Title, r.Rating, r.ProjectId, projectName = For(projectNames, r.ProjectId), r.Note }),
+                diary = diary.Select(d => new { date = Ymd(d.EntryDate), d.Text, log = WorkBoardRules.SplitLog(d.Log) }),
+                comingUp = personId != null || projectId != null ? [] : await ComingUp(db, me, today, today.AddDays(14), await features.IsEnabledAsync(me, FeatureKeys.Meetings), projects)
+            });
+        }).RequireFeature(FeatureKeys.Copilot);
+    }
+
+    static bool IsLate(Project p, DateTime today) => (p.ForecastEndDate ?? p.TargetEndDate) is { } finish && finish.Date < today;
+}

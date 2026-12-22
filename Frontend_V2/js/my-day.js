@@ -829,20 +829,26 @@ function mdRow(t) {
 // The choice is remembered in this browser (a convenience: it falls back to the board).
 
 const MD_LAYOUT_KEY = "pd_myday_layout";
+// Overview (the list beside the panels) comes with the WorkBoard feature: see work-board.js
+const mdLayouts = () => [...(hasFeature("WorkBoard") ? [["overview", "Overview"]] : []), ["board", "Board"], ["list", "List"], ["table", "Table"]];
 const MD_GROUPS = [["status", "Progress"], ["due", "Due date"], ["project", "Project"]];
 const MD_SORTS = [["due", "Due date"], ["priority", "Priority"], ["title", "Title"], ["for", "Project"], ["newest", "Newest first"], ["est", "Biggest estimate"]];
 const MD_PRIORITY_RANK = { High: 0, Normal: 1, Low: 2 };
 const MD_DONE_GROUP = { key: "done", label: "Done (last 7 days)", tone: "green" };
 
 function mdLoadLayout() {
-  try { Object.assign(mdState.layout, JSON.parse(localStorage.getItem(MD_LAYOUT_KEY) || "{}")); } catch { /* defaults */ }
-  if (!["board", "list", "table"].includes(mdState.layout.view)) mdState.layout.view = "board";
+  let kept = {};
+  try { kept = JSON.parse(localStorage.getItem(MD_LAYOUT_KEY) || "{}") || {}; } catch { /* defaults */ }
+  Object.assign(mdState.layout, kept);
+  // The first time someone has the overview, it opens on that, grouped by due date
+  if (hasFeature("WorkBoard") && !kept.overview) { mdState.layout.view = "overview"; mdState.layout.group = "due"; }
+  if (!mdLayouts().some(l => l[0] === mdState.layout.view)) mdState.layout.view = "board";
   if (!MD_GROUPS.some(g => g[0] === mdState.layout.group)) mdState.layout.group = "status";
   if (!MD_SORTS.some(s => s[0] === mdState.layout.sort)) mdState.layout.sort = "due";
 }
 function mdSaveLayout() {
   const { view, group, sort } = mdState.layout;
-  try { localStorage.setItem(MD_LAYOUT_KEY, JSON.stringify({ view, group, sort })); } catch { /* not kept */ }
+  try { localStorage.setItem(MD_LAYOUT_KEY, JSON.stringify({ view, group, sort, overview: hasFeature("WorkBoard") || undefined })); } catch { /* not kept */ }
 }
 
 // Every task on My Day (open, plus done in the last 7 days), with the due section it's in
@@ -999,7 +1005,7 @@ function mdTable(tasks, th) {
 function mdToolbarHtml() {
   const L = mdState.layout;
   return `
-    <div class="md-seg" role="group" aria-label="Layout">${[["board", "Board"], ["list", "List"], ["table", "Table"]].map(([v, t]) =>
+    <div class="md-seg" role="group" aria-label="Layout">${mdLayouts().map(([v, t]) =>
       `<button type="button" class="${L.view === v ? "active" : ""}" data-md-layout-view="${v}" aria-pressed="${L.view === v}">${t}</button>`).join("")}</div>
     <label class="md-tool ${L.view === "table" ? "hidden" : ""}">Group by<select data-md-layout="group">${MD_GROUPS.map(([v, t]) =>
       `<option value="${v}" ${L.group === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>
@@ -1012,6 +1018,7 @@ function mdRender() {
   const host = document.getElementById("myDayLists");
   if (!host || !mdState.data || mdState.renderHeld) return;   // held while a title is being renamed
   mdSetBadge(mdState.data.toRespond || 0);
+  wbRender();
 
   const tabs = document.getElementById("myDayTabs");
   tabs.innerHTML = `
@@ -1060,7 +1067,7 @@ function mdRender() {
   const openCount = tasks.filter(t => t._due !== "done").length;
   const empty = !q && openCount === 0 ? `<div class="card md-empty-all">No open tasks. Add one above — it's due today unless you say otherwise.</div>` : "";
   host.innerHTML = empty + (mdState.layout.view === "table" ? mdTableHtml(tasks)
-    : mdState.layout.view === "list" ? mdListHtml(mdGroups(tasks, mdState.layout.group))
+    : ["list", "overview"].includes(mdState.layout.view) ? mdListHtml(mdGroups(tasks, mdState.layout.group))
     : mdBoardHtml(mdGroups(tasks, mdState.layout.group)))
     + (q && !tasks.length && mdState.layout.view !== "table" ? `<div class="card md-empty-all">Nothing matches “${mdEsc(mdState.layout.search)}”.</div>` : "");
   if (mdState.openId) document.querySelectorAll(`[data-md-row="${mdState.openId}"], [data-md-card="${mdState.openId}"], [data-md-tr="${mdState.openId}"]`).forEach(r => r.classList.add("pd-row-open"));
@@ -1391,7 +1398,9 @@ function mdModal(html) {
 }
 
 function mdCloseModal() {
-  document.getElementById("mdModal")?.remove();
+  const m = document.getElementById("mdModal");
+  m?.pdOnClose?.();   // e.g. the diary saves its notes
+  m?.remove();
 }
 
 // id: one task, or an array of ids when several are picked
@@ -1633,6 +1642,7 @@ async function mdRefresh() {
     mdState.data = await apiRequest("/api/tasks/my");
     if (mdState.openId) await mdLoadDetail(mdState.openId);
     if (document.getElementById("plannerHost")?.hidden === false) plLoad();   // the Week tray follows the task list
+    wbLoad();
     if (mdState.view === "assigned") { await mdLoadAssigned(); return; }
     mdRender();
   } catch (e) {
@@ -2041,6 +2051,7 @@ const myDayModule = {
 
     if (!host.querySelector("#mdQuickForm")) {
       host.innerHTML = `
+        <header id="wbHead" class="wb-head" hidden></header>
         <nav id="mwTabs" class="mw-tabs hidden" role="tablist" aria-label="My Work">
           <button type="button" role="tab" data-mw-tab="today">Today</button>
           <button type="button" role="tab" data-mw-tab="week">Week</button>
@@ -2070,11 +2081,17 @@ const myDayModule = {
           </form>
         </section>
         <div id="mdTodayArea">
+          <div id="wbFocus"></div>
           <div id="plTodayHost"></div>
-          <div id="myDayTabs" class="md-tabs"></div>
-          <div id="myDaySummary" class="md-summary"></div>
-          <div id="myDayToolbar" class="md-toolbar"></div>
-          <div id="myDayLists">${pdSkeleton(5)}</div>
+          <div id="wbGrid" class="wb-grid">
+            <div class="wb-main">
+              <div id="myDayTabs" class="md-tabs"></div>
+              <div id="myDaySummary" class="md-summary"></div>
+              <div id="myDayToolbar" class="md-toolbar"></div>
+              <div id="myDayLists">${pdSkeleton(5)}</div>
+            </div>
+            <div id="wbSide" class="wb-side" hidden></div>
+          </div>
         </div>
         <div id="plannerHost" hidden></div>`;
       host.querySelector("#mwTabs").addEventListener("click", e => {
@@ -2083,6 +2100,7 @@ const myDayModule = {
       });
       mdBind();
       mdBindDrop();
+      wbBind(host);
       mdLoadLayout();
     }
     applyFeatureVisibility();
@@ -2111,6 +2129,7 @@ const myDayModule = {
     assign.disabled = !mdIsManager();
     if (mdIsManager()) assign.innerHTML = mdPeopleOptions(assign.value || getCurrentUserId());
 
+    wbLoad();
     if (mdState.view === "assigned") await mdLoadAssigned();
     else if (mdState.view === "repeats") await mdLoadRepeats();
     else mdRender();

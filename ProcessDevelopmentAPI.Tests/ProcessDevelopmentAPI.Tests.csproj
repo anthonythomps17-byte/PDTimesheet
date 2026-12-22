@@ -21,6 +21,7 @@
     <Compile Include="..\ProcessDevelopmentAPI\CostImportRules.cs" Link="Linked\CostImportRules.cs" />
     <Compile Include="..\ProcessDevelopmentAPI\ProjectOrders.cs" Link="Linked\ProjectOrders.cs" />
     <Compile Include="..\ProcessDevelopmentAPI\Tasks\BudgetRules.cs" Link="Linked\BudgetRules.cs" />
+    <Compile Include="..\ProcessDevelopmentAPI\Tasks\WorkBoardRules.cs" Link="Linked\WorkBoardRules.cs" />
   </ItemGroup>
 
   <ItemGroup>

@@ -225,7 +225,61 @@ window.previewPages = ({ ymd, day, add, today, monday, workday, back, ahead, sta
   const patterns = [["Standard (Mon–Fri)", 37.5, true], ["Four days (Mon–Thu)", 30, false]].map(([patternName, weeklyHours, friday], i) => ({ workingPatternId: i + 1, patternName, weeklyHours, monday: true, tuesday: true, wednesday: true, thursday: true, friday, saturday: false, sunday: false, isDefault: !i, isActive: true }));
   const ok = message => ({ success: true, message: `${message} (preview only).` });
 
+  // ── The My Work board: diary, risks, focus and the facts for Copilot ──
+  const month0 = today.slice(0, 7), said = {};
+  const saidOn = p => said[p.projectId] || { month: month0, progress: "On plan. Layout agreed.", planned: "Start the install.", submitted: true };
+  const diary = {
+    [today]: { text: "Drive supplier phoned: Alex Example has the revised price and it should be here on Friday.\nNote: canteen is closed next week.", log: [] },
+    [back(1)]: { text: "Trial recipe agreed with Production. Second run looks better than the first.", log: ["Oven trial recipe agreed"] }
+  };
+  const focus = { [today]: [{ label: "Oven trial", text: "Finish the write-up" }, { label: "Widget line", text: "Get comments back on the guarding layout" }, { label: "Packing cell", text: "Check the floor markings" }] };
+  const risks = [
+    { id: 1, title: "Replacement drive may arrive late", rating: "Red", projectId: 1, note: "No firm delivery date yet. Asking a second supplier for stock.", closed: false },
+    { id: 2, title: "Oven trial needs a second shift", rating: "Amber", projectId: 2, note: "Production can only release the oven on two mornings.", closed: false },
+    { id: 3, title: "Only one person trained on the new cell", rating: "Green", projectId: null, note: null, closed: false }];
+  const proj = n => projects.find(p => p.projectId === n)?.projectName || null;
+  const openRisks = () => risks.filter(r => !r.closed).sort((a, b) => ["Red", "Amber", "Green"].indexOf(a.rating) - ["Red", "Amber", "Green"].indexOf(b.rating)).map(r => ({ ...r, projectName: proj(r.projectId) }));
+  const finishOf = n => add(wk(facts[n - 1][1]), 4);
+  const coming = days => { const to = add(today, days); return [
+    ...meetings.filter(m => m.with.includes(1)).map(m => ({ date: m.meetingDate.slice(0, 10), time: m.meetingDate.slice(11, 16), title: m.title, kind: "Meeting", id: m.id })),
+    ...holidays.map(h => ({ date: h.startDate, time: null, title: "Your holiday", kind: "Holiday", id: null })),
+    ...bankHolidays.map(b => ({ date: b.holidayDate, time: null, title: b.holidayName, kind: "BankHoliday", id: null })),
+    ...projects.map(p => ({ date: finishOf(p.projectId), time: null, title: `${p.projectName}: planned finish`, kind: "Project", id: p.projectId }))
+  ].filter(c => c.date >= today && c.date <= to).sort((a, b) => a.date.localeCompare(b.date) || (a.time || "").localeCompare(b.time || "")); };
+  const mineOrGiven = t => t.assigneeId === 1 || t.assignedById === 1;
+  function workBoard() {
+    const given = tasks.filter(t => t.assignedById === 1 && t.assigneeId !== 1).map(view).filter(isOpen), day = Object.keys(focus).sort().pop();
+    return { today, focus: day ? { date: day, items: focus[day] } : null, risks: openRisks(), comingUp: coming(42).slice(0, 12),
+      team: people.filter(p => given.some(t => t.assigneeId === p.userId)).map(p => { const l = given.filter(t => t.assigneeId === p.userId); return { userId: p.userId, name: p.fullName, open: l.length,
+        overdue: l.filter(t => t.overdue).length, pushedBack: l.filter(t => t.accepted === false).length, ask: l.slice(0, 4).map(t => ({ id: t.id, title: t.title, dueDate: t.dueDate, overdue: t.overdue, pushedBack: t.accepted === false })) }; }) };
+  }
+  const on = (at, d) => (at || "").slice(0, 10) === d;
+  function diaryDay(d) {
+    const all = tasks.filter(mineOrGiven).map(view), row = t => ({ id: t.id, title: t.title, projectName: t.projectName, person: t.assigneeId === 1 ? null : t.assigneeName });
+    const done = all.filter(t => t.status === "Done" && on(t.completedAt, d)), hrs = Object.values(weeks).flatMap(w => w.entries).filter(e => e.entryDate === d);
+    const days = [...new Set([today, d, ...Object.keys(diary).filter(k => diary[k].text || diary[k].log.length), ...all.filter(t => t.completedAt).map(t => t.completedAt.slice(0, 10))])].sort().reverse();
+    return { date: d, today, text: diary[d]?.text || null, log: diary[d]?.log || [], done: done.map(row), projectUpdates: [],
+      meetings: meetings.filter(m => m.with.includes(1) && on(m.meetingDate, d)).map(m => ({ id: m.id, title: m.title, time: m.meetingDate.slice(11, 16) })),
+      updates: tasks.flatMap(t => (comments[t.id] || []).filter(c => !c.isSystem && on(c.createdAt, d)).map(c => ({ id: t.id, title: t.title, text: c.text }))),
+      added: all.filter(t => on(t.createdAt, d) && !done.includes(t)).map(row), time: group(hrs, e => proj(e.projectId) || e.workType, e => e.hours).map(([what, hours]) => ({ what, hours })),
+      days: days.map(x => ({ date: x, notes: !!(diary[x]?.text || diary[x]?.log.length), done: all.filter(t => t.assigneeId === 1 && t.status === "Done" && on(t.completedAt, x)).length })) };
+  }
+  function facts4Copilot(q) {
+    const from = q.get("from"), to = q.get("to"), who = Number(q.get("personId")) || null, pid = Number(q.get("projectId")) || null;
+    const within = at => (at || "").slice(0, 10) >= from && (at || "").slice(0, 10) <= to;
+    const list = tasks.filter(t => pid ? t.projectId === pid : who ? t.assigneeId === who : mineOrGiven(t)).map(view).filter(t => t.status !== "Cancelled" && (t.status !== "Done" || within(t.completedAt)));
+    const ps = projects.filter(p => pid ? p.projectId === pid : who ? list.some(t => t.projectId === p.projectId) || facts[p.projectId - 1][8] === who : true);
+    return { today, from, to, me: me.fullName, person: name(who || 1), people: people.map(p => p.fullName),
+      projects: ps.map(p => ({ projectId: p.projectId, name: p.projectName, lead: name(facts[p.projectId - 1][8]), stage: facts[p.projectId - 1][6], status: "Active", finish: finishOf(p.projectId), finishPassed: finishOf(p.projectId) < today,
+        hours: sum(Object.values(weeks).flatMap(w => w.entries).filter(e => !who && e.projectId === p.projectId && within(e.entryDate)), e => e.hours), canUpdate: true, update: saidOn(p) })),
+      tasks: list.map(t => ({ id: t.id, title: t.title, person: t.assigneeName, projectName: t.projectName, priority: t.priority, status: t.status, dueDate: t.dueDate, overdue: t.overdue, doneOn: t.status === "Done" ? t.completedAt.slice(0, 10) : null,
+        added: within(t.createdAt), blockedReason: t.blockedReason, with: t.status === "WithOthers" ? t.withName : null, chase: t.nextChaseDate, updates: (comments[t.id] || []).filter(c => !c.isSystem && within(c.createdAt)).map(c => ({ date: c.createdAt.slice(0, 10), by: c.userName, text: c.text })) })),
+      risks: openRisks().filter(r => pid ? r.projectId === pid : who ? ps.some(p => p.projectId === r.projectId) : true),
+      diary: Object.keys(diary).filter(d => d >= from && d <= to && (diary[d].text || diary[d].log.length)).sort().map(d => ({ date: d, ...diary[d] })), comingUp: who || pid ? [] : coming(14) };
+  }
+
   return [
+    ["POST", "/api/projects/updates/save", (_, b) => { said[b.projectId] = { month: b.monthYear, progress: b.updateText, planned: b.plannedText, submitted: b.isSubmitted }; return ok("Draft saved"); }],
     ["GET", "/api/users", () => users], ["GET", "/api/admin/users", () => users],
     ["GET", "/api/admin/users/:id", ([n]) => ({ ...users[n - 1], salaryNumber: `S00${n}`, hourlyRate: 20 })],
     ["GET", "/api/admin/roles", () => ["Admin", "Manager", "User"].map((roleName, i) => ({ roleId: i + 1, roleName }))],
@@ -246,7 +300,7 @@ window.previewPages = ({ ymd, day, add, today, monday, workday, back, ahead, sta
       atRiskCount: 1, potentialRiskCount: 1, projects: money, userLoading: load.map(l => ({ userId: l.userId, fullName: l.userName, availableHours: 1695, allocatedHours: l.planned, loadingPercent: Math.round(l.planned / 16.95), unallocatedHours: 1695 - l.planned })) })],
     ["GET", "/api/resource-loading", () => load],
     ["GET", "/api/projects/:id/allocations", ([n]) => shares.filter(s => s.projectId === Number(n))],
-    ["GET", "/api/projects/:id/updates", ([n]) => [{ projectUpdateId: 1, projectId: Number(n), monthYear: month(0), updateText: "On plan. Layout agreed.", plannedText: "Start the install.", isSubmitted: true, createdByUserId: 1, authorName: me.fullName, createdAt: stamp(back(4)), updatedAt: null }]],
+    ["GET", "/api/projects/:id/updates", ([n]) => [{ projectUpdateId: 1, projectId: Number(n), monthYear: month(0), updateText: saidOn({ projectId: Number(n) }).progress, plannedText: saidOn({ projectId: Number(n) }).planned, isSubmitted: true, createdByUserId: 1, authorName: me.fullName, createdAt: stamp(back(4)), updatedAt: null }]],
     ["GET", "/api/projects/:id/phases", ([n]) => phaseView(Number(n))],
     ["GET", "/api/projects/:id/estimate", ([n]) => estimate(Number(n))],
     ["GET", "/api/projects/:id/notes", ([n]) => notes[n] || []],
@@ -286,6 +340,16 @@ window.previewPages = ({ ymd, day, add, today, monday, workday, back, ahead, sta
     ["GET", "/api/actions/:id/history", ([n]) => comments[n] || []],
     ["POST", "/api/actions/:id", ([n], b) => changeAction(task(n), b)],
 
-    ["GET", "/api/planner/week", (_, __, q) => plannerWeek(q)]
+    ["GET", "/api/planner/week", (_, __, q) => plannerWeek(q)],
+
+    ["GET", "/api/my-work/board", workBoard],
+    ["PUT", "/api/my-work/focus/:date", ([d], b) => { const items = b.items.filter(i => i.text).slice(0, 4); if (items.length) focus[d] = items; else delete focus[d]; return ok("Focus saved."); }],
+    ["GET", "/api/my-work/diary/:date", ([d]) => diaryDay(d)],
+    ["PUT", "/api/my-work/diary/:date", ([d], b) => { Object.assign(diary[d] ||= { text: "", log: [] }, b); return ok("Diary saved."); }],
+    ["POST", "/api/my-work/diary/:date/log", ([d], b) => { (diary[d] ||= { text: "", log: [] }).log.push(...b.lines); return ok("Added to the diary."); }],
+    ["POST", "/api/my-work/risks", (_, b) => { risks.push({ id: id(), ...b }); return ok("Risk added."); }],
+    ["PUT", "/api/my-work/risks/:id", ([n], b) => { Object.assign(risks.find(r => r.id === Number(n)), b); return ok(b.closed ? "Risk closed." : "Risk saved."); }],
+    ["DELETE", "/api/my-work/risks/:id", ([n]) => { risks.splice(risks.findIndex(r => r.id === Number(n)), 1); return ok("Risk deleted."); }],
+    ["GET", "/api/my-work/facts", (_, __, q) => facts4Copilot(q)]
   ];
 };
