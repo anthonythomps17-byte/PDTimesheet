@@ -1,3 +1,13 @@
+// Text from the database is always written into the page through this, so a name can't act as HTML
+function projEsc(v) {
+  return String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+// A project folder link, if it's one a browser should open (not "javascript:")
+function projLink(url) {
+  const u = String(url ?? "").trim();
+  return /^(https?|file):/i.test(u) ? u : "";
+}
+
 function projectNumber(value) {
   const n = Number(value || 0);
   return Number.isFinite(n) ? n : 0;
@@ -189,7 +199,7 @@ function projStageColour(stage) {
 function projStageBadge(stage) {
   if (!stage) return "";
   const c = projStageColour(stage);
-  return `<span style="font-size:10px;font-weight:700;color:${c.text};background:${c.bg};border:1px solid ${c.border};border-radius:999px;padding:2px 8px;white-space:nowrap;">${stage}</span>`;
+  return `<span style="font-size:10px;font-weight:700;color:${c.text};background:${c.bg};border:1px solid ${c.border};border-radius:999px;padding:2px 8px;white-space:nowrap;">${projEsc(stage)}</span>`;
 }
 function projStageOptions(sel) {
   return `<option value="">— stage —</option>` +
@@ -286,7 +296,7 @@ function projLoadingCard(managerName, projectsForManager, netAvailable, allocDet
   const standSegments = standSorted.map(a => {
     const w = Math.min((a.hours / barBase) * 100, 100);
     return `<div class="proj-seg"
-      data-label="${a.label} (reserved)" data-hours="${projectHours(a.hours)}" data-pct="${a.pct.toFixed(1)}"
+      data-label="${projEsc(a.label)} (reserved)" data-hours="${projectHours(a.hours)}" data-pct="${a.pct.toFixed(1)}"
       style="flex:0 0 ${w}%;height:100%;cursor:pointer;
              background:repeating-linear-gradient(45deg,var(--slate),var(--slate) 4px,var(--border-strong) 4px,var(--border-strong) 8px);
              border-right:1.5px solid rgba(255,255,255,0.5);transition:filter .15s;"
@@ -301,7 +311,7 @@ function projLoadingCard(managerName, projectsForManager, netAvailable, allocDet
     const pct = barBase > 0 ? ((p.remaining / barBase) * 100).toFixed(1) : "0.0";
     const tip = `${projectHours(p.remaining)} left of ${projectHours(p.budget)} (${projectHours(p.spent)} spent)`;
     return `<div class="proj-seg"
-      data-label="${nm}" data-hours="${tip}" data-pct="${pct}"
+      data-label="${projEsc(nm)}" data-hours="${projEsc(tip)}" data-pct="${pct}"
       style="flex:0 0 ${w}%;height:100%;background:${col};border-right:2px solid #fff;cursor:pointer;transition:filter .15s;"
       onmouseover="this.style.filter='brightness(1.15)'" onmouseout="this.style.filter=''"></div>`;
   }).join("");
@@ -312,7 +322,7 @@ function projLoadingCard(managerName, projectsForManager, netAvailable, allocDet
     const nm = p.name || p.projectName || "";
     const tip = `${nm}: ${projectHours(p.over)} OVER budget (${projectHours(p.spent)} spent of ${projectHours(p.budget)})`;
     return `<div class="proj-seg"
-      data-label="⚠ ${nm} over budget" data-hours="${tip}" data-pct="${((p.over/barBase)*100).toFixed(1)}"
+      data-label="⚠ ${projEsc(nm)} over budget" data-hours="${projEsc(tip)}" data-pct="${((p.over/barBase)*100).toFixed(1)}"
       style="flex:0 0 ${w}%;height:100%;cursor:pointer;
              background:repeating-linear-gradient(45deg,var(--red),var(--red) 5px,var(--red) 5px,var(--red) 10px);
              border-right:1.5px solid rgba(255,255,255,0.4);transition:filter .15s;"
@@ -322,7 +332,7 @@ function projLoadingCard(managerName, projectsForManager, netAvailable, allocDet
   const standLegend = standSorted.map(a =>
     `<span style="display:inline-flex;align-items:center;gap:5px;background:var(--surface-soft);border:1px dashed var(--slate);border-radius:999px;padding:3px 9px 3px 6px;font-size:11px;font-weight:700;color:var(--muted);white-space:nowrap;">
       <span style="width:8px;height:8px;border-radius:2px;background:repeating-linear-gradient(45deg,var(--slate),var(--slate) 2px,var(--border-strong) 2px,var(--border-strong) 4px);flex-shrink:0;"></span>
-      ${a.label}<span style="color:var(--muted);font-weight:700;margin-left:2px;">${a.pct}%</span>
+      ${projEsc(a.label)}<span style="color:var(--muted);font-weight:700;margin-left:2px;">${a.pct}%</span>
     </span>`
   ).join("");
 
@@ -332,7 +342,7 @@ function projLoadingCard(managerName, projectsForManager, netAvailable, allocDet
     const nm  = p.name || p.projectName || "";
     return `<span style="display:inline-flex;align-items:center;gap:5px;background:${col}14;border:1px solid ${col}33;border-radius:999px;padding:3px 9px 3px 6px;font-size:11px;font-weight:700;color:var(--text);white-space:nowrap;">
       <span style="width:7px;height:7px;border-radius:50%;background:${col};flex-shrink:0;"></span>
-      ${nm}<span style="font-weight:700;margin-left:2px;">${pct}% (${projectHours(p.remaining)})</span>
+      ${projEsc(nm)}<span style="font-weight:700;margin-left:2px;">${pct}% (${projectHours(p.remaining)})</span>
     </span>`;
   }).join("");
 
@@ -341,7 +351,7 @@ function projLoadingCard(managerName, projectsForManager, netAvailable, allocDet
     const nm = p.name || p.projectName || "";
     return `<span style="display:inline-flex;align-items:center;gap:5px;background:var(--red-soft);border:1px solid var(--red);border-radius:999px;padding:3px 9px 3px 6px;font-size:11px;font-weight:700;color:var(--red);white-space:nowrap;">
       <span style="width:8px;height:8px;border-radius:2px;background:repeating-linear-gradient(45deg,var(--red),var(--red) 2px,var(--red) 2px,var(--red) 4px);flex-shrink:0;"></span>
-      ${nm} ⚠ ${projectHours(p.over)} over
+      ${projEsc(nm)} ⚠ ${projectHours(p.over)} over
     </span>`;
   }).join("");
 
@@ -352,7 +362,7 @@ function projLoadingCard(managerName, projectsForManager, netAvailable, allocDet
   return `
     <div class="project-loading-card" style="padding:16px 18px;">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
-        <span style="font-size:14px;font-weight:700;color:var(--text);">${managerName}</span>
+        <span style="font-size:14px;font-weight:700;color:var(--text);">${projEsc(managerName)}</span>
         <span style="font-size:11px;font-weight:600;color:${statusColour};background:${statusColour}14;border:1px solid ${statusColour}33;border-radius:999px;padding:2px 10px;">
           ${overloaded ? "⚠ " : ""}${statusLabel}
         </span>
@@ -389,7 +399,7 @@ function projSpentCard(managerName, projectsForManager) {
   if (totalSpent <= 0) {
     return `
       <div class="project-loading-card" style="padding:16px 18px;">
-        <div style="font-size:14px;font-weight:700;color:var(--text);margin-bottom:6px;">${managerName}</div>
+        <div style="font-size:14px;font-weight:700;color:var(--text);margin-bottom:6px;">${projEsc(managerName)}</div>
         <div style="font-size:12px;color:var(--slate);">No time booked to projects yet this financial year.</div>
       </div>`;
   }
@@ -400,7 +410,7 @@ function projSpentCard(managerName, projectsForManager) {
     const nm  = p.name || p.projectName || "";
     const pct = (w).toFixed(1);
     return `<div class="proj-seg"
-      data-label="${nm}" data-hours="${projectHours(p.spent)} spent" data-pct="${pct}"
+      data-label="${projEsc(nm)}" data-hours="${projectHours(p.spent)} spent" data-pct="${pct}"
       style="flex:0 0 ${w}%;height:100%;background:${col};border-right:2px solid #fff;cursor:pointer;transition:filter .15s;"
       onmouseover="this.style.filter='brightness(1.15)'" onmouseout="this.style.filter=''"></div>`;
   }).join("");
@@ -411,14 +421,14 @@ function projSpentCard(managerName, projectsForManager) {
     const nm  = p.name || p.projectName || "";
     return `<span style="display:inline-flex;align-items:center;gap:5px;background:${col}14;border:1px solid ${col}33;border-radius:999px;padding:3px 9px 3px 6px;font-size:11px;font-weight:700;color:var(--text);white-space:nowrap;">
       <span style="width:7px;height:7px;border-radius:50%;background:${col};flex-shrink:0;"></span>
-      ${nm}<span style="font-weight:700;margin-left:2px;">${projectHours(p.spent)}</span>
+      ${projEsc(nm)}<span style="font-weight:700;margin-left:2px;">${projectHours(p.spent)}</span>
     </span>`;
   }).join("");
 
   return `
     <div class="project-loading-card" style="padding:16px 18px;">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
-        <span style="font-size:14px;font-weight:700;color:var(--text);">${managerName}</span>
+        <span style="font-size:14px;font-weight:700;color:var(--text);">${projEsc(managerName)}</span>
         <span style="font-size:11px;font-weight:600;color:var(--blue);background:#1d6fa414;border:1px solid #1d6fa433;border-radius:999px;padding:2px 10px;">
           ${projectHours(totalSpent)} booked
         </span>
@@ -700,12 +710,12 @@ const projectsModule = {
           <select id="projectPersonSelect">
             <option value="">All people</option>
             ${managerNames.map(n =>
-              `<option value="${n}" ${n === viewingManager ? "selected" : ""}>${n}</option>`
+              `<option value="${projEsc(n)}" ${n === viewingManager ? "selected" : ""}>${projEsc(n)}</option>`
             ).join("")}
           </select>
         </label>` : `
         <div style="display:flex;align-items:center;min-height:38px;border:1px solid var(--border);border-radius:14px;background:var(--surface-soft);padding:8px 11px;font-weight:700;font-size:13px;">
-          ${currentName || "My projects"}
+          ${projEsc(currentName || "My projects")}
         </div>`;
 
       // ── Render ────────────────────────────────────────────────────────────
@@ -740,7 +750,7 @@ const projectsModule = {
                 const pick  = red[0] || amber[0] || null;
                 if (!pick) return `<strong>None</strong><small>No projects at risk</small>`;
                 const lvl = red.length ? "At risk" : "Potential risk";
-                return `<strong style="font-size:15px;line-height:1.2;">${pick.name || pick.projectName || "—"}</strong>
+                return `<strong style="font-size:15px;line-height:1.2;">${projEsc(pick.name || pick.projectName || "—")}</strong>
                         <small>${lvl}${(red.length+amber.length)>1?` · +${red.length+amber.length-1} more`:""}</small>`;
               })()}
             </article>
@@ -753,7 +763,7 @@ const projectsModule = {
             </div>
             ${personSelectorHtml}
             <input id="projectSearchInput" type="search" placeholder="Search project, order, risk..."
-              value="${projectDashboardState.search.replaceAll('"', "&quot;")}" />
+              value="${projEsc(projectDashboardState.search)}" />
             <select id="projectRiskFilter">
               <option value="all"   ${projectDashboardState.risk === "all"   ? "selected" : ""}>All risk levels</option>
               <option value="red"   ${projectDashboardState.risk === "red"   ? "selected" : ""}>At risk</option>
@@ -811,7 +821,7 @@ const projectsModule = {
                 <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted);">Project (optional)
                   <select id="reportProject" style="padding:7px 10px;border:1px solid var(--line);border-radius:8px;min-width:180px;">
                     <option value="">All projects</option>
-                    ${allProjects.map(p => `<option value="${adminPick(p.raw,'projectId','ProjectId')}">${p.name}</option>`).join("")}
+                    ${allProjects.map(p => `<option value="${adminPick(p.raw,'projectId','ProjectId')}">${projEsc(p.name)}</option>`).join("")}
                   </select>
                 </label>
                 <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted);">Stage (optional)
@@ -841,11 +851,11 @@ const projectsModule = {
                         const gid = Number(g.departmentHolidayCapId||g.DepartmentHolidayCapId||0);
                         const gname = g.holidayGroupName||g.HolidayGroupName||"Group";
                         const mc = (g.members||g.Members||g.userIds||[]).length;
-                        return `<option value="g${gid}">${gname}${mc?` (${mc} members)`:""}</option>`;
+                        return `<option value="g${gid}">${projEsc(gname)}${mc?` (${mc} members)`:""}</option>`;
                       }).join("")}
                     </optgroup>` : ""}
                     <optgroup label="── Individuals ──">
-                      ${(projectDashboardState.allUsers||[]).map(u => `<option value="${adminPick(u,'userId','UserId')}">${adminPick(u,'fullName','FullName')||''}</option>`).join("")}
+                      ${(projectDashboardState.allUsers||[]).map(u => `<option value="${adminPick(u,'userId','UserId')}">${projEsc(adminPick(u,'fullName','FullName')||'')}</option>`).join("")}
                     </optgroup>
                   </select>
                 </label>
@@ -887,11 +897,11 @@ const projectsModule = {
                     ${(canViewAll || p.managerId === currentId) ? '<button class="table-action-btn" style="font-size:10px;padding:2px 8px;" data-edit-proj="' + adminPick(p.raw,"projectId","ProjectId") + '">Edit</button>' : ""}
                   </div>
                 </div>
-                <h3>${p.projectNumber ? `<span style="color:var(--muted);font-size:12px;font-weight:600;display:block;">${p.projectNumber}</span>` : ""}${p.name}</h3>
-                ${p.projType ? `<p style="margin:2px 0;"><span style="font-size:11px;font-weight:600;color:var(--muted);background:var(--surface-soft);border-radius:6px;padding:2px 8px;">${p.projType}</span></p>` : ""}
-                ${canViewAll ? `<p><b>Manager:</b> ${p.manager}</p>` : ""}
-                <p><b>Internal order:</b> ${p.order}</p>
-                ${p.folderUrl ? `<p><a href="${p.folderUrl}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation();" style="display:inline-flex;align-items:center;gap:5px;color:var(--blue);font-weight:600;text-decoration:none;font-size:13px;">📁 Open project folder</a></p>` : ""}
+                <h3>${p.projectNumber ? `<span style="color:var(--muted);font-size:12px;font-weight:600;display:block;">${projEsc(p.projectNumber)}</span>` : ""}${projEsc(p.name)}</h3>
+                ${p.projType ? `<p style="margin:2px 0;"><span style="font-size:11px;font-weight:600;color:var(--muted);background:var(--surface-soft);border-radius:6px;padding:2px 8px;">${projEsc(p.projType)}</span></p>` : ""}
+                ${canViewAll ? `<p><b>Manager:</b> ${projEsc(p.manager)}</p>` : ""}
+                <p><b>Internal order:</b> ${projEsc(p.order)}</p>
+                ${projLink(p.folderUrl) ? `<p><a href="${projEsc(projLink(p.folderUrl))}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation();" style="display:inline-flex;align-items:center;gap:5px;color:var(--blue);font-weight:600;text-decoration:none;font-size:13px;">📁 Open project folder</a></p>` : ""}
                 ${projectProgressBar(p.timePercent, "Time vs budget")}
                 ${projectProgressBar(p.costPercent, "Cost vs budget")}
                 ${p.timeElapsedPct !== null ? (() => {
@@ -904,7 +914,7 @@ const projectsModule = {
                   return `<div style="margin:6px 0 2px;">
                     <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-bottom:3px;">
                       <span>Schedule elapsed</span>
-                      <span style="color:${col};font-weight:700;">${p.timeElapsedPct}% &nbsp;·&nbsp; ${label}</span>
+                      <span style="color:${col};font-weight:700;">${p.timeElapsedPct}% &nbsp;·&nbsp; ${projEsc(label)}</span>
                     </div>
                     <div style="height:6px;background:var(--line);border-radius:999px;overflow:hidden;">
                       <div style="height:100%;width:${p.timeElapsedPct}%;background:${col};border-radius:999px;"></div>
@@ -946,9 +956,9 @@ const projectsModule = {
                   </tr></thead>
                   <tbody>
                     ${done.map(p => `
-                    <tr class="completed-proj-row" data-name="${(p.name||"").toLowerCase()} ${(p.code||"").toLowerCase()} ${(p.projectNumber||"").toLowerCase()}">
-                      <td style="font-weight:600;">${p.projectNumber ? `<span style="color:var(--muted);font-size:11px;">${p.projectNumber}</span> ` : ""}${p.name}</td>
-                      <td style="color:var(--muted);">${p.manager}</td>
+                    <tr class="completed-proj-row" data-name="${projEsc(`${p.name||""} ${p.code||""} ${p.projectNumber||""}`.toLowerCase())}">
+                      <td style="font-weight:600;">${p.projectNumber ? `<span style="color:var(--muted);font-size:11px;">${projEsc(p.projectNumber)}</span> ` : ""}${projEsc(p.name)}</td>
+                      <td style="color:var(--muted);">${projEsc(p.manager)}</td>
                       <td style="color:var(--muted);">${p.endDate ? p.endDate.split("-").reverse().join("/") : "—"}</td>
                       <td>${projectHours(p.budgetHours)}</td>
                       <td>${projectHours(p.actualHours)}</td>
@@ -987,9 +997,9 @@ const projectsModule = {
                   </tr></thead>
                   <tbody>
                     ${inactive.map(p => `
-                    <tr class="inactive-proj-row" data-name="${(p.name||"").toLowerCase()} ${(p.code||"").toLowerCase()}">
-                      <td style="font-weight:600;">${p.name}</td>
-                      <td style="color:var(--muted);">${p.manager}</td>
+                    <tr class="inactive-proj-row" data-name="${projEsc(`${p.name||""} ${p.code||""}`.toLowerCase())}">
+                      <td style="font-weight:600;">${projEsc(p.name)}</td>
+                      <td style="color:var(--muted);">${projEsc(p.manager)}</td>
                       <td>${projectHours(p.budgetHours)}</td>
                       <td>${projectHours(p.actualHours)}</td>
                       <td>${projectMoney(p.budgetCost)}</td>
@@ -1221,7 +1231,7 @@ const projectsModule = {
             rowsEl.innerHTML = single.map(p => teamLoadingCard(p, true)).join("");
           } else if (vm) {
             if (heading) heading.textContent = `Loading — ${viewingManager}`;
-            rowsEl.innerHTML = `<div class="card" style="font-size:13px;color:var(--muted);">No planned allocations or booked time for ${viewingManager}.</div>`;
+            rowsEl.innerHTML = `<div class="card" style="font-size:13px;color:var(--muted);">No planned allocations or booked time for ${projEsc(viewingManager)}.</div>`;
           } else {
             if (heading) heading.textContent = "Team Loading — Planned vs Actual (per person)";
             rowsEl.innerHTML = `<div class="project-loading-grid">${teamData.map(p => teamLoadingCard(p, false)).join("")}</div>`;
@@ -1231,7 +1241,7 @@ const projectsModule = {
       } catch {}
 
     } catch (error) {
-      host.innerHTML = `<div class="card"><h3>Project dashboard failed to load</h3><p>${error.message}</p></div>`;
+      host.innerHTML = `<div class="card"><h3>Project dashboard failed to load</h3><p>${projEsc(error.message)}</p></div>`;
     }
   }
 };
@@ -1273,7 +1283,7 @@ function teamLoadingCard(person, detailed) {
   const seg = (arr, key, scale) => arr.map((l, i) => {
     const col = l.colour;
     const pct = (l[key] / scale) * 100;
-    return `<div title="${l.label}: ${fmt(l[key])}" style="width:${pct}%;height:100%;background:${col};"></div>`;
+    return `<div title="${projEsc(l.label)}: ${fmt(l[key])}" style="width:${pct}%;height:100%;background:${col};"></div>`;
   }).join("");
 
   const legendPills = (arr, key) => arr.map((l, i) => {
@@ -1285,14 +1295,14 @@ function teamLoadingCard(person, detailed) {
     const overspent = key === "actual" && l.kind === "project" && l.planned > 0 && l.actual > l.planned;
     if (overspent) {
       const pctOver = Math.round(((l.actual - l.planned) / l.planned) * 100);
-      return `<span title="${l.label}: ${fmt(l.actual)} actual vs ${fmt(l.planned)} planned — over by ${pctOver}%" style="display:inline-flex;align-items:center;gap:5px;background:var(--red-soft);border:1px solid var(--red-line);border-radius:999px;padding:3px 9px 3px 6px;font-size:11px;font-weight:700;color:var(--red-dark);white-space:nowrap;">
+      return `<span title="${projEsc(l.label)}: ${fmt(l.actual)} actual vs ${fmt(l.planned)} planned — over by ${pctOver}%" style="display:inline-flex;align-items:center;gap:5px;background:var(--red-soft);border:1px solid var(--red-line);border-radius:999px;padding:3px 9px 3px 6px;font-size:11px;font-weight:700;color:var(--red-dark);white-space:nowrap;">
         <span style="width:7px;height:7px;border-radius:50%;background:var(--red);flex-shrink:0;"></span>
-        ${l.label}<span style="color:var(--red);font-weight:700;margin-left:2px;">${fmt(l.actual)} ⚠ +${pctOver}%</span>
+        ${projEsc(l.label)}<span style="color:var(--red);font-weight:700;margin-left:2px;">${fmt(l.actual)} ⚠ +${pctOver}%</span>
       </span>`;
     }
     return `<span style="display:inline-flex;align-items:center;gap:5px;background:${col}14;border:1px solid ${col}33;border-radius:999px;padding:3px 9px 3px 6px;font-size:11px;font-weight:700;color:var(--text);white-space:nowrap;">
       <span style="width:7px;height:7px;border-radius:50%;background:${col};flex-shrink:0;"></span>
-      ${l.label}<span style="font-weight:700;margin-left:2px;">${fmt(l[key])}${tag}</span>
+      ${projEsc(l.label)}<span style="font-weight:700;margin-left:2px;">${fmt(l[key])}${tag}</span>
     </span>`;
   }).join("");
 
@@ -1305,7 +1315,7 @@ function teamLoadingCard(person, detailed) {
   return `
     <div class="project-loading-card" style="padding:16px 18px;">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
-        <span style="font-size:14px;font-weight:700;color:var(--text);">${name}</span>
+        <span style="font-size:14px;font-weight:700;color:var(--text);">${projEsc(name)}</span>
         <span style="font-size:11px;font-weight:600;color:${statusColour};background:${statusColour}14;border:1px solid ${statusColour}33;border-radius:999px;padding:2px 10px;">
           ${overPlan ? "⚠ " : ""}${statusLabel}
         </span>
@@ -1362,7 +1372,7 @@ function projShowEditModal(project, allUsers) {
   const mgrOptions = (allUsers || []).map(u => {
     const uid = Number(u.userId||u.UserId);
     const nm  = u.fullName||u.FullName||u.username||u.Username||"";
-    return `<option value="${uid}" ${uid === Number(mgrId) ? "selected" : ""}>${nm}</option>`;
+    return `<option value="${uid}" ${uid === Number(mgrId) ? "selected" : ""}>${projEsc(nm)}</option>`;
   }).join("");
 
   document.getElementById("projEditModal")?.remove();
@@ -1379,9 +1389,9 @@ function projShowEditModal(project, allUsers) {
       </div>
       <div style="padding:20px 24px;overflow-y:auto;flex:1;">
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
-          <input type="hidden" id="peCode" value="${String(code).replace(/"/g,'&quot;')}" />
+          <input type="hidden" id="peCode" value="${projEsc(code)}" />
           <label style="display:grid;gap:4px;font-size:12px;font-weight:700;color:var(--muted);grid-column:1 / -1;">Project name
-            <input id="peName" value="${String(name).replace(/"/g,'&quot;')}" style="min-height:38px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;" />
+            <input id="peName" value="${projEsc(name)}" style="min-height:38px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;" />
           </label>
           <label style="display:grid;gap:4px;font-size:12px;font-weight:700;color:var(--muted);">Lifecycle stage
             <select id="peStage" style="min-height:38px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;">${projStageOptions(stage)}</select>
@@ -1390,7 +1400,7 @@ function projShowEditModal(project, allUsers) {
             <select id="peType" style="min-height:38px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;">${projTypeOptions(ptype)}</select>
           </label>
           <label style="display:grid;gap:4px;font-size:12px;font-weight:700;color:var(--muted);" title="A large project can have several internal orders: costs on any of them count against this project">Internal order(s)
-            <input id="peOrder" value="${String(order).replace(/"/g,'&quot;')}" placeholder="600659, 600660" maxlength="100" style="min-height:38px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;" />
+            <input id="peOrder" value="${projEsc(order)}" placeholder="600659, 600660" maxlength="100" style="min-height:38px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;" />
             <span style="font-size:11px;font-weight:600;color:var(--slate);">Separate several with commas</span>
           </label>
           <label style="display:grid;gap:4px;font-size:12px;font-weight:700;color:var(--muted);">Project manager
@@ -1419,7 +1429,7 @@ function projShowEditModal(project, allUsers) {
             </select>
           </label>
           <label style="display:grid;gap:4px;font-size:12px;font-weight:700;color:var(--muted);grid-column:1 / -1;">Project folder link
-            <input id="peFolderUrl" type="url" placeholder="https://… (SharePoint / OneDrive)" value="${String(folderUrl).replace(/"/g,'&quot;')}" style="min-height:38px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;" />
+            <input id="peFolderUrl" type="url" placeholder="https://… (SharePoint / OneDrive)" value="${projEsc(folderUrl)}" style="min-height:38px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;" />
           </label>
           <label style="display:grid;gap:4px;font-size:12px;font-weight:700;color:var(--muted);">Active
             <select id="peActive" style="min-height:38px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;">
@@ -1617,7 +1627,7 @@ function adminGroupOptions(selectedId) {
       const id = adminGroupId(group);
       const name = adminGroupName(group);
       const active = adminBool(adminPick(group, "isActive", "IsActive"));
-      return `<option value="${id}" ${String(id) === String(selectedId || "") ? "selected" : ""}>${name}${active ? "" : " (inactive)"}</option>`;
+      return `<option value="${id}" ${String(id) === String(selectedId || "") ? "selected" : ""}>${projEsc(name)}${active ? "" : " (inactive)"}</option>`;
     }).join("")}
   `;
 }
@@ -1658,7 +1668,7 @@ function adminRenderGroups() {
 
     return `
       <div class="admin-form-row" data-group-row data-group-id="${id}">
-        <input data-field="groupName" value="${String(name).replaceAll('"', "&quot;")}" />
+        <input data-field="groupName" value="${projEsc(name)}" />
         <input data-field="maxPeopleOff" type="number" min="0" step="1" value="${max}" />
         <select data-field="isActive">
           <option value="true" ${active ? "selected" : ""}>Active</option>
@@ -1678,7 +1688,7 @@ function adminPopulateUserForm() {
     const roles = adminState.roles || [];
     roleSel.innerHTML = roles.map(r => {
       const name = adminPick(r, "roleName", "RoleName", "name", "Name");
-      return `<option value="${name}">${name}</option>`;
+      return `<option value="${projEsc(name)}">${projEsc(name)}</option>`;
     }).join("") || `<option value="User">User</option>`;
   }
   if (patSel) {
@@ -1686,7 +1696,7 @@ function adminPopulateUserForm() {
     patSel.innerHTML = `<option value="">Default</option>` + pats.map(p => {
       const id = adminPick(p, "workingPatternId", "WorkingPatternId");
       const name = adminPick(p, "patternName", "PatternName", "name", "Name") || `Pattern ${id}`;
-      return `<option value="${id}">${name}</option>`;
+      return `<option value="${id}">${projEsc(name)}</option>`;
     }).join("");
   }
 }
@@ -1705,7 +1715,7 @@ function adminRenderUserList() {
         const name = adminPick(u, "fullName", "FullName", "username", "Username");
         const active = adminBool(adminPick(u, "isActive", "IsActive", true));
         return `<tr style="border-top:1px solid var(--border);">
-          <td style="padding:5px 8px;font-weight:700;">${name}</td>
+          <td style="padding:5px 8px;font-weight:700;">${projEsc(name)}</td>
           <td style="padding:5px 8px;">${active ? '<span style="color:var(--green);">Active</span>' : '<span style="color:var(--red);">Inactive</span>'}</td>
           <td style="padding:5px 8px;display:flex;gap:6px;flex-wrap:wrap;">
             <button type="button" class="secondary-btn" style="font-size:11px;padding:2px 8px;" data-edit-user="${uid}">Edit</button>
@@ -1748,27 +1758,27 @@ async function adminOpenEditUser(userId) {
   // first role in the list as though they had it.
   const roleOpts = `<option value="" ${uRoles.length ? "" : "selected"}>— No role —</option>` + roles.map(r => {
     const name = adminPick(r, "roleName", "RoleName", "name", "Name");
-    return `<option value="${name}" ${uRoles.includes(String(name).toLowerCase()) ? "selected" : ""}>${name}</option>`;
+    return `<option value="${projEsc(name)}" ${uRoles.includes(String(name).toLowerCase()) ? "selected" : ""}>${projEsc(name)}</option>`;
   }).join("");
   const patOpts = `<option value="">Default</option>` + pats.map(p => {
     const id = adminPick(p, "workingPatternId", "WorkingPatternId");
     const name = adminPick(p, "patternName", "PatternName", "name", "Name") || `Pattern ${id}`;
-    return `<option value="${id}" ${String(id) === String(u.workingPatternId ?? u.WorkingPatternId ?? "") ? "selected" : ""}>${name}</option>`;
+    return `<option value="${id}" ${String(id) === String(u.workingPatternId ?? u.WorkingPatternId ?? "") ? "selected" : ""}>${projEsc(name)}</option>`;
   }).join("");
 
   const overlay = document.createElement("div");
   overlay.style.cssText = "position:fixed;inset:0;background:rgba(27, 43, 61,.5);display:grid;place-items:center;z-index:1000;padding:20px;";
   overlay.innerHTML = `
     <div style="background:#fff;border-radius:16px;max-width:520px;width:100%;padding:22px;box-shadow:0 20px 60px rgba(0,0,0,.3);max-height:90vh;overflow:auto;">
-      <h3 style="margin:0 0 14px;">Edit user — ${u.fullName || u.FullName}</h3>
+      <h3 style="margin:0 0 14px;">Edit user — ${projEsc(u.fullName || u.FullName)}</h3>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-        <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted);">Full name<input id="euFullName" value="${(u.fullName||u.FullName||'').replace(/"/g,'&quot;')}" /></label>
-        <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted);">Username<input id="euUsername" value="${(u.username||u.Username||'').replace(/"/g,'&quot;')}" /></label>
-        <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted);">Email<input id="euEmail" value="${(u.email||u.Email||'').replace(/"/g,'&quot;')}" /></label>
+        <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted);">Full name<input id="euFullName" value="${projEsc(u.fullName||u.FullName||'')}" /></label>
+        <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted);">Username<input id="euUsername" value="${projEsc(u.username||u.Username||'')}" /></label>
+        <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted);">Email<input id="euEmail" value="${projEsc(u.email||u.Email||'')}" /></label>
         <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted);">New password (blank = keep)<input id="euPassword" type="text" autocomplete="off" /></label>
         <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted);">Role<select id="euRole">${roleOpts}</select></label>
         <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted);">Working pattern<select id="euPattern">${patOpts}</select></label>
-        <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted);">Salary number<input id="euSalaryNumber" value="${(u.salaryNumber||u.SalaryNumber||'').replace(/"/g,'&quot;')}" /></label>
+        <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted);">Salary number<input id="euSalaryNumber" value="${projEsc(u.salaryNumber||u.SalaryNumber||'')}" /></label>
         <label style="display:grid;gap:4px;font-size:12px;font-weight:600;color:var(--muted);">Hourly rate (£)<input id="euHourlyRate" type="number" min="0" step="0.01" value="${u.hourlyRate ?? u.HourlyRate ?? ''}" /></label>
       </div>
       <div style="display:flex;gap:8px;margin-top:16px;justify-content:flex-end;">
@@ -1845,7 +1855,7 @@ function adminRenderUsers() {  const host = document.getElementById("holidayGrou
 
     return `
       <div class="admin-user-row" data-user-row data-user-id="${userId}">
-        <strong>${name}</strong>
+        <strong>${projEsc(name)}</strong>
         <select data-field="holidayGroupId">${adminGroupOptions(groupId)}</select>
         <span>${active ? "Active" : "Inactive"}</span>
       </div>
@@ -1924,7 +1934,7 @@ function projTeamUserOptions(userList, selectedId) {
   return `<option value="">— select person —</option>` + users.map(u => {
     const id = u.userId ?? u.UserId;
     const nm = u.fullName || u.FullName || u.username || u.Username || `User ${id}`;
-    return `<option value="${id}" ${String(id) === String(selectedId || "") ? "selected" : ""}>${nm}</option>`;
+    return `<option value="${id}" ${String(id) === String(selectedId || "") ? "selected" : ""}>${projEsc(nm)}</option>`;
   }).join("");
 }
 function projTeamRowHtml(userList, userId, hours) {
@@ -1971,7 +1981,7 @@ function adminProjectUserOptions(selectedId) {
   return `<option value="">Not assigned</option>` + users.map(user => {
     const id = adminPick(user, "userId", "UserId");
     const name = adminPick(user, "fullName", "FullName", "username", "Username");
-    return `<option value="${id}" ${String(id) === String(selectedId || "") ? "selected" : ""}>${name}</option>`;
+    return `<option value="${id}" ${String(id) === String(selectedId || "") ? "selected" : ""}>${projEsc(name)}</option>`;
   }).join("");
 }
 
@@ -1981,7 +1991,7 @@ function adminProjectOptions(selectedId) {
     const id = adminPick(project, "projectId", "ProjectId");
     const code = adminPick(project, "projectCode", "ProjectCode") || "";
     const name = adminPick(project, "projectName", "ProjectName");
-    return `<option value="${id}" ${String(id) === String(selectedId || "") ? "selected" : ""}>${name}</option>`;
+    return `<option value="${id}" ${String(id) === String(selectedId || "") ? "selected" : ""}>${projEsc(name)}</option>`;
   }).join("");
 }
 
@@ -1998,7 +2008,7 @@ function adminRenderAllocations() {
       <select data-field="projectId">${adminProjectOptions(adminPick(allocation, "projectId", "ProjectId"))}</select>
       <select data-field="userId">${adminProjectUserOptions(adminPick(allocation, "userId", "UserId"))}</select>
       <input data-field="allocatedHours" type="number" min="0" step="0.25" value="${projectNumber(adminPick(allocation, "allocatedHours", "AllocatedHours"))}" />
-      <input data-field="notes" value="${String(adminPick(allocation, "notes", "Notes") || "").replaceAll('"', "&quot;")}" placeholder="Notes" />
+      <input data-field="notes" value="${projEsc(adminPick(allocation, "notes", "Notes") || "")}" placeholder="Notes" />
       <button type="button" class="danger-btn" data-remove-allocation>Remove</button>
     </div>
   `).join("") || `<div class="empty-state">No resource allocations yet. Add one below.</div>`;
@@ -2221,7 +2231,7 @@ const adminModule = {
           });
           // Update topbar immediately
           const el = document.getElementById("managerMessage");
-          if (el) el.innerHTML = msg ? `Manager's message: <strong>${msg}</strong>` : "";
+          if (el) el.innerHTML = msg ? `Manager's message: <strong>${projEsc(msg)}</strong>` : "";
           showToast("Message saved.", "success");
         } catch(e) { showToast(e.message, "error"); }
       });
@@ -2236,7 +2246,7 @@ const adminModule = {
       host.innerHTML = `
         <div class="admin-card">
           <h3>Admin failed to load</h3>
-          <p>${error.message}</p>
+          <p>${projEsc(error.message)}</p>
           <p class="admin-muted">Check that /api/admin/overview and /api/projects/management-data both exist in the backend.</p>
         </div>
       `;
@@ -2263,7 +2273,7 @@ async function saInit() {
       .map(u => {
         const id   = adminPick(u, "userId", "UserId");
         const name = adminPick(u, "fullName", "FullName") || adminPick(u, "username", "Username") || `User ${id}`;
-        return `<option value="${id}">${name}</option>`;
+        return `<option value="${id}">${projEsc(name)}</option>`;
       }).join("");
   }
 
@@ -2306,7 +2316,7 @@ function saRenderList() {
       const label = a.label || a.Label;
       const pct   = Number(a.percentage || a.Percentage || 0);
       return `<div style="display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid var(--surface-soft);">
-        <span style="flex:1;font-size:13px;color:var(--text);">${label}</span>
+        <span style="flex:1;font-size:13px;color:var(--text);">${projEsc(label)}</span>
         <span style="font-weight:700;color:var(--blue);font-size:13px;">${pct}%</span>
         <button type="button" class="table-action-btn danger" style="font-size:10px;padding:2px 8px;" data-sa-del="${id}">Remove</button>
       </div>`;
@@ -2314,7 +2324,7 @@ function saRenderList() {
     const over = total > 100;
     return `<div style="background:var(--surface-soft);border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin-bottom:8px;">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-        <strong style="font-size:13px;color:var(--text);">${name}</strong>
+        <strong style="font-size:13px;color:var(--text);">${projEsc(name)}</strong>
         <span style="font-size:12px;font-weight:700;color:${over?"#d63a47":"#5b6e84"};">${over?"⚠ ":""}${total}% allocated</span>
       </div>
       ${rows}
@@ -2427,9 +2437,9 @@ async function projShowDetailPanel(project) {
       <!-- Header -->
       <div style="display:flex;align-items:center;justify-content:space-between;padding:20px 24px 16px;border-bottom:1px solid var(--line);flex-shrink:0;">
         <div>
-          <div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:2px;">${code} · ${status}</div>
-          <h3 style="margin:0;font-size:17px;font-weight:700;">${name}</h3>
-          ${manager ? `<div style="font-size:12px;color:var(--muted);margin-top:2px;">Manager: <b>${manager}</b></div>` : ""}
+          <div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:2px;">${projEsc(code)} · ${projEsc(status)}</div>
+          <h3 style="margin:0;font-size:17px;font-weight:700;">${projEsc(name)}</h3>
+          ${manager ? `<div style="font-size:12px;color:var(--muted);margin-top:2px;">Manager: <b>${projEsc(manager)}</b></div>` : ""}
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-shrink:0;">
           ${projCanEditRaw(project) ? `<button id="projDetailEdit" type="button" class="secondary-btn" style="font-size:12px;padding:5px 12px;">Edit project</button>` : ""}
@@ -2462,7 +2472,7 @@ async function projShowDetailPanel(project) {
           </div>
           <div style="background:var(--surface-soft);border:1px solid var(--line);border-radius:14px;padding:12px 16px;">
             <div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;margin-bottom:4px;">Internal Order${projOrderList(order).length > 1 ? "s" : ""}</div>
-            <div style="font-size:16px;font-weight:700;overflow-wrap:anywhere;">${projOrderList(order).join(", ") || "—"}</div>
+            <div style="font-size:16px;font-weight:700;overflow-wrap:anywhere;">${projEsc(projOrderList(order).join(", ") || "—")}</div>
           </div>
         </div>
 
@@ -2664,7 +2674,7 @@ async function projLoadDetailTab(tab, projectId, orderNumber, fmtMoney, fmtDate,
       const personRows = Object.entries(byPerson)
         .sort((a,b) => b[1]-a[1])
         .map(([name, hrs]) => `<tr>
-          <td><b>${name}</b></td>
+          <td><b>${projEsc(name)}</b></td>
           <td style="font-weight:700;">${hrs.toFixed(1)}h</td>
           <td style="color:var(--muted);">${totalH > 0 ? ((hrs/totalH)*100).toFixed(1) : "0.0"}%</td>
         </tr>`).join("");
@@ -2674,9 +2684,9 @@ async function projLoadDetailTab(tab, projectId, orderNumber, fmtMoney, fmtDate,
         .slice(0, 50)
         .map(e => `<tr>
           <td>${fmtDate((e.entryDate||e.EntryDate||"").split("T")[0])}</td>
-          <td>${e.fullName||e.FullName||""}</td>
+          <td>${projEsc(e.fullName||e.FullName||"")}</td>
           <td style="font-weight:700;">${Number(e.hours||e.Hours||0).toFixed(1)}h</td>
-          <td style="color:var(--muted);">${e.notes||e.Notes||""}</td>
+          <td style="color:var(--muted);">${projEsc(e.notes||e.Notes||"")}</td>
         </tr>`).join("");
 
       content.innerHTML = `
@@ -2778,8 +2788,8 @@ async function projLoadDetailTab(tab, projectId, orderNumber, fmtMoney, fmtDate,
       const history = list.length
         ? list.map(u => {
             const my       = u.monthYear || u.MonthYear;
-            const prog     = (u.updateText || u.UpdateText || "").replace(/</g,"&lt;").replace(/\n/g,"<br>");
-            const planned  = (u.plannedText || u.PlannedText || "").replace(/</g,"&lt;").replace(/\n/g,"<br>");
+            const prog     = projEsc(u.updateText || u.UpdateText || "").replace(/\n/g,"<br>");
+            const planned  = projEsc(u.plannedText || u.PlannedText || "").replace(/\n/g,"<br>");
             const who      = u.authorName || u.AuthorName || "Unknown";
             const when     = fmtWhen(u.updatedAt || u.UpdatedAt || u.createdAt || u.CreatedAt);
             const subd     = (u.isSubmitted ?? u.IsSubmitted) === true;
@@ -2789,7 +2799,7 @@ async function projLoadDetailTab(tab, projectId, orderNumber, fmtMoney, fmtDate,
             return `<div style="border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin-bottom:10px;background:#fff;">
               <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;">
                 <strong style="font-size:14px;color:var(--text);">${fmtMonthLabel(my)} ${badge}</strong>
-                <span style="font-size:11px;color:var(--slate);">${who} · ${when}</span>
+                <span style="font-size:11px;color:var(--slate);">${projEsc(who)} · ${when}</span>
               </div>
               ${prog ? `<div style="font-size:13px;color:var(--muted);line-height:1.55;margin-bottom:${planned?"8px":"0"};">
                 <span style="font-weight:600;color:var(--green);">Progress:</span> ${prog}</div>` : ""}
@@ -2862,6 +2872,6 @@ async function projLoadDetailTab(tab, projectId, orderNumber, fmtMoney, fmtDate,
       document.getElementById("projUpdateSubmitBtn")?.addEventListener("click", () => saveUpdate(true));
     }
   } catch(err) {
-    content.innerHTML = `<p style="color:var(--red);">${err.message}</p>`;
+    content.innerHTML = `<p style="color:var(--red);">${projEsc(err.message)}</p>`;
   }
 }

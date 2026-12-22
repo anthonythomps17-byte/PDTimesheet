@@ -126,7 +126,7 @@ function costProjectOptions(selectedId = "") {
     const id = costPick(p, "projectId", "ProjectId");
     const code = costPick(p, "projectCode", "ProjectCode") || "";
     const name = costPick(p, "projectName", "ProjectName") || "";
-    return `<option value="${id}" ${String(id) === String(selectedId) ? "selected" : ""}>${name}</option>`;
+    return `<option value="${id}" ${String(id) === String(selectedId) ? "selected" : ""}>${costEsc(name)}</option>`;
   }).join("");
 }
 
@@ -135,7 +135,7 @@ function costProjectDatalistOptions() {
   return costState.projects.map(p => {
     const code = costPick(p, "projectCode", "ProjectCode") || "";
     const name = costPick(p, "projectName", "ProjectName") || "";
-    return `<option value="${name}"></option>`;
+    return `<option value="${costEsc(name)}"></option>`;
   }).join("");
 }
 
@@ -179,7 +179,7 @@ function costDepartmentOptions(selectedId = "") {
   return `<option value="">No department</option>` + costState.departments.map(d => {
     const id = costPick(d, "departmentId", "DepartmentId");
     const name = costPick(d, "departmentName", "DepartmentName") || "";
-    return `<option value="${id}" ${String(id) === String(selectedId) ? "selected" : ""}>${name}</option>`;
+    return `<option value="${id}" ${String(id) === String(selectedId) ? "selected" : ""}>${costEsc(name)}</option>`;
   }).join("");
 }
 
@@ -331,16 +331,16 @@ function costRenderLedger() {
     const id = costNumber(costPick(row, "costReportId", "CostReportId"));
     return `
       <tr>
-        <td><span class="risk-pill ${type === "CAPEX" ? "amber" : "green"}">${type}</span></td>
+        <td><span class="risk-pill ${type === "CAPEX" ? "amber" : "green"}">${costEsc(type)}</span></td>
         <td>${costDate(costPick(row, "requisitionDate", "RequisitionDate"))}</td>
-        <td>${costPick(row, "requisitionNumber", "RequisitionNumber") || ""}</td>
-        <td>${costPick(row, "supplierName", "SupplierName") || ""}</td>
+        <td>${costEsc(costPick(row, "requisitionNumber", "RequisitionNumber") || "")}</td>
+        <td>${costEsc(costPick(row, "supplierName", "SupplierName") || "")}</td>
         <td><b>${costMoney(amount)}</b></td>
-        <td>${costPick(row, "projectName", "ProjectName") || ""}</td>
-        <td>${costPick(row, "internalAccountNumber", "InternalAccountNumber") || ""}</td>
-        <td>${costPick(row, "opexAccountNumber", "OpexAccountNumber") || ""}</td>
-        <td>${costPick(row, "costCentreCode", "CostCentreCode") || ""}</td>
-        <td>${costPick(row, "notes", "Notes") || ""}</td>
+        <td>${costEsc(costPick(row, "projectName", "ProjectName") || "")}</td>
+        <td>${costEsc(costPick(row, "internalAccountNumber", "InternalAccountNumber") || "")}</td>
+        <td>${costEsc(costPick(row, "opexAccountNumber", "OpexAccountNumber") || "")}</td>
+        <td>${costEsc(costPick(row, "costCentreCode", "CostCentreCode") || "")}</td>
+        <td>${costEsc(costPick(row, "notes", "Notes") || "")}</td>
         <td style="white-space:nowrap;">
           <button type="button" class="table-action-btn" data-edit-cost="${id}">Edit</button>
           <button type="button" class="table-action-btn danger" style="margin-left:4px;" data-delete-cost="${id}">Delete</button>
@@ -404,8 +404,8 @@ function costRenderInsights() {
   const topSupplier = [...bySupplier.entries()].sort((a, b) => b[1] - a[1])[0];
 
   host.innerHTML = `
-    <div class="cost-insight"><b>Largest project spend:</b> ${topProject ? `${topProject[0]} at ${costMoney(topProject[1])}` : "No project spend recorded"}.</div>
-    <div class="cost-insight"><b>Largest supplier spend:</b> ${topSupplier ? `${topSupplier[0]} at ${costMoney(topSupplier[1])}` : "No supplier spend recorded"}.</div>
+    <div class="cost-insight"><b>Largest project spend:</b> ${topProject ? `${costEsc(topProject[0])} at ${costMoney(topProject[1])}` : "No project spend recorded"}.</div>
+    <div class="cost-insight"><b>Largest supplier spend:</b> ${topSupplier ? `${costEsc(topSupplier[0])} at ${costMoney(topSupplier[1])}` : "No supplier spend recorded"}.</div>
     <div class="cost-insight"><b>Filtered total:</b> ${costMoney(total)} across ${rows.length} cost line(s).</div>
   `;
 }
@@ -655,11 +655,11 @@ function costWireImport() {
       const res = await apiRequest("/api/costs/import", { method: "POST", body: fd, isFormData: true });
       statusEl.textContent = "";
       const rows = (res.breakdown || []).map(b =>
-        `<tr><td style="padding:3px 10px;">${b.project}</td><td style="padding:3px 10px;text-align:right;">${b.count}</td><td style="padding:3px 10px;text-align:right;">£${Number(b.total).toLocaleString("en-GB",{minimumFractionDigits:2})}</td></tr>`
+        `<tr><td style="padding:3px 10px;">${costEsc(b.project)}</td><td style="padding:3px 10px;text-align:right;">${b.count}</td><td style="padding:3px 10px;text-align:right;">£${Number(b.total).toLocaleString("en-GB",{minimumFractionDigits:2})}</td></tr>`
       ).join("");
       resultEl.innerHTML = `
         <div style="background:var(--green-soft);border:1px solid var(--green-line);border-radius:10px;padding:12px;">
-          <div style="font-weight:700;color:var(--green-dark);margin-bottom:6px;">✓ ${res.message}</div>
+          <div style="font-weight:700;color:var(--green-dark);margin-bottom:6px;">✓ ${costEsc(res.message)}</div>
           <div style="font-size:12px;color:var(--muted);display:flex;gap:14px;flex-wrap:wrap;">
             <span><b>${res.imported}</b> imported</span>
             <span><b>£${Number(res.importedTotal).toLocaleString("en-GB",{minimumFractionDigits:2})}</b> total</span>
@@ -681,7 +681,7 @@ function costWireImport() {
       await costLoadData();
     } catch (err) {
       statusEl.textContent = "";
-      resultEl.innerHTML = `<div style="background:var(--red-soft);border:1px solid var(--red-line);border-radius:10px;padding:12px;color:var(--red-dark);font-size:13px;">Import failed: ${err.message}</div>`;
+      resultEl.innerHTML = `<div style="background:var(--red-soft);border:1px solid var(--red-line);border-radius:10px;padding:12px;color:var(--red-dark);font-size:13px;">Import failed: ${costEsc(err.message)}</div>`;
       btn.disabled = false;
     }
   });
@@ -714,9 +714,9 @@ function costBindEvents() {
             return;
           }
           supplierDropdown.innerHTML = results.map(s =>
-            `<div class="supplier-option" data-name="${s.supplierName.replace(/"/g,'&quot;')}"
+            `<div class="supplier-option" data-name="${costEsc(s.supplierName)}"
               style="padding:8px 12px;cursor:pointer;font-size:13px;border-bottom:1px solid var(--surface-soft);">
-              ${s.supplierName}${s.vendorCode ? `<span style="color:var(--muted);font-size:11px;margin-left:8px;">${s.vendorCode}</span>` : ""}
+              ${costEsc(s.supplierName)}${s.vendorCode ? `<span style="color:var(--muted);font-size:11px;margin-left:8px;">${costEsc(s.vendorCode)}</span>` : ""}
             </div>`
           ).join("");
           supplierDropdown.style.display = "block";
@@ -759,9 +759,9 @@ function costBindEvents() {
           acDropdown.innerHTML = items.map(a => {
             const code = a.code || a.Code || a.accountCode || a.AccountCode || "";
             const desc = a.accountDescription || a.AccountDescription || "";
-            return `<div class="ac-option" data-code="${code}"
+            return `<div class="ac-option" data-code="${costEsc(code)}"
               style="padding:8px 12px;cursor:pointer;font-size:13px;border-bottom:1px solid var(--surface-soft);">
-              <b>${code}</b>${desc ? `<span style="color:var(--muted);font-size:11px;margin-left:8px;">${desc}</span>` : ""}
+              <b>${costEsc(code)}</b>${desc ? `<span style="color:var(--muted);font-size:11px;margin-left:8px;">${costEsc(desc)}</span>` : ""}
             </div>`;
           }).join("");
           acDropdown.style.display = "block";
@@ -794,9 +794,9 @@ function costBindEvents() {
           ccDropdown.innerHTML = items.map(c => {
             const code = c.costCentreCode || c.CostCentreCode || "";
             const desc = c.costCentreDescription || c.CostCentreDescription || "";
-            return `<div class="cc-option" data-code="${code}"
+            return `<div class="cc-option" data-code="${costEsc(code)}"
               style="padding:8px 12px;cursor:pointer;font-size:13px;border-bottom:1px solid var(--surface-soft);">
-              <b>${code}</b>${desc ? `<span style="color:var(--muted);font-size:11px;margin-left:8px;">${desc}</span>` : ""}
+              <b>${costEsc(code)}</b>${desc ? `<span style="color:var(--muted);font-size:11px;margin-left:8px;">${costEsc(desc)}</span>` : ""}
             </div>`;
           }).join("");
           ccDropdown.style.display = "block";
@@ -977,7 +977,7 @@ const costsModule = {
       costPopulateSelects();
     } catch (error) {
       const host = document.getElementById("costContent");
-      host.innerHTML = `<section class="cost-ledger-card"><h3>Cost Reporting failed to load</h3><p>${error.message}</p></section>`;
+      host.innerHTML = `<section class="cost-ledger-card"><h3>Cost Reporting failed to load</h3><p>${costEsc(error.message)}</p></section>`;
     }
   }
 };

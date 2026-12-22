@@ -35,7 +35,7 @@ async function loadManagerMessage() {
     const data = await apiRequest("/api/admin/manager-message").catch(() => null);
     const el   = document.getElementById("managerMessage");
     if (el && data?.message) {
-      el.innerHTML = `Manager's message: <strong>${data.message}</strong>`;
+      el.innerHTML = `Manager's message: <strong>${projEsc(data.message)}</strong>`;
     }
   } catch {}
 }
