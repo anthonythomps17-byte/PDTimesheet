@@ -5,6 +5,7 @@
 // ============================================================
 window.previewPages = ({ ymd, day, add, today, monday, workday, back, ahead, stamp, me, people, departments, projects, phases,
   bankHolidays, holidays, extraHours, tasks, comments, weeks, view, isOpen, name, setStatus, say, oops, id }) => {
+  const real = window.PD_OFFLINE;   // your own data, only in the offline copy: nothing below is made up then
   const sum = (list, f) => +list.reduce((n, x) => n + Number(f(x) || 0), 0).toFixed(2);
   const thisWeek = monday(today), wk = n => add(thisWeek, 7 * n);
   const monthOf = n => { const d = day(today); return ymd(new Date(d.getFullYear(), d.getMonth() + n, 1)); };
@@ -13,16 +14,16 @@ window.previewPages = ({ ymd, day, add, today, monday, workday, back, ahead, sta
 
   // ── Projects ─────────────────────────────────────────────
   // start and end in weeks from now; budget and booked hours and pounds
-  const facts = [
+  const facts = real ? [] : [
     [-14, 10, 320, 238, 48000, 31250, "Delivery", "Capital Investment", 1, "No risk"],
     [-8, 6, 140, 126, 9000, 7840, "Development", "R&D / Innovation", 1, "Potential risk"],
     [-20, -1, 210, 236, 22000, 23910, "Delivery", "Process Improvement", 2, "At risk"],
     [-2, 22, 180, 24, 15000, 1120, "Concept", "Safety & Compliance", 3, "No risk"]];
-  const shares = [[1, 1, 120], [1, 2, 60], [1, 4, 90], [2, 1, 110], [2, 3, 140], [3, 3, 70], [3, 4, 90], [4, 1, 90], [4, 2, 80]]
+  const shares = real ? real.projects.flatMap(p => (p.known.team || []).map(t => ({ userId: t.userId, projectId: p.projectId, allocatedHours: t.hours, userName: name(t.userId) }))) : [[1, 1, 120], [1, 2, 60], [1, 4, 90], [2, 1, 110], [2, 3, 140], [3, 3, 70], [3, 4, 90], [4, 1, 90], [4, 2, 80]]
     .map(([userId, projectId, allocatedHours]) => ({ userId, projectId, allocatedHours, userName: name(userId) }));
   // ── Hours, everyone's: the timesheets here for you, and made up for the rest ──
   const booked = [];
-  for (let s = wk(-52); s < today; s = add(s, 1)) {
+  for (let s = wk(-52); s < today && !real; s = add(s, 1)) {
     const d = day(s).getDay();
     if ([0, 6].includes(d) || bankHolidays.some(b => b.holidayDate === s)) continue;
     people.forEach(p => {
@@ -42,7 +43,12 @@ window.previewPages = ({ ymd, day, add, today, monday, workday, back, ahead, sta
   });
 
   // ── Project figures ──
-  const money = projects.map((p, i) => {
+  const money = real ? projects.map(p => {
+    const k = p.known, left = sum(tasks.filter(t => t.projectId === p.projectId && isOpen(t)).map(view), t => t.remainingHours), done = k.loggedHours || 0;
+    return { ...p, projectNumber: p.projectCode, internalOrderNumber: "", startDate: k.start || null, targetEndDate: k.finish || null, status: k.status || "Active", projectFolderUrl: "", lifecycleStage: k.stage || null, projectType: k.type || null,
+      startFY: null, endFY: null, projectManagerUserId: k.manager || null, projectManagerName: name(k.manager), budgetHours: k.budgetHours || 0, actualHours: done, remainingHours: (k.budgetHours || 0) - done, taskHoursLeft: left, forecastHours: done + left,
+      hoursPercentUsed: k.budgetHours ? Math.round(done / k.budgetHours * 100) : 0, budgetCost: 0, actualCost: 0, linkedCost: 0, internalOrderCost: 0, remainingCost: 0, costPercentUsed: 0, riskLevel: null, riskColour: null, currentMonthUpdated: k.update?.month === monthOf(0).slice(0, 7) };
+  }) : projects.map((p, i) => {
     const [s, e, budgetHours, actualHours, budgetCost, actualCost, lifecycleStage, projectType, pm, riskLevel] = facts[i];
     const left = sum(tasks.filter(t => t.projectId === p.projectId && isOpen(t)).map(view), t => t.remainingHours);
     const fy = d => { const y = day(d).getFullYear() - (day(d).getMonth() < 3 ? 1 : 0); return `${y}/${String((y + 1) % 100).padStart(2, "0")}`; };
@@ -52,12 +58,12 @@ window.previewPages = ({ ymd, day, add, today, monday, workday, back, ahead, sta
       budgetCost, actualCost, linkedCost: actualCost, internalOrderCost: 0, remainingCost: budgetCost - actualCost, costPercentUsed: Math.round(actualCost / budgetCost * 100),
       riskLevel, riskColour: { "No risk": "green", "Potential risk": "amber", "At risk": "red" }[riskLevel], currentMonthUpdated: i !== 2 };
   });
-  const standing = [[1, "Management", 20], [2, "Personal development", 10], [3, "Health and safety", 5]]
+  const standing = real ? [] : [[1, "Management", 20], [2, "Personal development", 10], [3, "Health and safety", 5]]
     .map(([userId, label, percentage], i) => ({ standingAllocationId: i + 1, userId, userName: name(userId), label, percentage }));
-  const plan = [[1, 1, "Design", -14, -4, [1, 2]], [2, 1, "Install", -3, 6, [2, 4]], [5, 1, "Handover", 7, 10, [1]],
+  const plan = real ? phases.map((f, i) => ({ id: f.phaseId, projectId: f.projectId, name: f.name, start: f.start || null, end: f.end || null, sortOrder: i, members: [], memberDates: [] })) : [[1, 1, "Design", -14, -4, [1, 2]], [2, 1, "Install", -3, 6, [2, 4]], [5, 1, "Handover", 7, 10, [1]],
     [3, 2, "Trials", -8, 6, [1, 4]], [4, 3, "Specification", -20, -12, [2]], [6, 3, "Build", -11, -1, [2, 3]], [7, 4, "Survey", -2, 4, [3]], [8, 4, "Design", 5, 22, [1, 3]]]
     .map(([phaseId, projectId, phaseName, s, e, members], i) => ({ id: phaseId, projectId, name: phaseName, start: wk(s), end: add(wk(e), 4), sortOrder: i, members, memberDates: [] }));
-  const load = people.map(p => {
+  const load = real ? [] : people.map(p => {
     const lines = shares.filter(s => s.userId === p.userId).map(s => ({ kind: "project", label: projects[s.projectId - 1].projectName, planned: s.allocatedHours,
       actual: Math.round(s.allocatedHours * facts[s.projectId - 1][3] / facts[s.projectId - 1][2]) }));
     standing.filter(s => s.userId === p.userId).forEach(s => lines.push({ kind: "standing", label: s.label, planned: Math.round(16.95 * s.percentage), actual: Math.round(11 * s.percentage) }));
@@ -66,7 +72,7 @@ window.previewPages = ({ ymd, day, add, today, monday, workday, back, ahead, sta
   });
 
   // ── Costs ────────────────────────────────────────────────
-  const costs = [
+  const costs = real ? [] : [
     [2, "OPEX", "Sample Filters Ltd", 184.5, 4, "13701", "Filter cartridges"], [5, "CAPEX", "Example Drives Co", 4250, 1, null, "Replacement drive, deposit"],
     [9, "OPEX", "Demo Tools", 96.2, 3, "13701", "Hand tools"], [13, "OPEX", "Sample Filters Ltd", 412, 4, "13701", "Pre-filters"],
     [19, "CAPEX", "Placeholder Electrical", 2875, 1, null, "Panel changes"], [34, "OPEX", "Demo Tools", 238.4, 2, "14200", "Thermocouples"],
@@ -78,17 +84,17 @@ window.previewPages = ({ ymd, day, add, today, monday, workday, back, ahead, sta
     costCentreCode: "CC-100", departmentId: 1, departmentName: "Engineering", createdByUserId: 1, createdByName: me.fullName, notes, createdAt: stamp(back(ago)) }));
 
   // ── Time off and where people are ────────────────────────
-  Object.assign(holidays[0], { holidayRequestId: 1, userId: 1, fullName: me.fullName, isHalfDay: false, notes: "" });
-  const teamOff = [[2, ahead(9), ahead(12)], [3, back(1), ahead(1)], [4, ahead(20), ahead(24)], [2, back(30), back(28)]]
+  if (!real) Object.assign(holidays[0], { holidayRequestId: 1, userId: 1, fullName: me.fullName, isHalfDay: false, notes: "" });
+  const teamOff = real ? [] : [[2, ahead(9), ahead(12)], [3, back(1), ahead(1)], [4, ahead(20), ahead(24)], [2, back(30), back(28)]]
     .map(([userId, startDate, endDate], i) => ({ holidayRequestId: 10 + i, userId, fullName: name(userId), startDate, endDate, isHalfDay: false, usesExtraHoursWorked: i === 2, status: "Booked", notes: "" }));
   const allOff = () => [...holidays, ...teamOff];
-  const where = [[1, "WFH", ahead(2), ahead(2)], [2, "Business", today, today], [4, "Training", ahead(1), ahead(2)], [1, "OnSite", ahead(6), ahead(6)], [3, "WFH", ahead(5), ahead(5)]]
+  const where = real ? [] : [[1, "WFH", ahead(2), ahead(2)], [2, "Business", today, today], [4, "Training", ahead(1), ahead(2)], [1, "OnSite", ahead(6), ahead(6)], [3, "WFH", ahead(5), ahead(5)]]
     .map(([userId, presenceType, startDate, endDate], i) => ({ presenceEntryId: i + 1, userId, fullName: name(userId), startDate, endDate, presenceType, notes: "", createdAt: stamp(back(2)) }));
   extraHours.forEach(e => Object.assign(e, { userId: 1, fullName: me.fullName }));
 
   // ── Priorities ───────────────────────────────────────────
   const month = n => monthOf(n).slice(0, 7);
-  const priorities = [
+  const priorities = real ? [] : [
     { title: "Finish the widget line guarding", monthYear: month(0), updates: [["Green", "Layout agreed with Production.", 3]] },
     { title: "Decide on the oven trial recipe", monthYear: month(0), updates: [["Amber", "Waiting for one more set of samples.", 2], ["Green", "First trial done.", 9]] },
     { title: "Close out the packing cell snags", monthYear: month(-1), updates: [["Red", "Over its hours: two snags still open.", 4]] },
@@ -98,7 +104,7 @@ window.previewPages = ({ ymd, day, add, today, monday, workday, back, ahead, sta
   const priority = b => priorities.find(p => p.userPriorityId === Number(b.userPriorityId ?? b.priorityId ?? b.id)) || oops("Priority not found.");
 
   // ── Overtime ─────────────────────────────────────────────
-  const overtime = [[2, 1, 3, "Pay Hours", "Primary Coating", "Breakdown Maintenance", "Pending"], [4, 2, 2, "Credit Hours", "Mixing", "Planned work", "Pending"],
+  const overtime = real ? [] : [[2, 1, 3, "Pay Hours", "Primary Coating", "Breakdown Maintenance", "Pending"], [4, 2, 2, "Credit Hours", "Mixing", "Planned work", "Pending"],
     [3, 4, 4.5, "Pay Hours", "Warehouse", "Routine Maintenance", "Approved"], [2, 6, 2, "Pay Hours", "Mixing", "Breakdown Maintenance", "Approved"], [4, 8, 6, "Pay Hours", "Primary Coating", "Project Work", "Approved"],
     [2, 10, 1.5, "Credit Hours", "Project", "Project Work", "Approved"], [3, 12, 2, "Pay Hours", "Fibre Forming", "Meeting", "Rejected"], [4, 13, 3.5, "Pay Hours", "Secondary Coating", "Routine Maintenance", "Approved"]]
     .map(([userId, ago, hours, timeType, areaName, activityCategory, status], i) => ({ overtimeEntryId: i + 1, userId, userName: name(userId), salaryNo: `S00${userId}`, workDate: back(ago), hours, reason: "Sample overtime",
@@ -108,12 +114,12 @@ window.previewPages = ({ ymd, day, add, today, monday, workday, back, ahead, sta
   const within = (q, f = "workDate") => o => (!q.get("from") || o[f] >= q.get("from")) && (!q.get("to") || o[f] <= q.get("to"));
 
   // ── Meetings and actions ─────────────────────────────────
-  const meetings = [
+  const meetings = real?.meetings || [
     { id: 1, title: "Widget line weekly", meetingDate: `${back(2)}T10:00`, location: "Meeting room 1", projectId: 1, status: "Issued", revision: 0, with: [1, 2, 4], decisions: ["Fit the guarding before the drive."],
       background: "Guarding layout version 2 is in the project folder.", minutes: "## Progress\n- Guarding layout is with Production for comment\n- Drive quotes are in\n\n## Next\n- Agree the install date" },
     { id: 2, title: "Oven trial review", meetingDate: `${today}T14:00`, location: "Teams", projectId: 2, status: "Draft", revision: 0, with: [1, 3], decisions: [], background: "", minutes: "- First trial ran to temperature\n- Two samples to repeat" },
     { id: 3, title: "Department catch-up", meetingDate: `${back(8)}T09:00`, location: "Canteen", projectId: null, status: "Issued", revision: 1, with: [1, 2, 3, 4], decisions: ["Trial a shared tool store."], background: "", minutes: "Round the table." }];
-  tasks.forEach((t, i) => { t.meetingId = [0, 3, 7].includes(i) ? 1 : [1, 10].includes(i) ? 2 : t.meetingId; });
+  if (!real) tasks.forEach((t, i) => { t.meetingId = [0, 3, 7].includes(i) ? 1 : [1, 10].includes(i) ? 2 : t.meetingId; });
   const meetingOf = t => meetings.find(m => m.id === t.meetingId);
   const action = t => { const v = view(t), m = meetingOf(t); return { projectId: v.projectId, completedAt: v.completedAt, taskId: v.id, text: v.title, ownerUserId: v.assigneeId, externalOwnerName: null, ownerName: v.assigneeName,
     dueDate: v.dueDate, status: v.status, blockedReason: v.blockedReason, sourceMeetingId: m?.id ?? null, sourceMeetingTitle: m?.title ?? null, sourceMeetingDate: m?.meetingDate ?? v.createdAt.slice(0, 16),
@@ -122,12 +128,12 @@ window.previewPages = ({ ymd, day, add, today, monday, workday, back, ahead, sta
   const onBoard = t => (t.projectId || t.meetingId) && t.status !== "Cancelled";
   const listed = m => { const a = tasks.filter(t => t.meetingId === m.id); return { id: m.id, title: m.title, meetingDate: m.meetingDate, location: m.location, status: m.status, revision: m.revision, projectId: m.projectId,
     projectName: projects[m.projectId - 1]?.projectName || null, attendeeCount: m.with.length, openActions: a.filter(isOpen).length, totalActions: a.length, emailDraftGeneratedAt: null }; };
-  const notes = { 1: [{ id: 1, projectId: 1, meetingId: 1, meetingTitle: "Widget line weekly", title: "Drive options", body: "Two suppliers can meet the dates.", links: [], source: "Manual", createdByName: me.fullName, createdAt: stamp(back(3)), canEdit: true }] };
+  const notes = real ? {} : { 1: [{ id: 1, projectId: 1, meetingId: 1, meetingTitle: "Widget line weekly", title: "Drive options", body: "Two suppliers can meet the dates.", links: [], source: "Manual", createdByName: me.fullName, createdAt: stamp(back(3)), canEdit: true }] };
   const detail = m => ({ carried: [], notes: (notes[m.projectId] || []).filter(n => n.meetingId === m.id), carriedFrozen: m.status === "Issued",
     meeting: { id: m.id, title: m.title, meetingDate: m.meetingDate, location: m.location, minutes: m.minutes, background: m.background, status: m.status, revision: m.revision, projectId: m.projectId,
       projectName: projects[m.projectId - 1]?.projectName || null, projectFolderUrl: null, phaseId: null, phaseName: null, createdByName: me.fullName, createdAt: stamp(m.meetingDate.slice(0, 10)), updatedAt: null,
       issuedAt: m.status === "Issued" ? stamp(m.meetingDate.slice(0, 10)) : null, issuedByName: m.status === "Issued" ? me.fullName : null, emailDraftGeneratedAt: null, emailDraftGeneratedByName: null, pdfFile: null, canEdit: true },
-    attendees: m.with.map((u, i) => ({ id: i + 1, userId: u, name: name(u), externalName: null, externalEmail: null, email: "someone@example.com", attendance: i === 2 ? "Apologies" : "Attended" })),
+    attendees: m.with.map((u, i) => ({ id: i + 1, userId: u, name: name(u), externalName: null, externalEmail: null, email: "someone@example.com", attendance: !real && i === 2 ? "Apologies" : "Attended" })),
     decisions: m.decisions, revisions: [], actions: tasks.filter(t => t.meetingId === m.id).map(view).map(v => ({ id: v.id, text: v.title, ownerUserId: v.assigneeId, ownerName: v.assigneeName, withName: v.withName, externalOwnerName: null,
       dueDate: v.dueDate, estHours: v.estHours, status: v.status, blockedReason: v.blockedReason, overdue: v.overdue, isDraft: false, noMyTasks: false })) });
   const changeAction = (t, b) => {
@@ -143,13 +149,15 @@ window.previewPages = ({ ymd, day, add, today, monday, workday, back, ahead, sta
   const task = n => tasks.find(t => t.id === Number(n)) || oops("Action not found.");
 
   // ── Week planner ─────────────────────────────────────────
-  const at = (d, h) => `${d}T${String(Math.floor(h)).padStart(2, "0")}:${h % 1 ? "30" : "00"}`;
+  const at = (d, h) => `${d}T${String(Math.floor(h)).padStart(2, "0")}:${String(Math.round(h % 1 * 60)).padStart(2, "0")}`;
   const blocks = [];
-  for (const n of [0, 1]) [[0, 0, 8, 10], [1, 1, 8.5, 11], [1, 3, 13, 15], [2, 2, 9, 10.5], [3, 1, 8, 10], [3, 5, 13, 13.5], [4, 6, 10, 11]].forEach(([d, t, s, e]) => blocks.push({ id: id(), task: tasks[t], day: add(wk(n), d), s, e, pinned: t === 1 }));
+  const clock = s => Number(s.slice(0, 2)) + Number(s.slice(3)) / 60;
+  if (real) real.plan.forEach(b => blocks.push({ id: id(), task: tasks[b.task], day: b.day, s: clock(b.from), e: clock(b.to), pinned: true }));
+  else for (const n of [0, 1]) [[0, 0, 8, 10], [1, 1, 8.5, 11], [1, 3, 13, 15], [2, 2, 9, 10.5], [3, 1, 8, 10], [3, 5, 13, 13.5], [4, 6, 10, 11]].forEach(([d, t, s, e]) => blocks.push({ id: id(), task: tasks[t], day: add(wk(n), d), s, e, pinned: t === 1 }));
   const plannerWeek = q => {
     const start = monday(q.get("start") || today), days = [0, 1, 2, 3, 4].map(i => add(start, i)), now = `${today}T${new Date().toTimeString().slice(0, 5)}`;
     const off = d => bankHolidays.find(b => b.holidayDate === d)?.holidayName || (allOff().some(h => h.userId === 1 && d >= h.startDate && d <= h.endDate) ? "Holiday" : null);
-    const mine = blocks.filter(b => days.includes(b.day) && !off(b.day)), busy = days.filter(d => !off(d)).filter((_, i) => i % 2 === 0).map((d, i) => ({ id: 900 + i, start: at(d, 11), end: at(d, 12), label: "Team meeting", source: "Outlook",
+    const mine = blocks.filter(b => days.includes(b.day) && !off(b.day)), busy = (real ? [] : days).filter(d => !off(d)).filter((_, i) => i % 2 === 0).map((d, i) => ({ id: 900 + i, start: at(d, 11), end: at(d, 12), label: "Team meeting", source: "Outlook",
       loggedHours: null, taskId: null, projectId: null, departmentId: null, workType: null, hours: 1, loggedTo: null, allocatedTo: null }));
     const planned = t => sum(blocks.filter(b => b.task === t && at(b.day, b.s) > now), b => b.e - b.s);
     const tray = tasks.filter(t => t.assigneeId === 1 && isOpen(t) && t.status !== "WithOthers").map(view).map(v => ({ taskId: v.id, title: v.title, projectId: v.projectId, forName: v.projectName || (v.departmentName ? `Dept: ${v.departmentName}` : v.workType),
@@ -227,25 +235,25 @@ window.previewPages = ({ ymd, day, add, today, monday, workday, back, ahead, sta
 
   // ── The My Work board: diary, risks, focus and the facts for Copilot ──
   const month0 = today.slice(0, 7), said = {};
-  const saidOn = p => said[p.projectId] || { month: month0, progress: "On plan. Layout agreed.", planned: "Start the install.", submitted: true };
-  const diary = {
+  const saidOn = p => said[p.projectId] || (real ? projects[p.projectId - 1].known.update : null) || (real ? null : { month: month0, progress: "On plan. Layout agreed.", planned: "Start the install.", submitted: true });
+  const diary = real ? {} : {
     [today]: { text: "Drive supplier phoned: Alex Example has the revised price and it should be here on Friday.\nNote: canteen is closed next week.", log: [] },
     [back(1)]: { text: "Trial recipe agreed with Production. Second run looks better than the first.", log: ["Oven trial recipe agreed"] }
   };
-  const focus = { [today]: [{ label: "Oven trial", text: "Finish the write-up" }, { label: "Widget line", text: "Get comments back on the guarding layout" }, { label: "Packing cell", text: "Check the floor markings" }] };
-  const risks = [
+  const focus = real ? {} : { [today]: [{ label: "Oven trial", text: "Finish the write-up" }, { label: "Widget line", text: "Get comments back on the guarding layout" }, { label: "Packing cell", text: "Check the floor markings" }] };
+  const risks = real ? [] : [
     { id: 1, title: "Replacement drive may arrive late", rating: "Red", projectId: 1, note: "No firm delivery date yet. Asking a second supplier for stock.", closed: false },
     { id: 2, title: "Oven trial needs a second shift", rating: "Amber", projectId: 2, note: "Production can only release the oven on two mornings.", closed: false },
     { id: 3, title: "Only one person trained on the new cell", rating: "Green", projectId: null, note: null, closed: false }];
   const proj = n => projects.find(p => p.projectId === n)?.projectName || null;
   const openRisks = () => risks.filter(r => !r.closed).sort((a, b) => ["Red", "Amber", "Green"].indexOf(a.rating) - ["Red", "Amber", "Green"].indexOf(b.rating)).map(r => ({ ...r, projectName: proj(r.projectId) }));
-  const finishOf = n => add(wk(facts[n - 1][1]), 4);
+  const finishOf = n => money[n - 1].targetEndDate;
   const coming = days => { const to = add(today, days); return [
     ...meetings.filter(m => m.with.includes(1)).map(m => ({ date: m.meetingDate.slice(0, 10), time: m.meetingDate.slice(11, 16), title: m.title, kind: "Meeting", id: m.id })),
     ...holidays.map(h => ({ date: h.startDate, time: null, title: "Your holiday", kind: "Holiday", id: null })),
     ...bankHolidays.map(b => ({ date: b.holidayDate, time: null, title: b.holidayName, kind: "BankHoliday", id: null })),
     ...projects.map(p => ({ date: finishOf(p.projectId), time: null, title: `${p.projectName}: planned finish`, kind: "Project", id: p.projectId }))
-  ].filter(c => c.date >= today && c.date <= to).sort((a, b) => a.date.localeCompare(b.date) || (a.time || "").localeCompare(b.time || "")); };
+  ].filter(c => c.date && c.date >= today && c.date <= to).sort((a, b) => a.date.localeCompare(b.date) || (a.time || "").localeCompare(b.time || "")); };
   const mineOrGiven = t => t.assigneeId === 1 || t.assignedById === 1;
   function workBoard() {
     const given = tasks.filter(t => t.assignedById === 1 && t.assigneeId !== 1).map(view).filter(isOpen), day = Object.keys(focus).sort().pop();
@@ -268,9 +276,9 @@ window.previewPages = ({ ymd, day, add, today, monday, workday, back, ahead, sta
     const from = q.get("from"), to = q.get("to"), who = Number(q.get("personId")) || null, pid = Number(q.get("projectId")) || null;
     const within = at => (at || "").slice(0, 10) >= from && (at || "").slice(0, 10) <= to;
     const list = tasks.filter(t => pid ? t.projectId === pid : who ? t.assigneeId === who : mineOrGiven(t)).map(view).filter(t => t.status !== "Cancelled" && (t.status !== "Done" || within(t.completedAt)));
-    const ps = projects.filter(p => pid ? p.projectId === pid : who ? list.some(t => t.projectId === p.projectId) || facts[p.projectId - 1][8] === who : true);
+    const ps = projects.filter(p => pid ? p.projectId === pid : who ? list.some(t => t.projectId === p.projectId) || money[p.projectId - 1].projectManagerUserId === who : true);
     return { today, from, to, me: me.fullName, person: name(who || 1), people: people.map(p => p.fullName),
-      projects: ps.map(p => ({ projectId: p.projectId, name: p.projectName, lead: name(facts[p.projectId - 1][8]), stage: facts[p.projectId - 1][6], status: "Active", finish: finishOf(p.projectId), finishPassed: finishOf(p.projectId) < today,
+      projects: ps.map(p => ({ projectId: p.projectId, name: p.projectName, lead: name(money[p.projectId - 1].projectManagerUserId), stage: money[p.projectId - 1].lifecycleStage, status: "Active", finish: finishOf(p.projectId), finishPassed: !!finishOf(p.projectId) && finishOf(p.projectId) < today,
         hours: sum(Object.values(weeks).flatMap(w => w.entries).filter(e => !who && e.projectId === p.projectId && within(e.entryDate)), e => e.hours), canUpdate: true, update: saidOn(p) })),
       tasks: list.map(t => ({ id: t.id, title: t.title, person: t.assigneeName, projectName: t.projectName, priority: t.priority, status: t.status, dueDate: t.dueDate, overdue: t.overdue, doneOn: t.status === "Done" ? t.completedAt.slice(0, 10) : null,
         added: within(t.createdAt), blockedReason: t.blockedReason, with: t.status === "WithOthers" ? t.withName : null, chase: t.nextChaseDate, updates: (comments[t.id] || []).filter(c => !c.isSystem && within(c.createdAt)).map(c => ({ date: c.createdAt.slice(0, 10), by: c.userName, text: c.text })) })),
@@ -296,11 +304,11 @@ window.previewPages = ({ ymd, day, add, today, monday, workday, back, ahead, sta
       byDeptAndCategory: departments.map(d => ({ department: d.departmentName, subCategory: "Problem solving", hours: sum(l.filter(e => e.departmentId === d.departmentId), e => e.hours) })) }; }],
     ["GET", "/api/timesheets/project/:id", ([n]) => allHours().filter(e => e.projectId === Number(n)).map((e, i) => ({ timesheetEntryId: i, entryDate: e.entryDate, hours: e.hours, notes: e.notes, userId: e.userId, fullName: name(e.userId), submitted: e.entryDate < thisWeek }))],
 
-    ["GET", "/api/projects/financial-dashboard", () => ({ totalProjects: 4, totalBudgetHours: sum(money, p => p.budgetHours), totalActualHours: sum(money, p => p.actualHours), totalBudgetCost: sum(money, p => p.budgetCost), totalActualCost: sum(money, p => p.actualCost),
-      atRiskCount: 1, potentialRiskCount: 1, projects: money, userLoading: load.map(l => ({ userId: l.userId, fullName: l.userName, availableHours: 1695, allocatedHours: l.planned, loadingPercent: Math.round(l.planned / 16.95), unallocatedHours: 1695 - l.planned })) })],
+    ["GET", "/api/projects/financial-dashboard", () => ({ totalProjects: projects.length, totalBudgetHours: sum(money, p => p.budgetHours), totalActualHours: sum(money, p => p.actualHours), totalBudgetCost: sum(money, p => p.budgetCost), totalActualCost: sum(money, p => p.actualCost),
+      atRiskCount: money.filter(p => p.riskColour === "red").length, potentialRiskCount: money.filter(p => p.riskColour === "amber").length, projects: money, userLoading: load.map(l => ({ userId: l.userId, fullName: l.userName, availableHours: 1695, allocatedHours: l.planned, loadingPercent: Math.round(l.planned / 16.95), unallocatedHours: 1695 - l.planned })) })],
     ["GET", "/api/resource-loading", () => load],
     ["GET", "/api/projects/:id/allocations", ([n]) => shares.filter(s => s.projectId === Number(n))],
-    ["GET", "/api/projects/:id/updates", ([n]) => [{ projectUpdateId: 1, projectId: Number(n), monthYear: month(0), updateText: saidOn({ projectId: Number(n) }).progress, plannedText: saidOn({ projectId: Number(n) }).planned, isSubmitted: true, createdByUserId: 1, authorName: me.fullName, createdAt: stamp(back(4)), updatedAt: null }]],
+    ["GET", "/api/projects/:id/updates", ([n]) => [saidOn({ projectId: Number(n) })].filter(Boolean).map(u => ({ projectUpdateId: 1, projectId: Number(n), monthYear: u.month, updateText: u.progress, plannedText: u.planned, isSubmitted: u.submitted, createdByUserId: 1, authorName: me.fullName, createdAt: stamp(back(4)), updatedAt: null }))],
     ["GET", "/api/projects/:id/phases", ([n]) => phaseView(Number(n))],
     ["GET", "/api/projects/:id/estimate", ([n]) => estimate(Number(n))],
     ["GET", "/api/projects/:id/notes", ([n]) => notes[n] || []],

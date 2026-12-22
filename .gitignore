@@ -96,3 +96,5 @@ yarn-error.log*
 
 # The offline preview, built by preview/build.py
 preview/pd-preview.html
+preview/pd-offline.html
+pd-last-known-data*.json

@@ -6,6 +6,7 @@
 // it is not a test of the API's rules.
 // ============================================================
 (() => {
+  const real = window.PD_OFFLINE;   // your own data, only in the offline copy (offline-data.js)
   // Some viewers block storage and history for a local file; the app needs both to exist
   const memory = () => {
     const m = new Map();
@@ -27,26 +28,26 @@
   const stamp = s => `${s}T14:30:00`;
 
   // ── Made-up people, projects and work ────────────────────
-  const me = { userId: 1, username: "sample.user", fullName: "Sam Sample", departmentId: 1, workingPatternId: 1, roles: ["Admin", "Manager"] };
-  const people = [me, ...["Alex Example", "Jo Placeholder", "Robin Demo"].map((fullName, i) => ({ userId: i + 2, fullName }))];
-  const departments = ["Engineering", "Production", "Quality"].map((departmentName, i) => ({ departmentId: i + 1, departmentName, isActive: true }));
-  const projects = ["Widget line upgrade", "Sample oven trial", "Demo packing cell", "Example dust extraction"]
+  const me = { userId: 1, username: "sample.user", fullName: real?.people[0].fullName || "Sam Sample", departmentId: 1, workingPatternId: 1, roles: ["Admin", "Manager"] };
+  const people = real ? [me, ...real.people.slice(1)] : [me, ...["Alex Example", "Jo Placeholder", "Robin Demo"].map((fullName, i) => ({ userId: i + 2, fullName }))];
+  const departments = real?.departments || ["Engineering", "Production", "Quality"].map((departmentName, i) => ({ departmentId: i + 1, departmentName, isActive: true }));
+  const projects = real?.projects || ["Widget line upgrade", "Sample oven trial", "Demo packing cell", "Example dust extraction"]
     .map((projectName, i) => ({ projectId: i + 1, projectCode: `DEMO-${i + 1}`, projectName, isActive: true }));
-  const phases = [[1, 1, "Design"], [2, 1, "Install"], [3, 2, "Trials"], [4, 3, "Specification"]]
+  const phases = real?.phases || [[1, 1, "Design"], [2, 1, "Install"], [3, 2, "Trials"], [4, 3, "Specification"]]
     .map(([phaseId, projectId, name]) => ({ phaseId, projectId, name }));
   const bankHolidays = [["2026-12-25", "Christmas Day"], ["2026-12-28", "Boxing Day (substitute)"], ["2027-01-01", "New Year's Day"],
     ["2027-03-26", "Good Friday"], ["2027-03-29", "Easter Monday"], ["2027-05-03", "Early May bank holiday"],
     ["2027-05-31", "Spring bank holiday"], ["2027-08-30", "Summer bank holiday"]]
     .map(([holidayDate, holidayName]) => ({ holidayDate, holidayName }));
   const leaveDay = ahead(8);
-  const holidays = [{ status: "Booked", startDate: leaveDay, endDate: leaveDay, usesExtraHoursWorked: false }];
-  const extraHours = [
+  const holidays = real ? [] : [{ status: "Booked", startDate: leaveDay, endDate: leaveDay, usesExtraHoursWorked: false }];
+  const extraHours = real ? [] : [
     { entryDate: back(9), entryType: "Accrued", hours: 2, reason: "Late finish for a sample trial" },
     { entryDate: back(16), entryType: "Accrued", hours: 1.5, reason: "Early start for a delivery" },
     { entryDate: back(23), entryType: "HolidayUsed", hours: -1, reason: "Left early" }
   ];
 
-  let nextId = 100;
+  let nextId = Math.max(100, ...(real?.tasks || []).map(t => (t.id || 0) + 1));
   const comments = {};
   const task = t => ({
     id: nextId++, notes: null, projectId: null, phaseId: null, departmentId: null, workType: null, projectHint: null,
@@ -55,7 +56,7 @@
     createdAt: stamp(back(5)), updatedAt: stamp(back(1)), repeat: null, priority: "Normal", withUserId: null, withName: null,
     handedOffAt: null, nextChaseDate: null, chaseEveryDays: null, chaseCount: 0, lastChasedAt: null, ...t
   });
-  const tasks = [
+  const tasks = real ? real.tasks.map(task) : [
     task({ title: "Send the revised guarding layout for comment", projectId: 1, phaseId: 1, dueDate: back(1), estHours: 2, priority: "High" }),
     task({ title: "Write up yesterday's oven trial", projectId: 2, phaseId: 3, dueDate: today, estHours: 5, status: "InProgress", notes: "Photos and temperature log are in the project folder." }),
     task({ title: "Check the packing cell layout against the floor markings", projectId: 3, phaseId: 4, dueDate: today, estHours: 1.5 }),
@@ -77,15 +78,19 @@
   const week = start => weeks[start] ||= { submitted: false, submittedAt: null, entries: [] };
   const entry = (entryDate, hours, notes, on) =>
     week(monday(entryDate)).entries.push({ entryDate, hours, notes, workType: "Project", projectId: null, departmentId: null, taskId: null, ...on });
-  const isOff = s => bankHolidays.some(b => b.holidayDate === s) || s === leaveDay;
-  for (let s = add(monday(today), -7); s < today; s = add(s, 1)) {
+  const isOff = s => bankHolidays.some(b => b.holidayDate === s) || holidays.some(x => x.startDate === s);
+  if (real) {
+    real.entries.forEach(e => week(monday(e.entryDate)).entries.push(e));
+    tasks.forEach(t => { if (t.said.length) comments[t.id] = t.said.map(c => ({ id: nextId++, isSystem: false, ...c })); });
+  }
+  for (let s = add(monday(today), -7); s < today && !real; s = add(s, 1)) {
     if ([0, 6].includes(day(s).getDay()) || isOff(s)) continue;
     const odd = day(s).getDay() % 2;
     entry(s, 4, odd ? "Guarding layout" : "Oven trial", { projectId: odd ? 1 : 2, taskId: s === back(1) ? tasks[odd ? 3 : 1].id : null });
     entry(s, 2, "Sampling plan", { workType: "DepartmentSupport", departmentId: 3 });
     entry(s, 1.5, odd ? "Weekly report" : "Emails and ordering", { workType: odd ? "Reporting" : "Admin" });
   }
-  Object.assign(week(add(monday(today), -7)), { submitted: true, submittedAt: stamp(back(1)) });
+  if (!real) Object.assign(week(add(monday(today), -7)), { submitted: true, submittedAt: stamp(back(1)) });
   const allocated = start => [0, 1, 2, 3, 4].filter(i => !isOff(add(start, i))).length * 7.5;
 
   // ── Working the task figures out, as the API does ────────
@@ -94,7 +99,7 @@
   const chaseDays = t => t.chaseEveryDays || { High: 2, Normal: 7, Low: 14 }[t.priority];
   const h = n => `${+Number(n).toFixed(2)}h`;
   function view(t) {
-    const loggedHours = Object.values(weeks).flatMap(w => w.entries).filter(e => e.taskId === t.id).reduce((n, e) => n + e.hours, 0);
+    const loggedHours = Object.values(weeks).flatMap(w => w.entries).filter(e => e.taskId === t.id).reduce((n, e) => n + e.hours, t.loggedElsewhere || 0);
     const remainingHours = !isOpen(t) ? 0 : t.remainingHours ?? (t.estHours != null ? Math.max(0, t.estHours - loggedHours) : null);
     const forecastHours = loggedHours + (remainingHours || 0);
     const varianceHours = t.estHours != null && loggedHours > 0 ? forecastHours - t.estHours : null;
@@ -131,7 +136,7 @@
     const mine = tasks.filter(t => t.assigneeId === 1).map(view);
     const sections = Object.fromEntries(["chase", "overdue", "today", "week", "later", "noDate", "blocked", "withOthers"].map(k => [k, []]));
     mine.filter(isOpen).sort((a, b) => (a.dueDate || "9999").localeCompare(b.dueDate || "9999")).forEach(t => sections[bucket(t)].push(t));
-    return { today, sections, done: mine.filter(t => t.status === "Done").sort((a, b) => b.completedAt.localeCompare(a.completedAt)),
+    return { today, sections, done: mine.filter(t => t.status === "Done" && t.completedAt.slice(0, 10) >= add(today, -7)).sort((a, b) => b.completedAt.localeCompare(a.completedAt)),
       toRespond: mine.filter(t => t.awaitingAnswer).length, accuracy: { ratio: null, tasks: 0, days: 90 } };
   }
 
@@ -203,7 +208,8 @@
     ["GET", "/api/auth/me", () => me],
     ["POST", "/api/auth/login", () => ({ token: "preview", user: me })],
     ["GET", "/api/me/features", () => ({ features: ["MyTasks", "Planner", "Meetings", "WorkBoard", "Copilot"] })],
-    ["GET", "/api/admin/manager-message", () => ({ message: "Offline preview: all names and figures are made up" })],
+    ["GET", "/api/admin/manager-message", () => ({ message: !real ? "Offline preview: all names and figures are made up" : real.empty ? "Offline copy: no data loaded yet"
+      : `Offline copy: last known data${real.asOf ? ` from ${day(real.asOf).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}` : ""}. Changes here aren't kept` })],
     ["GET", "/api/projects", () => projects],
     ["GET", "/api/departments", () => departments],
     ["GET", "/api/bank-holidays", (_, __, q) => bankHolidays.filter(b => b.holidayDate >= q.get("from") && b.holidayDate <= q.get("to"))],
