@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 
 // ============================================================
@@ -59,4 +60,29 @@ public static class WorkBoardRules
         : (to.Date - from.Date).TotalDays > MaxFactDays ? $"Pick {MaxFactDays} days or fewer." : null;
 
     static string? Short(string? s, int max) => string.IsNullOrWhiteSpace(s) ? null : s.Trim() is { } t && t.Length > max ? t[..max] : s.Trim();
+}
+
+// Which extra facts Copilot can have, and who may ask for them (CopilotFacts.cs)
+public static class CopilotRules
+{
+    public const string Timesheets = "timesheets", Projects = "projects", Costs = "costs", Team = "team";
+    static readonly string[] All = [Timesheets, Projects, Costs, Team];
+
+    public static HashSet<string> Sections(string? include) =>
+        (include ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Select(s => s.ToLowerInvariant()).Where(All.Contains).ToHashSet();
+
+    // The same as Claude's tools: only managers see costs, or other people's hours
+    public static bool ManagersOnly(IEnumerable<string> sections) => sections.Any(s => s is Costs or Team);
+
+    // "3,7" to ids; null when none are given
+    public static List<int>? Ids(string? text)
+    {
+        var ids = (text ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Select(s => int.TryParse(s, NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : 0).Where(n => n > 0).Distinct().Take(100).ToList();
+        return ids.Count > 0 ? ids : null;
+    }
+
+    // The period of the same length just before this one. end is the day after the last.
+    public static DateTime Before(DateTime start, DateTime end) => start.AddDays(-(end - start).Days);
 }

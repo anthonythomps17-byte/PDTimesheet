@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.Security.Claims;
+using System.Text.Encodings.Web;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 
 // ============================================================
@@ -8,7 +10,7 @@ using Microsoft.EntityFrameworkCore;
 // Diary and risks belong to one person: every query here is limited to the signed-in user, and
 // no endpoint shows them to anyone else, managers included.
 // Tables: add_my_work_board.sql. Feature flags: WorkBoard, and Copilot for /facts.
-// Costs, budgets and rates are never part of /facts, because it is copied out of the app.
+// What /facts can add when asked (timesheets, project detail, costs, team): CopilotFacts.cs.
 // ============================================================
 
 public class DiaryEntry
@@ -313,20 +315,27 @@ public static class WorkBoardEndpoints
 
         // ── The facts for Copilot ────────────────────────────────────────────
         // What the page turns into text for the user to read and copy. The app sends nothing to Copilot itself.
-        // personId (managers): that person's tasks, for a 1:1. projectId: one project.
-        board.MapGet("/facts", async (DateTime from, DateTime to, int? personId, int? projectId, ClaimsPrincipal user, AppDbContext db, FeatureService features) =>
+        // personId (managers): that person's tasks, for a 1:1. projectId: one project. projectIds: several ("3,7").
+        // scope=all (managers): every open project, not only yours. include: CopilotFacts.
+        board.MapGet("/facts", async (DateTime from, DateTime to, int? personId, int? projectId, string? projectIds, string? scope, string? include,
+            ClaimsPrincipal user, AppDbContext db, FeatureService features, IConfiguration config) =>
         {
             var me = FeatureAuth.UserId(user)!.Value;
             var manager = FeatureAuth.IsManagerOrAdmin(user);
             if (WorkBoardRules.CheckRange(from, to) is { } error) return Bad(error);
             if (personId != null && personId != me && !manager) return Results.Json(new { success = false, message = "Only managers can prepare a 1:1 brief." }, statusCode: 403);
+            var sections = CopilotRules.Sections(include);
+            var everyProject = scope == "all";
+            if ((everyProject || CopilotRules.ManagersOnly(sections)) && !manager)
+                return Results.Json(new { success = false, message = "Only managers can include costs, the team or every project." }, statusCode: 403);
+            var picked = projectId != null ? [projectId.Value] : personId == null ? CopilotRules.Ids(projectIds) : null;
             var today = DateTime.Today;
             DateTime start = from.Date, end = to.Date.AddDays(1), fromUtc = Utc(start), toUtc = Utc(end);
             var who = personId ?? me;
 
             var q = db.Tasks.AsNoTracking().Where(t => !t.IsDraft && t.Status != TaskCodes.Cancelled &&
                 (t.Status != TaskCodes.Done || (t.CompletedAt >= fromUtc && t.CompletedAt < toUtc)));
-            q = projectId != null ? q.Where(t => t.ProjectId == projectId)
+            q = picked != null ? q.Where(t => t.ProjectId != null && picked.Contains(t.ProjectId.Value))
                 : personId != null ? q.Where(t => t.AssigneeId == who)
                 : q.Where(t => t.AssigneeId == me || t.AssignedById == me || (t.CreatedById == me && t.CreatedAt >= fromUtc && t.CreatedAt < toUtc) ||
                                db.TaskComments.Any(c => c.TaskId == t.Id && c.UserId == me && c.CreatedAt >= fromUtc && c.CreatedAt < toUtc));
@@ -337,36 +346,40 @@ public static class WorkBoardEndpoints
                 .Where(c => ids.Contains(c.TaskId) && c.CreatedAt >= fromUtc && c.CreatedAt < toUtc && !(c.IsSystem && c.Text.Contains(ToDone))).OrderBy(c => c.CreatedAt).ToListAsync();
 
             var taskProjects = tasks.Where(t => t.ProjectId != null).Select(t => t.ProjectId!.Value).Distinct().ToList();
-            var projects = projectId != null
-                ? await db.Projects.AsNoTracking().Where(p => p.ProjectId == projectId).ToListAsync()
+            var projects = picked != null
+                ? await db.Projects.AsNoTracking().Where(p => picked.Contains(p.ProjectId)).OrderBy(p => p.ProjectName).ToListAsync()
+                : everyProject && personId == null ? (await db.Projects.AsNoTracking().OrderBy(p => p.ProjectName).ToListAsync()).Where(TaskOps.IsOpenProject).ToList()
                 : (await MyProjects(db, who)).UnionBy((await db.Projects.AsNoTracking().Where(p => taskProjects.Contains(p.ProjectId)).ToListAsync()).Where(TaskOps.IsOpenProject), p => p.ProjectId)
                     .OrderBy(p => p.ProjectName).ToList();
-            var projectIds = projects.Select(p => p.ProjectId).ToList();
-            var latest = (await db.ProjectUpdates.AsNoTracking().Where(u => projectIds.Contains(u.ProjectId)).ToListAsync())
+            var shownIds = projects.Select(p => p.ProjectId).ToList();
+            var latest = (await db.ProjectUpdates.AsNoTracking().Where(u => shownIds.Contains(u.ProjectId)).ToListAsync())
                 .GroupBy(u => u.ProjectId).ToDictionary(g => g.Key, g => g.OrderByDescending(u => u.MonthYear).First());
             var hours = (await db.TimesheetEntries.AsNoTracking().Where(e => e.EntryDate >= start && e.EntryDate < end && e.ProjectId != null)
                     .Join(db.TimesheetWeeks.Where(w => w.UserId == who), e => e.TimesheetWeekId, w => w.TimesheetWeekId, (e, w) => new { e.ProjectId, e.Hours }).ToListAsync())
                 .GroupBy(e => e.ProjectId!.Value).ToDictionary(g => g.Key, g => g.Sum(e => e.Hours));
 
             var risks = await db.WorkRisks.AsNoTracking().Where(r => r.OwnerId == me && r.ClosedAt == null).ToListAsync();
-            if (projectId != null) risks = risks.Where(r => r.ProjectId == projectId).ToList();
-            else if (personId != null) risks = risks.Where(r => r.ProjectId != null && projectIds.Contains(r.ProjectId.Value)).ToList();
+            if (picked != null) risks = risks.Where(r => r.ProjectId != null && picked.Contains(r.ProjectId.Value)).ToList();
+            else if (personId != null) risks = risks.Where(r => r.ProjectId != null && shownIds.Contains(r.ProjectId.Value)).ToList();
             var diary = await db.DiaryEntries.AsNoTracking().Where(d => d.UserId == me && d.EntryDate >= start && d.EntryDate < end && (d.Text != null || d.Log != null))
                 .OrderBy(d => d.EntryDate).ToListAsync();
             var names = await UserNames(db, tasks.SelectMany(t => new[] { t.AssigneeId, t.WithUserId }).Concat(comments.Select(c => (int?)c.UserId))
                 .Concat(projects.Select(p => p.ProjectManagerUserId)).Append(me).Append(who));
             var projectNames = await ProjectNames(db, tasks.Select(t => t.ProjectId).Concat(risks.Select(r => r.ProjectId)));
             string? Name(int? id) => id != null ? names.GetValueOrDefault(id.Value) : null;
+            var (more, moreNames) = await CopilotFacts.Build(db, config, sections, who, manager, projects, picked != null, everyProject && picked == null && personId == null,
+                projectId != null, personId != null, await features.IsEnabledAsync(me, FeatureKeys.Meetings), start, end, today);
             // Anyone named in the wording too (a past owner, someone in your notes), so the page can turn them into initials
             var wording = string.Join("\n", comments.Select(c => c.Text).Concat(diary.SelectMany(d => new[] { d.Text, d.Log })).Concat(risks.SelectMany(r => new[] { r.Title, r.Note }))
-                .Concat(tasks.SelectMany(t => new[] { t.Title, t.BlockedReason })).Concat(latest.Values.SelectMany(u => new[] { u.UpdateText, u.PlannedText })));
+                .Concat(tasks.SelectMany(t => new[] { t.Title, t.BlockedReason })).Concat(latest.Values.SelectMany(u => new[] { u.UpdateText, u.PlannedText }))
+                .Append(JsonSerializer.Serialize(more, new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping })));
             var named = (await db.Users.AsNoTracking().Select(u => u.FullName).ToListAsync()).Where(n => !string.IsNullOrWhiteSpace(n) && wording.Contains(n, StringComparison.OrdinalIgnoreCase));
             bool InPeriod(DateTime? utc) => utc >= fromUtc && utc < toUtc;
 
             return Results.Ok(new
             {
-                today = Ymd(today), from = Ymd(start), to = Ymd(to), me = Name(me), person = Name(who),
-                people = names.Values.Concat(named).Distinct().OrderBy(n => n),
+                more, today = Ymd(today), from = Ymd(start), to = Ymd(to), me = Name(me), person = Name(who),
+                people = names.Values.Concat(named).Concat(moreNames).Distinct().OrderBy(n => n),
                 projects = projects.Select(p => new
                 {
                     p.ProjectId, name = p.ProjectName, lead = Name(p.ProjectManagerUserId), stage = p.LifecycleStage, p.Status,
@@ -387,7 +400,7 @@ public static class WorkBoardEndpoints
                 }),
                 risks = risks.OrderBy(r => WorkBoardRules.Rank(r.Rating)).Select(r => new { r.Id, r.Title, r.Rating, r.ProjectId, projectName = For(projectNames, r.ProjectId), r.Note }),
                 diary = diary.Select(d => new { date = Ymd(d.EntryDate), d.Text, log = WorkBoardRules.SplitLog(d.Log) }),
-                comingUp = personId != null || projectId != null ? [] : await ComingUp(db, me, today, today.AddDays(14), await features.IsEnabledAsync(me, FeatureKeys.Meetings), projects)
+                comingUp = personId != null || picked != null ? [] : await ComingUp(db, me, today, today.AddDays(14), await features.IsEnabledAsync(me, FeatureKeys.Meetings), projects)
             });
         }).RequireFeature(FeatureKeys.Copilot);
     }

@@ -119,6 +119,13 @@ button.wb-item:hover { border-color: var(--border-strong); }
 .wc .md-seg { justify-self: start; flex-wrap: wrap; border-radius: 20px; }
 .wc textarea { width: 100%; }
 .wc [data-wc-in="pack"], .wc [data-wc-in="reply"] { font-family: var(--mono); font-size: 12px; font-weight: 400; }
+.wc fieldset.wc-ticks { border: 0; margin: 0; padding: 0; }
+.wc-ticks legend { font-size: 12px; font-weight: 600; color: var(--muted); padding: 0; margin-bottom: 6px; }
+.wc-ticks[hidden], .wc .wb-two[hidden] { display: none; }
+.wc-picks { max-height: 150px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 14px; }
+.wc-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.wc-saved { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+.wc-saved label { flex: 1 1 200px; }
 .wc-ticks { display: flex; flex-wrap: wrap; gap: 8px 18px; }
 .wc .wc-ticks label { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text); }
 .wc-ticks input, .wc-change input { width: 18px; height: 18px; min-height: 0; margin: 0; flex-shrink: 0; }

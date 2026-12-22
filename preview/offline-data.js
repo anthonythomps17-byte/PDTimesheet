@@ -111,6 +111,7 @@ Reply with one JSON code block and nothing else, in this shape. Every field exce
   const css = document.createElement("style");
   css.textContent = `[data-page="dashboard"],[data-page="me"],[data-page="teamOverview"],[data-page="holidays"],[data-page="costs"],[data-page="overtimeAdmin"],[data-page="admin"]{display:none!important}
     .project-summary-card:nth-child(n+3),.project-grid .risk-pill,.project-progress-wrap + .project-progress-wrap,.project-card-metrics > span:nth-child(2){display:none!important}   /* costs, and the risk worked out from them */
+    [data-wc-tick="costs"],[data-wc-tick="team"],[data-wc-ask="2"],[data-wc-ask="3"]{display:none!important}   /* Copilot: no costs or team workload to send */
     #offLoad{position:fixed;inset:0;z-index:99999;overflow:auto;background:var(--bg);padding:24px 16px} #offLoad[hidden]{display:none}
     #offLoad>div{max-width:760px;margin:0 auto;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:24px;display:grid;gap:14px}
     #offLoad h1{font-size:22px;margin:0} #offLoad h2{font-size:15px;margin:8px 0 0} #offLoad p{margin:0} #offLoad textarea{width:100%;font:12px var(--mono)} #offLoad .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}

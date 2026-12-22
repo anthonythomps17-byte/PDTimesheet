@@ -51,4 +51,20 @@ public class WorkBoardRulesTests
         Assert.NotNull(WorkBoardRules.CheckRange(Tue, Tue.AddDays(-1)));
         Assert.NotNull(WorkBoardRules.CheckRange(Tue.AddDays(-101), Tue));
     }
+
+    [Fact]
+    public void Copilot_adds_only_known_sections_and_keeps_costs_and_team_for_managers()
+    {
+        Assert.Empty(CopilotRules.Sections(null));
+        Assert.Equal(["costs", "timesheets"], CopilotRules.Sections(" Costs,timesheets,,rates,costs").Order());
+        Assert.False(CopilotRules.ManagersOnly(["timesheets", "projects"]));
+        Assert.True(CopilotRules.ManagersOnly(["timesheets", "costs"]));
+        Assert.True(CopilotRules.ManagersOnly(["team"]));
+        Assert.Equal([3, 7], CopilotRules.Ids("3, 7,x,-1,3")!);
+        Assert.Null(CopilotRules.Ids(" ,"));
+    }
+
+    [Fact]
+    public void Copilot_compares_with_the_same_number_of_days_before() =>
+        Assert.Equal(new DateTime(2026, 6, 1), CopilotRules.Before(new DateTime(2026, 6, 8), new DateTime(2026, 6, 15)));
 }

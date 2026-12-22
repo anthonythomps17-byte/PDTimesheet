@@ -273,18 +273,46 @@ window.previewPages = ({ ymd, day, add, today, monday, workday, back, ahead, sta
       added: all.filter(t => !t.addedUnknown && on(t.createdAt, d) && !done.includes(t)).map(row), time: group(hrs, e => proj(e.projectId) || e.workType, e => e.hours).map(([what, hours]) => ({ what, hours })),
       days: days.map(x => ({ date: x, notes: !!(diary[x]?.text || diary[x]?.log.length), done: all.filter(t => t.assigneeId === 1 && t.status === "Done" && on(t.completedAt, x)).length })) };
   }
+  // What CopilotFacts.cs adds when it's ticked
+  function more4Copilot(include, { from, to, who, pid, ps, some, all, onePerson }) {
+    const has = k => include.includes(k), ids = ps.map(p => p.projectId), within = d => d >= from && d <= to, r2 = n => Math.round(n * 100) / 100;
+    const days = Math.round((day(to) - day(from)) / 864e5) + 1, before = add(from, -days), beforeTo = add(from, -1);
+    const what = e => e.projectId ? proj(e.projectId) || "Unknown project" : e.workType === "DepartmentSupport" ? "Department support" : e.workType;
+    const spend = l => ({ total: r2(sum(l, c => c.amount)), capex: r2(sum(l.filter(c => c.costType === "CAPEX"), c => c.amount)), opex: r2(sum(l.filter(c => c.costType === "OPEX"), c => c.amount)), lines: l.length,
+      suppliers: group(l, c => c.supplierName, c => c.amount).slice(0, 5).map(([n, amount]) => ({ name: n, amount: r2(amount) })) });
+    const out = { timesheets: null, projects: null, costs: null, team: null };
+    if (has("timesheets")) {
+      const rows = allHours().filter(e => (pid || e.userId === who) && (!some || some.includes(e.projectId)) && e.entryDate >= before && e.entryDate <= to), now = rows.filter(e => within(e.entryDate)), was = rows.filter(e => e.entryDate < from);
+      const a = new Map(group(now, what, e => e.hours)), b = new Map(group(was, what, e => e.hours)), notes = now.filter(e => e.notes).sort((x, y) => x.entryDate.localeCompare(y.entryDate));
+      out.timesheets = { everyone: !!pid, before, beforeTo, total: r2(sum(now, e => e.hours)), totalBefore: r2(sum(was, e => e.hours)),
+        lines: [...new Set([...a.keys(), ...b.keys()])].map(k => ({ what: k, hours: r2(a.get(k) || 0), before: r2(b.get(k) || 0) })), people: pid ? group(now, e => name(e.userId), e => e.hours).map(([person, hours]) => ({ person, hours })) : null,
+        notes: notes.slice(-200).map(e => ({ date: e.entryDate, person: pid ? name(e.userId) : null, what: what(e), hours: e.hours, text: e.notes })), notesLeftOut: Math.max(0, notes.length - 200) };
+    }
+    if (has("projects")) out.projects = ps.map(p => { const m = money[p.projectId - 1]; return { projectId: p.projectId, start: m.startDate, target: m.targetEndDate, budgetHours: m.budgetHours, bookedHours: r2(m.actualHours), hoursLeft: r2(m.taskHoursLeft), forecastHours: r2(m.forecastHours),
+      phases: plan.filter(f => f.projectId === p.projectId).sort((x, y) => (x.start || "").localeCompare(y.start || "")).map(f => ({ name: f.name, start: f.start, end: f.end })),
+      decisions: meetings.filter(x => x.projectId === p.projectId && x.status === "Issued" && within(x.meetingDate.slice(0, 10))).flatMap(x => (x.decisions || []).map(text => ({ date: x.meetingDate.slice(0, 10), text }))) }; });
+    if (has("costs") && !real) out.costs = { projects: ps.map(p => ({ projectId: p.projectId, budget: money[p.projectId - 1].budgetCost, spent: money[p.projectId - 1].actualCost, period: spend(costs.filter(c => c.projectId === p.projectId && within(c.requisitionDate))) })),
+      elsewhere: all ? spend(costs.filter(c => !ids.includes(c.projectId) && within(c.requisitionDate))) : null };
+    if (has("team") && !real) { const plans = capacity().weeks; out.team = people.filter(p => onePerson ? p.userId === who : !some || shares.some(s => s.userId === p.userId && some.includes(s.projectId))).map(p => {
+      const e = allHours().filter(x => x.userId === p.userId && within(x.entryDate)), w = plans.filter(x => x.personId === p.userId).slice(0, 8);
+      return { person: p.fullName, booked: r2(sum(e, x => x.hours)), onProjects: r2(sum(e.filter(x => x.projectId), x => x.hours)), weeks: w.map(x => ({ week: x.weekStart, planned: x.demandHours, available: x.availableHours, over: x.over })),
+        work: group(w.flatMap(x => x.projects), x => x.name, x => x.hours).map(([n, hours]) => ({ name: n, hours: r2(hours) })) }; }); }
+    return out;
+  }
+
   function facts4Copilot(q) {
     const from = q.get("from"), to = q.get("to"), who = Number(q.get("personId")) || null, pid = Number(q.get("projectId")) || null;
+    const picked = pid ? [pid] : who ? null : (q.get("projectIds") || "").split(",").map(Number).filter(Boolean), some = picked?.length ? picked : null, include = (q.get("include") || "").split(",");
     const within = at => (at || "").slice(0, 10) >= from && (at || "").slice(0, 10) <= to;
-    const list = tasks.filter(t => pid ? t.projectId === pid : who ? t.assigneeId === who : mineOrGiven(t) || (comments[t.id] || []).some(c => c.userName === me.fullName && within(c.createdAt))).map(view).filter(t => t.status !== "Cancelled" && (t.status !== "Done" || within(t.completedAt)));
-    const ps = projects.filter(p => pid ? p.projectId === pid : who ? list.some(t => t.projectId === p.projectId) || money[p.projectId - 1].projectManagerUserId === who : true);
-    return { today, from, to, me: me.fullName, person: name(who || 1), people: people.map(p => p.fullName),
+    const list = tasks.filter(t => some ? some.includes(t.projectId) : who ? t.assigneeId === who : mineOrGiven(t) || (comments[t.id] || []).some(c => c.userName === me.fullName && within(c.createdAt))).map(view).filter(t => t.status !== "Cancelled" && (t.status !== "Done" || within(t.completedAt)));
+    const ps = projects.filter(p => some ? some.includes(p.projectId) : who ? list.some(t => t.projectId === p.projectId) || money[p.projectId - 1].projectManagerUserId === who : real || q.get("scope") === "all" || money[p.projectId - 1].projectManagerUserId === 1 || shares.some(s => s.userId === 1 && s.projectId === p.projectId) || list.some(t => t.projectId === p.projectId));
+    return { more: more4Copilot(include, { from, to, who: who || 1, pid, ps, some, all: q.get("scope") === "all" && !some && !who, onePerson: !!who }), today, from, to, me: me.fullName, person: name(who || 1), people: people.map(p => p.fullName),
       projects: ps.map(p => ({ projectId: p.projectId, name: p.projectName, lead: name(money[p.projectId - 1].projectManagerUserId), stage: money[p.projectId - 1].lifecycleStage, status: "Active", finish: finishOf(p.projectId), finishPassed: !!finishOf(p.projectId) && finishOf(p.projectId) < today,
         hours: sum(Object.values(weeks).flatMap(w => w.entries).filter(e => !who && e.projectId === p.projectId && within(e.entryDate)), e => e.hours), canUpdate: true, update: saidOn(p) && { ...saidOn(p), changed: !!saidOn(p).on && within(saidOn(p).on) } })),
       tasks: list.map(t => ({ id: t.id, title: t.title, person: t.assigneeName, projectName: t.projectName, priority: t.priority, status: t.status, dueDate: t.dueDate, overdue: t.overdue, doneOn: t.status === "Done" ? t.completedAt.slice(0, 10) : null,
         added: !t.addedUnknown && within(t.createdAt), blockedReason: t.blockedReason, with: t.status === "WithOthers" ? t.withName : null, chase: t.nextChaseDate, updates: (comments[t.id] || []).filter(c => news(c) && within(c.createdAt)).map(c => ({ date: c.createdAt.slice(0, 10), by: c.userName, text: c.text })) })),
-      risks: openRisks().filter(r => pid ? r.projectId === pid : who ? ps.some(p => p.projectId === r.projectId) : true),
-      diary: Object.keys(diary).filter(d => d >= from && d <= to && (diary[d].text || diary[d].log.length)).sort().map(d => ({ date: d, ...diary[d] })), comingUp: who || pid ? [] : coming(14) };
+      risks: openRisks().filter(r => some ? some.includes(r.projectId) : who ? ps.some(p => p.projectId === r.projectId) : true),
+      diary: Object.keys(diary).filter(d => d >= from && d <= to && (diary[d].text || diary[d].log.length)).sort().map(d => ({ date: d, ...diary[d] })), comingUp: who || some ? [] : coming(14) };
   }
 
   return [
