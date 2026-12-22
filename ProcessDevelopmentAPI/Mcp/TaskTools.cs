@@ -242,7 +242,7 @@ public static class TaskTools
             {
                 if (!McpText.TryDue(dueDate, DateTime.Today, out var d))
                     return McpReply.Fail($"Couldn't read the due date \"{dueDate}\". Nothing was changed.");
-                var error = await TaskOps.SetDue(db, task, d);
+                var error = await TaskOps.SetDue(db, task, c.UserId, d);
                 if (error != null) return McpReply.Fail(error);
                 done.Add(d == null ? "due date cleared" : $"due {McpText.Day(d.Value)}");
             }

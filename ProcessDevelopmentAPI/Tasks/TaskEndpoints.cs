@@ -541,7 +541,7 @@ public static class TaskEndpoints
                     DateTime? due = IsNull("dueDate") ? null
                         : DateTime.ParseExact(f["dueDate"].GetString()!.Split('T')[0], "yyyy-MM-dd", CultureInfo.InvariantCulture);
                     if ((error = TaskOps.CheckDue(due)) != null) return Bad(error);
-                    task.DueDate = due;
+                    TaskOps.MoveDue(db, task, me, due);
                 }
                 if (Has("startDate"))
                     task.StartDate = IsNull("startDate") ? null

@@ -217,7 +217,7 @@ public static class WorkBoardEndpoints
                             ((t.Status == TaskCodes.Done && t.CompletedAt >= from && t.CompletedAt < to) || (t.CreatedAt >= from && t.CreatedAt < to && t.Status != TaskCodes.Cancelled)))
                 .ToListAsync();
             var comments = await db.TaskComments.AsNoTracking()
-                .Where(c => c.UserId == me && !c.IsSystem && c.CreatedAt >= from && c.CreatedAt < to).OrderBy(c => c.CreatedAt)
+                .Where(c => c.UserId == me && c.CreatedAt >= from && c.CreatedAt < to && !(c.IsSystem && c.Text.Contains(ToDone))).OrderBy(c => c.CreatedAt)
                 .Join(db.Tasks, c => c.TaskId, t => t.Id, (c, t) => new { t.Id, t.Title, c.Text }).ToListAsync();
             var time = await db.TimesheetEntries.AsNoTracking().Where(e => e.EntryDate >= day && e.EntryDate < next)
                 .Join(db.TimesheetWeeks.Where(w => w.UserId == me), e => e.TimesheetWeekId, w => w.TimesheetWeekId, (e, w) => e).ToListAsync();
@@ -328,12 +328,13 @@ public static class WorkBoardEndpoints
                 (t.Status != TaskCodes.Done || (t.CompletedAt >= fromUtc && t.CompletedAt < toUtc)));
             q = projectId != null ? q.Where(t => t.ProjectId == projectId)
                 : personId != null ? q.Where(t => t.AssigneeId == who)
-                : q.Where(t => t.AssigneeId == me || t.AssignedById == me);
+                : q.Where(t => t.AssigneeId == me || t.AssignedById == me || (t.CreatedById == me && t.CreatedAt >= fromUtc && t.CreatedAt < toUtc) ||
+                               db.TaskComments.Any(c => c.TaskId == t.Id && c.UserId == me && c.CreatedAt >= fromUtc && c.CreatedAt < toUtc));
             var tasks = await q.OrderBy(t => t.DueDate == null).ThenBy(t => t.DueDate).ThenBy(t => t.Id).Take(300).ToListAsync();
             // Comments only from tasks this person can open
             var ids = tasks.Where(t => TaskOps.CanEdit(t, me, manager)).Select(t => t.Id).ToList();
             var comments = await db.TaskComments.AsNoTracking()
-                .Where(c => ids.Contains(c.TaskId) && !c.IsSystem && c.CreatedAt >= fromUtc && c.CreatedAt < toUtc).OrderBy(c => c.CreatedAt).ToListAsync();
+                .Where(c => ids.Contains(c.TaskId) && c.CreatedAt >= fromUtc && c.CreatedAt < toUtc && !(c.IsSystem && c.Text.Contains(ToDone))).OrderBy(c => c.CreatedAt).ToListAsync();
 
             var taskProjects = tasks.Where(t => t.ProjectId != null).Select(t => t.ProjectId!.Value).Distinct().ToList();
             var projects = projectId != null
@@ -356,12 +357,16 @@ public static class WorkBoardEndpoints
                 .Concat(projects.Select(p => p.ProjectManagerUserId)).Append(me).Append(who));
             var projectNames = await ProjectNames(db, tasks.Select(t => t.ProjectId).Concat(risks.Select(r => r.ProjectId)));
             string? Name(int? id) => id != null ? names.GetValueOrDefault(id.Value) : null;
+            // Anyone named in the wording too (a past owner, someone in your notes), so the page can turn them into initials
+            var wording = string.Join("\n", comments.Select(c => c.Text).Concat(diary.SelectMany(d => new[] { d.Text, d.Log })).Concat(risks.SelectMany(r => new[] { r.Title, r.Note }))
+                .Concat(tasks.SelectMany(t => new[] { t.Title, t.BlockedReason })).Concat(latest.Values.SelectMany(u => new[] { u.UpdateText, u.PlannedText })));
+            var named = (await db.Users.AsNoTracking().Select(u => u.FullName).ToListAsync()).Where(n => !string.IsNullOrWhiteSpace(n) && wording.Contains(n, StringComparison.OrdinalIgnoreCase));
             bool InPeriod(DateTime? utc) => utc >= fromUtc && utc < toUtc;
 
             return Results.Ok(new
             {
                 today = Ymd(today), from = Ymd(start), to = Ymd(to), me = Name(me), person = Name(who),
-                people = names.Values.Distinct().OrderBy(n => n),
+                people = names.Values.Concat(named).Distinct().OrderBy(n => n),
                 projects = projects.Select(p => new
                 {
                     p.ProjectId, name = p.ProjectName, lead = Name(p.ProjectManagerUserId), stage = p.LifecycleStage, p.Status,
@@ -369,7 +374,7 @@ public static class WorkBoardEndpoints
                     finishPassed = IsLate(p, today),
                     hours = hours.GetValueOrDefault(p.ProjectId),
                     canUpdate = p.ProjectManagerUserId == me || FeatureAuth.IsAdmin(user),
-                    update = latest.TryGetValue(p.ProjectId, out var u) ? new { month = u.MonthYear, progress = u.UpdateText, planned = u.PlannedText, submitted = u.IsSubmitted } : null
+                    update = latest.TryGetValue(p.ProjectId, out var u) ? new { month = u.MonthYear, progress = u.UpdateText, planned = u.PlannedText, submitted = u.IsSubmitted, changed = InPeriod(u.UpdatedAt) } : null
                 }),
                 tasks = tasks.Select(t => new
                 {
@@ -386,6 +391,9 @@ public static class WorkBoardEndpoints
             });
         }).RequireFeature(FeatureKeys.Copilot);
     }
+
+    // How a finished task reads in its history. Those are listed as finished, so not again as a change.
+    const string ToDone = "→ Done";
 
     static bool IsLate(Project p, DateTime today) => (p.ForecastEndDate ?? p.TargetEndDate) is { } finish && finish.Date < today;
 }

@@ -140,8 +140,8 @@ window.previewPages = ({ ymd, day, add, today, monday, workday, back, ahead, sta
     const now = String(b.do || "").toLowerCase();
     if (now === "close") setStatus(t, "Done");
     else if (now === "status") setStatus(t, b.status, b.text);
-    else if (now === "redate") t.dueDate = b.dueDate || null;
-    else if (now === "reassign") t.assigneeId = b.ownerUserId || t.assigneeId;
+    else if (now === "redate") { say(t, `Due: ${t.dueDate || "none"} → ${b.dueDate || "none"}`); t.dueDate = b.dueDate || null; }
+    else if (now === "reassign") { say(t, `Owner: ${name(t.assigneeId)} → ${name(b.ownerUserId) || b.externalOwnerName}`); t.assigneeId = b.ownerUserId || t.assigneeId; }
     else if (now === "comment") say(t, b.text, false);
     else oops("This isn't part of the offline preview.");
     return { success: true, message: "Action updated (preview only).", action: action(t) };
@@ -261,33 +261,34 @@ window.previewPages = ({ ymd, day, add, today, monday, workday, back, ahead, sta
       team: people.filter(p => given.some(t => t.assigneeId === p.userId)).map(p => { const l = given.filter(t => t.assigneeId === p.userId); return { userId: p.userId, name: p.fullName, open: l.length,
         overdue: l.filter(t => t.overdue).length, pushedBack: l.filter(t => t.accepted === false).length, ask: l.slice(0, 4).map(t => ({ id: t.id, title: t.title, dueDate: t.dueDate, overdue: t.overdue, pushedBack: t.accepted === false })) }; }) };
   }
+  const news = c => !(c.isSystem && c.text.includes("→ Done"));   // finished tasks are listed as finished
   const on = (at, d) => (at || "").slice(0, 10) === d;
   function diaryDay(d) {
     const all = tasks.filter(mineOrGiven).map(view), row = t => ({ id: t.id, title: t.title, projectName: t.projectName, person: t.assigneeId === 1 ? null : t.assigneeName });
     const done = all.filter(t => t.status === "Done" && on(t.completedAt, d)), hrs = Object.values(weeks).flatMap(w => w.entries).filter(e => e.entryDate === d);
     const days = [...new Set([today, d, ...Object.keys(diary).filter(k => diary[k].text || diary[k].log.length), ...all.filter(t => t.completedAt).map(t => t.completedAt.slice(0, 10))])].sort().reverse();
-    return { date: d, today, text: diary[d]?.text || null, log: diary[d]?.log || [], done: done.map(row), projectUpdates: [],
+    return { date: d, today, text: diary[d]?.text || null, log: diary[d]?.log || [], done: done.map(row), projectUpdates: projects.map(p => [p, saidOn(p)]).filter(([, u]) => u?.on === d).map(([p, u]) => ({ projectName: p.projectName, text: u.progress })),
       meetings: meetings.filter(m => m.with.includes(1) && on(m.meetingDate, d)).map(m => ({ id: m.id, title: m.title, time: m.meetingDate.slice(11, 16) })),
-      updates: tasks.flatMap(t => (comments[t.id] || []).filter(c => !c.isSystem && on(c.createdAt, d)).map(c => ({ id: t.id, title: t.title, text: c.text }))),
-      added: all.filter(t => on(t.createdAt, d) && !done.includes(t)).map(row), time: group(hrs, e => proj(e.projectId) || e.workType, e => e.hours).map(([what, hours]) => ({ what, hours })),
+      updates: tasks.flatMap(t => (comments[t.id] || []).filter(c => c.userName === me.fullName && news(c) && on(c.createdAt, d)).map(c => ({ id: t.id, title: t.title, text: c.text }))),
+      added: all.filter(t => !t.addedUnknown && on(t.createdAt, d) && !done.includes(t)).map(row), time: group(hrs, e => proj(e.projectId) || e.workType, e => e.hours).map(([what, hours]) => ({ what, hours })),
       days: days.map(x => ({ date: x, notes: !!(diary[x]?.text || diary[x]?.log.length), done: all.filter(t => t.assigneeId === 1 && t.status === "Done" && on(t.completedAt, x)).length })) };
   }
   function facts4Copilot(q) {
     const from = q.get("from"), to = q.get("to"), who = Number(q.get("personId")) || null, pid = Number(q.get("projectId")) || null;
     const within = at => (at || "").slice(0, 10) >= from && (at || "").slice(0, 10) <= to;
-    const list = tasks.filter(t => pid ? t.projectId === pid : who ? t.assigneeId === who : mineOrGiven(t)).map(view).filter(t => t.status !== "Cancelled" && (t.status !== "Done" || within(t.completedAt)));
+    const list = tasks.filter(t => pid ? t.projectId === pid : who ? t.assigneeId === who : mineOrGiven(t) || (comments[t.id] || []).some(c => c.userName === me.fullName && within(c.createdAt))).map(view).filter(t => t.status !== "Cancelled" && (t.status !== "Done" || within(t.completedAt)));
     const ps = projects.filter(p => pid ? p.projectId === pid : who ? list.some(t => t.projectId === p.projectId) || money[p.projectId - 1].projectManagerUserId === who : true);
     return { today, from, to, me: me.fullName, person: name(who || 1), people: people.map(p => p.fullName),
       projects: ps.map(p => ({ projectId: p.projectId, name: p.projectName, lead: name(money[p.projectId - 1].projectManagerUserId), stage: money[p.projectId - 1].lifecycleStage, status: "Active", finish: finishOf(p.projectId), finishPassed: !!finishOf(p.projectId) && finishOf(p.projectId) < today,
-        hours: sum(Object.values(weeks).flatMap(w => w.entries).filter(e => !who && e.projectId === p.projectId && within(e.entryDate)), e => e.hours), canUpdate: true, update: saidOn(p) })),
+        hours: sum(Object.values(weeks).flatMap(w => w.entries).filter(e => !who && e.projectId === p.projectId && within(e.entryDate)), e => e.hours), canUpdate: true, update: saidOn(p) && { ...saidOn(p), changed: !!saidOn(p).on && within(saidOn(p).on) } })),
       tasks: list.map(t => ({ id: t.id, title: t.title, person: t.assigneeName, projectName: t.projectName, priority: t.priority, status: t.status, dueDate: t.dueDate, overdue: t.overdue, doneOn: t.status === "Done" ? t.completedAt.slice(0, 10) : null,
-        added: within(t.createdAt), blockedReason: t.blockedReason, with: t.status === "WithOthers" ? t.withName : null, chase: t.nextChaseDate, updates: (comments[t.id] || []).filter(c => !c.isSystem && within(c.createdAt)).map(c => ({ date: c.createdAt.slice(0, 10), by: c.userName, text: c.text })) })),
+        added: !t.addedUnknown && within(t.createdAt), blockedReason: t.blockedReason, with: t.status === "WithOthers" ? t.withName : null, chase: t.nextChaseDate, updates: (comments[t.id] || []).filter(c => news(c) && within(c.createdAt)).map(c => ({ date: c.createdAt.slice(0, 10), by: c.userName, text: c.text })) })),
       risks: openRisks().filter(r => pid ? r.projectId === pid : who ? ps.some(p => p.projectId === r.projectId) : true),
       diary: Object.keys(diary).filter(d => d >= from && d <= to && (diary[d].text || diary[d].log.length)).sort().map(d => ({ date: d, ...diary[d] })), comingUp: who || pid ? [] : coming(14) };
   }
 
   return [
-    ["POST", "/api/projects/updates/save", (_, b) => { said[b.projectId] = { month: b.monthYear, progress: b.updateText, planned: b.plannedText, submitted: b.isSubmitted }; return ok("Draft saved"); }],
+    ["POST", "/api/projects/updates/save", (_, b) => { said[b.projectId] = { month: b.monthYear, progress: b.updateText, planned: b.plannedText, submitted: b.isSubmitted, on: today }; return ok("Draft saved"); }],
     ["GET", "/api/users", () => users], ["GET", "/api/admin/users", () => users],
     ["GET", "/api/admin/users/:id", ([n]) => ({ ...users[n - 1], salaryNumber: `S00${n}`, hourlyRate: 20 })],
     ["GET", "/api/admin/roles", () => ["Admin", "Manager", "User"].map((roleName, i) => ({ roleId: i + 1, roleName }))],

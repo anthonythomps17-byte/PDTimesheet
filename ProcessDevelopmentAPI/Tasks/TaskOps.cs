@@ -17,6 +17,16 @@ public static class TaskOps
 
     public static string? Clean(string? s, int max) =>
         string.IsNullOrWhiteSpace(s) ? null : (s.Trim().Length > max ? s.Trim()[..max] : s.Trim());
+
+    // A new due date, noted in the task's history
+    public static void MoveDue(AppDbContext db, TaskItem task, int me, DateTime? due)
+    {
+        if (due?.Date == task.DueDate?.Date) return;
+        static string Text(DateTime? d) => d?.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture) ?? "none";
+        db.TaskComments.Add(new TaskComment { TaskId = task.Id, UserId = me, IsSystem = true, CreatedAt = DateTime.UtcNow, Text = $"Due: {Text(task.DueDate)} → {Text(due)}" });
+        task.DueDate = due?.Date;
+    }
+
     public static string DayText(DateTime d) => d.ToString("ddd dd/MM", Uk);
     public static bool IsOpenProject(Project p) => p.IsActive && p.Status != "Complete" && p.Status != "Inactive";
 
@@ -386,11 +396,11 @@ public static class TaskOps
         return null;
     }
 
-    public static async Task<string?> SetDue(AppDbContext db, TaskItem task, DateTime? due)
+    public static async Task<string?> SetDue(AppDbContext db, TaskItem task, int me, DateTime? due)
     {
         var error = CheckDue(due) ?? CheckStart(task.StartDate, due);
         if (error != null) return error;
-        task.DueDate = due?.Date;
+        MoveDue(db, task, me, due);
         task.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync();
         return null;

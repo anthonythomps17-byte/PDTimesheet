@@ -135,10 +135,10 @@ function wcPack(kind, f, { diary, hours, subject }) {
     + t.updates.map(u => `\n  - Update ${u.date} (${code(u.by)}): ${one(u.text)}`).join("");
   const changed = t => t.doneOn || t.added || t.updates.length;
   const words = f.diary.map(d => `${d.text || ""} ${d.log.join(" ")}`).join(" ").toLowerCase();
-  const news = p => p.hours > 0 || f.tasks.some(t => t.projectName === p.name && changed(t)) || (diary && words.includes(p.name.toLowerCase()));
+  const news = p => p.hours > 0 || p.update?.changed || f.tasks.some(t => t.projectName === p.name && changed(t)) || (diary && words.includes(p.name.toLowerCase()));
   const project = p => `- ${p.name} [${[p.lead ? `lead ${code(p.lead)}` : null, `RAG ${wcRag(p, f.risks)}`, p.stage, p.finish ? `finish ${p.finish}${p.finishPassed ? ", PASSED" : ""}` : null].filter(Boolean).join("; ")}]`
     + (hours && p.hours > 0 ? `\n  - ${kind === "one" ? "Their" : "My"} hours this period: ${p.hours}` : "")
-    + (p.update ? `\n  - ${p.update.month} update: ${one(p.update.progress) || "none"}${p.update.planned ? `\n  - Planned next: ${one(p.update.planned)}` : ""}` : "");
+    + (p.update ? `\n  - ${p.update.month} update${p.update.changed ? " (written or changed in this period)" : ""}: ${one(p.update.progress) || "none"}${p.update.planned ? `\n  - Planned next: ${one(p.update.planned)}` : ""}` : "");
 
   const shown = kind === "daily" ? f.projects.filter(news) : f.projects;
   section("Projects", shown.map(project));

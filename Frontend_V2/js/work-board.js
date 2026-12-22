@@ -270,7 +270,7 @@ function wbDiaryShow() {
   const task = t => `<button type="button" class="md-title" data-md-open="${t.id}">${mdEsc(t.title)}</button>${t.projectName ? ` <span class="wb-sub">${mdEsc(t.projectName)}</span>` : ""}${t.person ? ` <span class="wb-sub">${mdEsc(t.person)}</span>` : ""}`;
   const auto = list("Meetings", d.meetings, m => `<b>${mdEsc(m.time)}</b> ${mdEsc(m.title)}`)
     + list("Tasks finished", d.done, task)
-    + list("Task updates", d.updates, u => `<b>${mdEsc(u.title)}</b>: ${mdEsc(u.text)}`)
+    + list("Task updates and changes", d.updates, u => `<b>${mdEsc(u.title)}</b>: ${mdEsc(u.text)}`)
     + list("Project updates", d.projectUpdates, u => `<b>${mdEsc(u.projectName || "Project")}</b>: ${mdEsc(u.text)}`)
     + list("Tasks added", d.added, task)
     + list("Hours on the timesheet", d.time, t => `${mdEsc(({ DepartmentSupport: "Department support" })[t.what] || t.what)} <b>${mdHours(t.hours)}</b>`);

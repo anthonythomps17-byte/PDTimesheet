@@ -147,14 +147,17 @@
   const LABELS = { ToDo: "To do", InProgress: "In progress", Blocked: "Blocked", Done: "Done", Cancelled: "Cancelled" };
   function setStatus(t, status, reason) {
     if (status === "Blocked" && !reason) oops("Say what's blocking it.");
+    const was = LABELS[t.status] || "With others";
+    if (t.status === status) return saved(t, "No change.", { freedBlocks: [] });
     t.status = status;
     t.blockedReason = status === "Blocked" ? reason : null;
     t.completedAt = status === "Done" ? new Date().toISOString().slice(0, 19) : null;
-    say(t, `Status changed to ${LABELS[status] || status}`);
+    say(t, `Status: ${was} → ${LABELS[status] || status}${reason && status === "Blocked" ? ` (${reason})` : ""}`);
     return saved(t, status === "Done" ? "Marked done." : `Moved to ${LABELS[status] || status}.`, { freedBlocks: [] });
   }
   const FIELDS = ["title", "notes", "projectId", "phaseId", "departmentId", "workType", "dueDate", "startDate", "estHours", "remainingHours", "priority", "assigneeId"];
   function patch(t, b) {
+    if ("dueDate" in b && tasks.includes(t) && (b.dueDate || null) !== t.dueDate) say(t, `Due: ${t.dueDate ? uk(t.dueDate) : "none"} → ${b.dueDate ? uk(b.dueDate) : "none"}`);
     FIELDS.forEach(k => { if (k in b) t[k] = b[k] === "" ? null : b[k]; });
     if (b.projectId) { t.departmentId = null; t.workType = null; }
     else if (b.departmentId) { t.projectId = t.phaseId = t.workType = null; }
@@ -270,6 +273,7 @@
       const t = find(id);
       Object.assign(t, { status: "WithOthers", withUserId: b.withUserId, withName: b.withName, handedOffAt: b.contactedOn || today, chaseEveryDays: b.chaseEveryDays });
       t.nextChaseDate = b.nextChase || workday(add(t.handedOffAt, chaseDays(t)), 1);
+      say(t, `Status: With others (${b.withName || name(b.withUserId)}); next chase ${uk(t.nextChaseDate)}`);
       return saved(t, `Handed off. Next chase ${uk(t.nextChaseDate)}.`);
     }],
     ["POST", "/api/tasks/:id/chase", ([id], b) => {

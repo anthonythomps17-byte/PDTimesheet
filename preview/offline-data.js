@@ -10,10 +10,10 @@
 
 Use only what is in this chat: what the pd_ tools returned, and what was sent to the app through them. Don't call any tools. Leave out changes that failed or that I never confirmed. If something appears more than once, use the latest. Don't guess: leave out anything you don't have. Leave out costs, budgets in pounds and rates.
 
-Reply with one JSON code block and nothing else, in this shape. Every field except the names and titles is optional. Dates are YYYY-MM-DD, and hours are numbers.
+Reply with one JSON code block and nothing else, in this shape. Every field except the names and titles is optional. Dates are YYYY-MM-DD, and hours are numbers. In a task's "updates", put its comments and also each change made to it, such as "Status: To do → Blocked", with the date it happened. If a tool was used to make a change, that is the date of the message in this chat.
 {"asOf":"date of the newest data","me":"my full name",
-"projects":[{"name":"","number":"","manager":"full name","stage":"Concept, Development or Delivery","type":"","status":"","start":"","finish":"","budgetHours":0,"loggedHours":0,"team":[{"person":"full name","hours":0}],"phases":[{"name":"","start":"","finish":""}],"update":{"month":"YYYY-MM","progress":"","planned":"","submitted":true}}],
-"tasks":[{"id":0,"title":"","project":"project name","department":"","workType":"Admin, Training, Reporting or Other","person":"who it's for","givenBy":"","status":"To do, In progress, Blocked, With others or Done","priority":"High, Normal or Low","start":"","due":"","estimate":0,"logged":0,"left":0,"blockedBy":"","with":"","nextChase":"","finishedOn":"","notes":"","meeting":"meeting title","updates":[{"date":"","by":"","text":""}]}],
+"projects":[{"name":"","number":"","manager":"full name","stage":"Concept, Development or Delivery","type":"","status":"","start":"","finish":"","budgetHours":0,"loggedHours":0,"team":[{"person":"full name","hours":0}],"phases":[{"name":"","start":"","finish":""}],"update":{"month":"YYYY-MM","progress":"","planned":"","submitted":true,"date":"when it was written"}}],
+"tasks":[{"id":0,"title":"","project":"project name","department":"","workType":"Admin, Training, Reporting or Other","person":"who it's for","givenBy":"","status":"To do, In progress, Blocked, With others or Done","priority":"High, Normal or Low","start":"","due":"","estimate":0,"logged":0,"left":0,"blockedBy":"","with":"","nextChase":"","finishedOn":"","notes":"","meeting":"meeting title","added":"date it was created","updates":[{"date":"","by":"","text":""}]}],
 "meetings":[{"title":"","date":"","time":"HH:MM","location":"","project":"","people":["full name"],"issued":true,"decisions":[""],"minutes":""}],
 "time":[{"date":"","hours":0,"project":"","department":"","workType":"","notes":""}],
 "plan":[{"date":"","from":"HH:MM","to":"HH:MM","task":"task title"}]}`;
@@ -73,7 +73,7 @@ Reply with one JSON code block and nothing else, in this shape. Every field exce
     d.projects.forEach(p => {
       const id = project(p.name, { manager: person(p.manager), stage: text(p.stage), type: text(p.type), status: text(p.status), start: date(p.start), finish: date(p.finish), budgetHours: num(p.budgetHours), loggedHours: num(p.loggedHours),
         team: list(p.team).filter(t => text(t.person)).map(t => ({ userId: person(t.person), hours: num(t.hours) || 0 })),
-        update: p.update && (text(p.update.progress) || text(p.update.planned)) ? { month: /^\d{4}-\d\d$/.test(p.update.month || "") ? p.update.month : (d.asOf || "").slice(0, 7), progress: text(p.update.progress) || "", planned: text(p.update.planned) || "", submitted: !!p.update.submitted } : null });
+        update: p.update && (text(p.update.progress) || text(p.update.planned)) ? { month: /^\d{4}-\d\d$/.test(p.update.month || "") ? p.update.month : (d.asOf || "").slice(0, 7), progress: text(p.update.progress) || "", planned: text(p.update.planned) || "", submitted: !!p.update.submitted, on: date(p.update.date) } : null });
       if (!id) return;
       projects[id - 1].projectCode = text(p.number) || "";
       list(p.phases).forEach(f => phase(id, f.name, { start: date(f.start), end: date(f.finish) }));
@@ -87,8 +87,8 @@ Reply with one JSON code block and nothing else, in this shape. Every field exce
       return { ...(Number.isInteger(t.id) && t.id > 0 ? { id: t.id } : {}), title: text(t.title), projectId, phaseId: phase(projectId, t.phase), departmentId, workType: projectId || departmentId ? null : workType(t.workType), assigneeId, assignedById: by && by !== assigneeId ? by : null, accepted: by && by !== assigneeId ? true : null,
         source: by && by !== assigneeId ? "Assigned" : "Manual", status, priority: pick(t.priority, { high: "High", low: "Low" }, "Normal"), startDate: date(t.start), dueDate: date(t.due), estHours: num(t.estimate), remainingHours: num(t.left), loggedElsewhere: num(t.logged) || 0,
         blockedReason: status === "Blocked" ? text(t.blockedBy) || "No reason given" : null, withName: text(t.with), nextChaseDate: date(t.nextChase), notes: text(t.notes),
-        completedAt: status === "Done" ? `${date(t.finishedOn) || d.asOf || "2000-01-01"}T12:00:00` : null, createdAt: `${d.asOf || "2000-01-01"}T08:00:00`, updatedAt: `${d.asOf || "2000-01-01"}T08:00:00`,
-        meetingId: meetings.find(m => same(m.title, t.meeting))?.id || null, said: list(t.updates).filter(u => text(u.text)).map(u => ({ text: text(u.text), createdAt: `${date(u.date) || d.asOf || "2000-01-01"}T12:00:00`, userName: text(u.by) || "" })) };
+        completedAt: status === "Done" ? `${date(t.finishedOn) || d.asOf || "2000-01-01"}T12:00:00` : null, createdAt: `${date(t.added) || d.asOf || "2000-01-01"}T08:00:00`, addedUnknown: !date(t.added), updatedAt: `${d.asOf || "2000-01-01"}T08:00:00`,
+        meetingId: meetings.find(m => same(m.title, t.meeting))?.id || null, said: list(t.updates).filter(u => text(u.text)).map(u => ({ text: text(u.text), createdAt: `${date(u.date) || d.asOf || "2000-01-01"}T12:00:00`, userName: people[(person(u.by) || 1) - 1].fullName })) };
     });
     const entries = d.time.filter(e => date(e.date) && num(e.hours)).map(e => { const projectId = project(e.project), departmentId = projectId ? null : department(e.department);
       return { entryDate: date(e.date), hours: num(e.hours), notes: text(e.notes) || "", projectId, departmentId, taskId: null, workType: projectId ? "Project" : departmentId ? "DepartmentSupport" : workType(e.workType) || "Other" }; });
