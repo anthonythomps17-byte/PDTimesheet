@@ -1,18 +1,48 @@
+/* Colours, shadows and fonts, shared with the HS App's look. Everything else refers to these.
+   --blue is the app's main colour (now the HS teal): the name stays because every page uses it.
+   The HS App's own teal and greys are a little too pale for small text, so the text shades here are darker. */
 :root {
-  --bg: #e8edf3;
+  --bg: #f3f7fb;
   --surface: #ffffff;
-  --surface-soft: #f8fafc;
-  --border: #d7dee8;
-  --text: #0f172a;
-  --muted: #64748b;
-  --blue: #2563eb;
-  --blue-dark: #1d4ed8;
-  --green: #16a34a;
-  --amber: #f59e0b;
-  --red: #dc2626;
-  --purple: #7c3aed;
-  --shadow: 0 18px 42px rgba(15, 23, 42, 0.10);
-  --radius: 22px;
+  --surface-soft: #f7fafd;
+  --surface-3: #edf3f9;
+  --border: #dfe8f1;
+  --border-strong: #c9d7e5;
+  --line: #e8eef6;
+  --text: #1b2b3d;
+  --muted: #5b6e84;
+  --slate: #8fa1b5;
+
+  --brand: #12b5cb;
+  --brand-soft: #e4f7fa;
+  --brand-line: #b5e4eb;
+  --brand-grad: linear-gradient(150deg, #0e8ea2 0%, #0b7e91 55%, #086b7c 100%);
+  --blue: #0a7b8e;
+  --blue-dark: #086575;
+
+  --green: #15916f;
+  --green-soft: #e3f8f3;
+  --green-line: #b4e6d8;
+  --green-dark: #0c6a51;
+  --amber: #f0a51f;
+  --amber-soft: #fff6de;
+  --amber-line: #f7dc95;
+  --amber-dark: #8a5a00;
+  --red: #d63a47;
+  --red-soft: #ffeff0;
+  --red-line: #f8c5c9;
+  --red-dark: #ad2430;
+  --purple: #6b5bc7;
+  --purple-soft: #f3f1fd;
+  --purple-line: #d8d2f5;
+  --purple-dark: #51429f;
+
+  --shadow: 0 1px 2px rgba(27, 43, 61, .04), 0 10px 28px rgba(27, 43, 61, .055);
+  --shadow-hover: 0 3px 8px rgba(27, 43, 61, .07), 0 18px 40px rgba(27, 43, 61, .09);
+  --radius: 18px;
+  --radius-sm: 11px;
+  --mono: ui-monospace, "Cascadia Mono", "SF Mono", Consolas, "Liberation Mono", monospace;
+  --ui: ui-sans-serif, system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
 
 * {
@@ -27,12 +57,10 @@ html {
 body {
   margin: 0;
   min-height: 100vh;
-  background:
-    radial-gradient(circle at top left, rgba(37, 99, 235, 0.12), transparent 34rem),
-    radial-gradient(circle at bottom right, rgba(124, 58, 237, 0.10), transparent 34rem),
-    var(--bg);
+  background: var(--bg);
   color: var(--text);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--ui);
+  font-size: 15px;
 }
 
 button,
@@ -59,16 +87,16 @@ button:disabled {
 .secondary-btn,
 .danger-btn {
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-sm);
   min-height: 38px;
   padding: 8px 16px;
-  font-weight: 800;
+  font-size: 14px;
+  font-weight: 600;
 }
 
 .primary-btn {
   background: var(--blue);
   color: #ffffff;
-  box-shadow: 0 10px 20px rgba(37, 99, 235, 0.22);
 }
 
 .primary-btn:hover {
@@ -76,14 +104,18 @@ button:disabled {
 }
 
 .secondary-btn {
-  background: #eef2f7;
+  background: var(--surface);
   color: var(--text);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
+}
+
+.secondary-btn:hover:not(:disabled) {
+  background: var(--surface-3);
 }
 
 .danger-btn {
-  background: #fee2e2;
-  color: #991b1b;
+  background: var(--red-soft);
+  color: var(--red-dark);
 }
 
 .form-stack {
@@ -96,19 +128,33 @@ button:disabled {
   gap: 6px;
   color: var(--muted);
   font-size: 13px;
-  font-weight: 800;
+  font-weight: 600;
 }
 
 input,
 select,
 textarea {
   width: 100%;
-  border: 1px solid var(--border);
-  border-radius: 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
   background: #ffffff;
   color: var(--text);
   min-height: 38px;
   padding: 8px 11px;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  outline: 3px solid rgba(18, 181, 203, .2);
+  border-color: var(--blue);
+}
+
+button:focus-visible,
+a:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
 }
 
 textarea {
@@ -120,7 +166,7 @@ textarea {
   min-height: 20px;
   margin-top: 12px;
   color: var(--red);
-  font-weight: 800;
+  font-weight: 600;
   font-size: 13px;
 }
 
@@ -148,7 +194,7 @@ textarea {
   background: var(--surface);
   border: 1px solid var(--border);
   box-shadow: var(--shadow);
-  font-weight: 800;
+  font-weight: 600;
   font-size: 14px;
 }
 

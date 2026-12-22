@@ -5,11 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Process Development Department Platform</title>
 
-  <link rel="stylesheet" href="css/base.css?v=20261118" />
-  <link rel="stylesheet" href="css/ui-kit.css?v=20261118b" />
-  <link rel="stylesheet" href="css/layout.css" />
+  <link rel="stylesheet" href="css/base.css?v=20261222" />
+  <link rel="stylesheet" href="css/ui-kit.css?v=20261222" />
+  <link rel="stylesheet" href="css/layout.css?v=20261222" />
   <link rel="stylesheet" href="css/dashboard.css" />
-  <link rel="stylesheet" href="css/timesheet.css" />
+  <link rel="stylesheet" href="css/timesheet.css?v=20261222" />
   <link rel="stylesheet" href="css/holidays.css" />
   <link rel="stylesheet" href="css/costs.css" />
   <link rel="stylesheet" href="css/admin-projects.css" />
@@ -21,7 +21,7 @@
   <link rel="stylesheet" href="vendor/vis-timeline-7.7.3/vis-timeline-graph2d.min.css" />
   <link rel="stylesheet" href="css/team-overview.css?v=20261130c" />
   <link rel="stylesheet" href="css/project-phases.css?v=20261130c" />
-  <link rel="stylesheet" href="css/my-day.css?v=20261118b" />
+  <link rel="stylesheet" href="css/my-day.css?v=20261222" />
   <link rel="stylesheet" href="css/planner.css?v=20261207" />
   <link rel="stylesheet" href="css/meetings.css?v=20261102" />
   <link rel="stylesheet" href="css/actions.css?v=20261118b" />
@@ -86,18 +86,18 @@
       </div>
 
       <nav class="side-nav" aria-label="Main navigation">
-        <button class="nav-btn hidden" data-page="myDay" data-feature="MyTasks">My Work</button>
-        <button class="nav-btn hidden" data-page="meetings" data-feature="Meetings">Meetings</button>
-        <button class="nav-btn hidden" data-page="actions" data-feature="Meetings">Actions</button>
-        <button class="nav-btn active" data-page="dashboard">Dashboard</button>
-        <button class="nav-btn" data-page="me">My Dashboard</button>
-        <button class="nav-btn" data-page="teamOverview">Team Overview</button>
-        <button class="nav-btn" data-page="timesheets">Timesheets</button>
-        <button class="nav-btn" data-page="holidays">Holiday Planner</button>
-        <button class="nav-btn" data-page="costs">Cost Reporting</button>
-        <button class="nav-btn" data-page="projects">Projects</button>
-        <button class="nav-btn" data-page="overtimeAdmin">Overtime Admin</button>
-        <button class="nav-btn" data-page="admin">Admin</button>
+        <button class="nav-btn hidden" data-page="myDay" data-feature="MyTasks"><svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6l1.5 1.5L8 5M4 13l1.5 1.5L8 12M12 6.5h8M12 13.5h8M4 20h16"/></svg>My Work</button>
+        <button class="nav-btn hidden" data-page="meetings" data-feature="Meetings"><svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 5.5a3 3 0 0 1 0 5.5M18 14.5c1.9.9 3 2.9 3 5.5"/></svg>Meetings</button>
+        <button class="nav-btn hidden" data-page="actions" data-feature="Meetings"><svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M8.5 12l2.5 2.5 4.5-5"/></svg>Actions</button>
+        <button class="nav-btn active" data-page="dashboard"><svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v7H4zM13 4h7v4h-7zM13 11h7v9h-7zM4 14h7v6H4z"/></svg>Dashboard</button>
+        <button class="nav-btn" data-page="me"><svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></svg>My Dashboard</button>
+        <button class="nav-btn" data-page="teamOverview"><svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h9M8 12h11M4 18h7"/></svg>Team Overview</button>
+        <button class="nav-btn" data-page="timesheets"><svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M12 7v5l3.5 2"/></svg>Timesheets</button>
+        <button class="nav-btn" data-page="holidays"><svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"/></svg>Holiday Planner</button>
+        <button class="nav-btn" data-page="costs"><svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 7a4 4 0 0 0-7.5 2v7c0 2-1 3-2.5 4h10M6.5 13H14"/></svg>Cost Reporting</button>
+        <button class="nav-btn" data-page="projects"><svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 2.5h10V19H3z"/></svg>Projects</button>
+        <button class="nav-btn" data-page="overtimeAdmin"><svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20a7 7 0 1 0 0-14 7 7 0 0 0 0 14M12 9.5V13l2 1.5M4 5l2.5-2M20 5l-2.5-2"/></svg>Overtime Admin</button>
+        <button class="nav-btn" data-page="admin"><svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M15 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4M4 17h3M11 17h9M9 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4"/></svg>Admin</button>
       </nav>
 
       <div class="sidebar-footer">
@@ -121,10 +121,6 @@
       </header>
 
       <section id="dashboardPage" class="page active-page">
-        <div class="section-head">
-          <h2>Dashboard</h2>
-          <p>V2 shell loaded. Dashboard module will be wired next.</p>
-        </div>
         <div id="dashboardContent" class="placeholder-panel"></div>
       </section>
 
@@ -133,34 +129,18 @@
       </section>
 
       <section id="timesheetsPage" class="page">
-        <div class="section-head">
-          <h2>Timesheets</h2>
-          <p>Timesheet module placeholder. Existing working API logic will be wired here next.</p>
-        </div>
         <div id="timesheetContent" class="placeholder-panel"></div>
       </section>
 
       <section id="holidaysPage" class="page">
-        <div class="section-head">
-          <h2>Holiday Planner</h2>
-          <p>Holiday planner placeholder. Calendar, summary row and group-limit logic will be rebuilt here.</p>
-        </div>
         <div id="holidayContent" class="placeholder-panel"></div>
       </section>
 
       <section id="costsPage" class="page">
-        <div class="section-head">
-          <h2>Cost Reporting</h2>
-          <p>Cost reporting placeholder. Layout will use equal-width filter/form cards and full-width ledger.</p>
-        </div>
         <div id="costContent" class="placeholder-panel"></div>
       </section>
 
       <section id="projectsPage" class="page">
-        <div class="section-head">
-          <h2>Projects</h2>
-          <p>Project dashboard placeholder. Project setup and financial dashboard will live here.</p>
-        </div>
         <div id="projectsContent" class="placeholder-panel"></div>
       </section>
 
@@ -186,22 +166,18 @@
       </section>
 
       <section id="adminPage" class="page">
-        <div class="section-head">
-          <h2>Admin</h2>
-          <p>Admin placeholder. API output, holiday groups and user assignments will live here.</p>
-        </div>
         <div id="adminContent" class="placeholder-panel"></div>
       </section>
     </main>
   </section>
 
-  <script src="js/api.js?v=20261216"></script>
+  <script src="js/api.js?v=20261222"></script>
   <script src="js/ui-kit.js?v=20261118b"></script>
   <script src="js/auth.js?v=20261216"></script>
   <script src="js/navigation.js?v=20261118b"></script>
   <script src="js/features.js?v=20261116"></script>
   <script src="js/dashboard.js"></script>
-  <script src="js/timesheet.js?v=20261028"></script>
+  <script src="js/timesheet.js?v=20261222"></script>
   <script src="js/holidays.js"></script>
   <script src="js/costs.js?v=20261105"></script>
   <script src="js/project-phases.js?v=20261130"></script>

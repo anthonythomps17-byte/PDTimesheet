@@ -6,13 +6,13 @@
   --t-med: 200ms;
   --t-slow: 250ms;
   --ease-out: cubic-bezier(.2, .8, .2, 1);
-  --hover-tint: #f4f4f5;
+  --hover-tint: var(--surface-3);
 }
 
 @keyframes pd-in   { from { opacity: 0; transform: translateY(6px); } }
 @keyframes pd-pop  { from { opacity: 0; transform: scale(.97); } }
 @keyframes pd-shimmer { to { background-position: -200% 0; } }
-@keyframes pd-flash { from { background-color: #dbeafe; } }
+@keyframes pd-flash { from { background-color: var(--brand-soft); } }
 
 /* ── Buttons press ─────────────────────────────────────────── */
 .primary-btn, .secondary-btn, .pd-icon-btn, .pd-pill, .md-status-btn {
@@ -25,10 +25,10 @@
 .toast-out { opacity: 0; transform: translateY(6px); transition: opacity var(--t-med), transform var(--t-med); }
 .toast-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .toast-action {
-  border: 0; background: none; color: var(--blue); font: inherit; font-weight: 800; font-size: 13px;
+  border: 0; background: none; color: var(--blue); font: inherit; font-weight: 600; font-size: 13px;
   padding: 4px 8px; border-radius: 8px; cursor: pointer;
 }
-.toast-action:hover { background: #eff6ff; }
+.toast-action:hover { background: var(--brand-soft); }
 .toast-x {
   border: 0; background: none; color: var(--muted); font-size: 18px; line-height: 1; padding: 2px 6px;
   border-radius: 8px; cursor: pointer;
@@ -39,10 +39,10 @@
 .pd-icon-btn {
   display: inline-grid; place-items: center; width: 28px; height: 28px; min-height: 0; padding: 0;
   border: 0; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer;
-  font-size: 15px; font-weight: 800; line-height: 1;
+  font-size: 15px; font-weight: 600; line-height: 1;
 }
 .pd-icon-btn:hover, .pd-icon-btn[aria-expanded="true"] { background: var(--hover-tint); color: var(--text); }
-.pd-icon-btn.pd-done:hover { color: var(--green); background: #f0fdf4; }
+.pd-icon-btn.pd-done:hover { color: var(--green); background: var(--green-soft); }
 .pd-icon-btn:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
 
 .pd-hover-tools { display: inline-flex; gap: 2px; align-items: center; opacity: 0; transition: opacity var(--t-fast); }
@@ -54,24 +54,24 @@
 .pd-pill {
   display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 2px 10px 2px 8px;
   border: 1px solid transparent; border-radius: 999px; background: var(--hover-tint); color: var(--text);
-  font: inherit; font-size: 12px; font-weight: 800; white-space: nowrap; cursor: pointer;
+  font: inherit; font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer;
 }
-.pd-pill::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #94a3b8; flex-shrink: 0; }
-.pd-pill:hover { border-color: #cbd5e1; }
+.pd-pill::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--slate); flex-shrink: 0; }
+.pd-pill:hover { border-color: var(--border-strong); }
 .pd-pill[disabled] { cursor: default; }
 .pd-pill[disabled]:hover { border-color: transparent; }
-.pd-pill-ToDo       { background: #f1f5f9; color: #334155; }  .pd-pill-ToDo::before       { background: #64748b; }
-.pd-pill-InProgress { background: #eff6ff; color: #1d4ed8; }  .pd-pill-InProgress::before { background: var(--blue); }
-.pd-pill-Blocked    { background: #fffbeb; color: #92400e; }  .pd-pill-Blocked::before    { background: var(--amber); }
-.pd-pill-WithOthers { background: #f5f3ff; color: #5b21b6; }  .pd-pill-WithOthers::before { background: var(--purple); }
-.pd-pill-Done       { background: #f0fdf4; color: #15803d; }  .pd-pill-Done::before       { background: var(--green); }
+.pd-pill-ToDo       { background: var(--surface-soft); color: var(--muted); }  .pd-pill-ToDo::before       { background: var(--muted); }
+.pd-pill-InProgress { background: var(--brand-soft); color: var(--blue-dark); }  .pd-pill-InProgress::before { background: var(--blue); }
+.pd-pill-Blocked    { background: var(--amber-soft); color: var(--amber-dark); }  .pd-pill-Blocked::before    { background: var(--amber); }
+.pd-pill-WithOthers { background: var(--purple-soft); color: var(--purple-dark); }  .pd-pill-WithOthers::before { background: var(--purple); }
+.pd-pill-Done       { background: var(--green-soft); color: var(--green-dark); }  .pd-pill-Done::before       { background: var(--green); }
 .pd-pill-Cancelled  { color: var(--muted); }
 
 /* Anything you can click to change: a light tint on hover, no pencil icons */
 .pd-editable { cursor: pointer; border-radius: 6px; transition: background-color var(--t-fast); }
 .pd-editable:hover { background-color: var(--hover-tint); }
 button.pd-editable { font: inherit; border: 0; background-color: transparent; padding: 1px 4px; margin: 0 -4px; color: inherit; text-align: left; }
-.pd-inline-input { font: inherit; font-weight: 800; font-size: 14px; width: 100%; min-height: 30px; padding: 3px 8px; }
+.pd-inline-input { font: inherit; font-weight: 600; font-size: 14px; width: 100%; min-height: 30px; padding: 3px 8px; }
 .pd-inline-error { color: var(--red); font-size: 12px; font-weight: 700; margin-top: 2px; }
 
 /* ── The ⋯ / right-click menu ──────────────────────────────── */
@@ -86,24 +86,24 @@ button.pd-editable { font: inherit; border: 0; background-color: transparent; pa
   text-align: left; cursor: pointer;
 }
 .pd-menu-item:hover, .pd-menu-item:focus { background: var(--hover-tint); outline: none; }
-.pd-menu-item:disabled { color: #94a3b8; cursor: default; background: none; }
-.pd-menu-check { width: 16px; flex-shrink: 0; text-align: center; color: var(--blue); font-weight: 800; }
+.pd-menu-item:disabled { color: var(--slate); cursor: default; background: none; }
+.pd-menu-check { width: 16px; flex-shrink: 0; text-align: center; color: var(--blue); font-weight: 600; }
 .pd-menu-label { flex: 1; }
 .pd-menu-hint { margin-left: 12px; color: var(--muted); font-size: 11px; font-weight: 700; }
 .pd-menu-danger { color: var(--red); }
-.pd-menu-danger:hover, .pd-menu-danger:focus { background: #fef2f2; }
-.pd-menu-sep { height: 1px; margin: 4px 6px; background: #eef2f7; }
-.pd-menu-head { padding: 6px 10px 2px 28px; font-size: 11px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
-.pd-menu-date { display: grid; gap: 4px; padding: 4px 10px 8px 28px; font-size: 11px; font-weight: 800; color: var(--muted); }
+.pd-menu-danger:hover, .pd-menu-danger:focus { background: var(--red-soft); }
+.pd-menu-sep { height: 1px; margin: 4px 6px; background: var(--line); }
+.pd-menu-head { padding: 6px 10px 2px 28px; font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
+.pd-menu-date { display: grid; gap: 4px; padding: 4px 10px 8px 28px; font-size: 11px; font-weight: 600; color: var(--muted); }
 .pd-menu-date input { min-height: 32px; font-size: 13px; }
 
 /* ── Loading placeholders and highlights ───────────────────── */
 .pd-skel-list { display: grid; gap: 0; padding: 4px 0; }
-.pd-skel-row { display: grid; gap: 8px; padding: 12px 14px; border-bottom: 1px solid #eef2f7; }
+.pd-skel-row { display: grid; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
 .pd-skel-row:last-child { border-bottom: 0; }
 .pd-skel {
   display: block; height: 12px; border-radius: 6px;
-  background: linear-gradient(90deg, #eef2f7 25%, #f8fafc 50%, #eef2f7 75%); background-size: 200% 100%;
+  background: linear-gradient(90deg, var(--line) 25%, var(--surface-soft) 50%, var(--line) 75%); background-size: 200% 100%;
   animation: pd-shimmer 1.2s linear infinite;
 }
 .pd-skel-sm { height: 9px; }
@@ -132,32 +132,32 @@ button.pd-editable { font: inherit; border: 0; background-color: transparent; pa
 .pd-panel-head h3 { margin: 0 0 6px; font-size: 17px; overflow-wrap: anywhere; }
 .pd-panel-titles { flex: 1; min-width: 0; }
 .pd-panel-bar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 0 18px 10px; }
-.pd-panel-body { flex: 1; overflow-y: auto; padding: 12px 18px 20px; background: #f8fbff; border-top: 1px solid var(--border); }
+.pd-panel-body { flex: 1; overflow-y: auto; padding: 12px 18px 20px; background: var(--surface-soft); border-top: 1px solid var(--border); }
 .pd-panel-x {
   border: 0; background: none; font-size: 22px; line-height: 1; color: var(--muted); padding: 4px 8px; border-radius: 8px; cursor: pointer;
 }
 .pd-panel-x:hover { background: var(--hover-tint); color: var(--text); }
-.pd-row-open { box-shadow: inset 3px 0 0 var(--blue); background: #f5f9ff !important; }
+.pd-row-open { box-shadow: inset 3px 0 0 var(--blue); background: var(--brand-soft) !important; }
 
 /* ── Picking several (Phase 2) ─────────────────────────────── */
 .pd-sel { width: 16px; height: 16px; min-height: 0; margin: 0; flex-shrink: 0; cursor: pointer; accent-color: var(--blue);
   opacity: 0; transition: opacity var(--t-fast); }
 .pd-row-host:hover .pd-sel, .pd-sel:checked, .pd-sel:focus-visible, body.pd-selecting .pd-sel { opacity: 1; }
 @media (hover: none) { .pd-sel { opacity: 1; } }
-.pd-selected { background: #eff6ff !important; }
+.pd-selected { background: var(--brand-soft) !important; }
 .pd-selbar {
   position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 9550;
   display: flex; gap: 2px; align-items: center; padding: 6px 6px 6px 14px; max-width: calc(100vw - 24px); overflow-x: auto;
-  background: #0f172a; color: #fff; border-radius: 14px; box-shadow: 0 16px 40px rgba(15, 23, 42, .3);
+  background: var(--text); color: #fff; border-radius: 14px; box-shadow: 0 16px 40px rgba(15, 23, 42, .3);
   animation: pd-in var(--t-med) var(--ease-out);
 }
-.pd-selbar-count { font-size: 13px; font-weight: 800; margin-right: 8px; white-space: nowrap; }
+.pd-selbar-count { font-size: 13px; font-weight: 600; margin-right: 8px; white-space: nowrap; }
 .pd-selbar-btn {
-  border: 0; background: none; color: #e2e8f0; font: inherit; font-size: 13px; font-weight: 700; white-space: nowrap;
+  border: 0; background: none; color: var(--line); font: inherit; font-size: 13px; font-weight: 700; white-space: nowrap;
   padding: 7px 10px; border-radius: 9px; cursor: pointer; transition: background-color var(--t-fast);
 }
 .pd-selbar-btn:hover, .pd-selbar-btn[aria-expanded="true"] { background: rgba(255, 255, 255, .12); color: #fff; }
-.pd-selbar-danger { color: #fca5a5; }
+.pd-selbar-danger { color: var(--red-line); }
 .pd-selbar-x { margin-left: 4px; font-size: 14px; }
 .toast-host { transition: bottom var(--t-med); }
 body.pd-selecting .toast-host { bottom: 76px; }

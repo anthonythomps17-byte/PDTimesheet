@@ -1,4 +1,7 @@
-const API_BASE = "http://192.168.3.240:5088";
+// A copy opened from this PC (localhost) uses the API on this PC, so a test copy never reaches the live
+// server. Set window.PD_API_BASE before this script to use another address.
+const API_BASE = window.PD_API_BASE ||
+  (["localhost", "127.0.0.1"].includes(location.hostname) ? "http://localhost:5088" : "http://192.168.3.240:5088");
 
 const apiState = {
   token:

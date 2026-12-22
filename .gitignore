@@ -93,3 +93,6 @@ yarn-error.log*
 # Misc backups
 # ---------------------------------------------------------------------------
 *.bak
+
+# The offline preview, built by preview/build.py
+preview/pd-preview.html

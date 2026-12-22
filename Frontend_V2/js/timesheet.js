@@ -50,6 +50,11 @@ function tsMonday(date = new Date()) {
   return d.toISOString().slice(0, 10);
 }
 
+function tsToday() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
 function tsUkDate(value) {
   const d = tsDateOnly(value);
   const p = d.split("-");
@@ -339,18 +344,7 @@ function tsEntryRow(entry = {}, dateText) {
   `;
 }
 
-// Distinct subtle background per day of week (0=Sun,1=Mon...6=Sat)
-const DAY_COLOURS = [
-  "#fdf4ff",  // Sunday   — faint purple
-  "#eff6ff",  // Monday   — faint blue
-  "#f0fdf4",  // Tuesday  — faint green
-  "#fff7ed",  // Wednesday — faint orange
-  "#f0f9ff",  // Thursday — faint cyan
-  "#faf5ff",  // Friday   — faint violet
-  "#fef9c3"   // Saturday — faint yellow
-];
-
-function tsDayBlock(dateText, entries, toneIndex) {
+function tsDayBlock(dateText, entries) {
   const date = new Date(`${dateText}T12:00:00`);
   const day = dayNames[date.getDay()];
   const bank = tsIsBankHoliday(dateText);
@@ -370,10 +364,10 @@ function tsDayBlock(dateText, entries, toneIndex) {
   ].join("");
 
   return `
-    <tbody class="${locked ? "locked-day" : ""} ${nonWorking ? "non-working-day" : ""} day-tone-${toneIndex}" data-day-block="${dateText}">
+    <tbody class="${locked ? "locked-day" : ""} ${nonWorking ? "non-working-day" : ""} ${dateText === tsToday() ? "is-today" : ""}" data-day-block="${dateText}">
       <tr class="day-header-row">
         <td colspan="6">
-          <div class="day-header-strip" style="background:${DAY_COLOURS[new Date(dateText + 'T12:00:00').getDay()]};">
+          <div class="day-header-strip">
             <div class="day-label">
               <strong>${day}</strong>
               <span>${tsUkDate(dateText)}</span>
@@ -397,16 +391,19 @@ function tsDayBlock(dateText, entries, toneIndex) {
 
 function tsRenderTable() {
   const entries = tsPick(timesheetState.timesheet || {}, "entries", "Entries") || [];
-  document.getElementById("timesheetTableBody").innerHTML = tsVisibleDates().map((dateText, index) => {
+  // Each day is its own <tbody>, straight under the table (inside another one the browser drops it, and its classes)
+  const table = document.getElementById("timesheetTable");
+  table.querySelectorAll("tbody").forEach(b => b.remove());
+  table.insertAdjacentHTML("beforeend", tsVisibleDates().map(dateText => {
     const dayEntries = entries.filter(e => tsDateOnly(tsPick(e, "entryDate", "EntryDate")) === dateText);
-    return tsDayBlock(dateText, dayEntries, index % 7);
-  }).join("");
+    return tsDayBlock(dateText, dayEntries);
+  }).join(""));
   tsUpdateSummary();
 }
 
 function tsBindTableEventsOnce() {
   if (timesheetState.tableBound) return;
-  const tableBody = document.getElementById("timesheetTableBody");
+  const tableBody = document.getElementById("timesheetTable");
   if (!tableBody) return;
 
   timesheetState.tableBound = true;
@@ -639,7 +636,7 @@ function tsRenderShell() {
 
   host.innerHTML = `
     <div class="timesheet-shell">
-      <div id="tsNotifications" style="display:none;"></div>
+      <div id="tsNotifications" class="ts-notifs" style="display:none;"></div>
       <section class="timesheet-control-card">
         <div class="timesheet-control-grid login-only">
           <label>User<div class="login-user-chip">${tsCurrentUserName()}</div></label>
@@ -656,29 +653,31 @@ function tsRenderShell() {
         </div>
       </section>
 
-      <section class="timesheet-summary-grid">
-        <article class="timesheet-summary-card"><span>Allocated</span><strong id="tsAllocatedValue">0.00h</strong><small>Bank holidays and booked leave deducted by API.</small></article>
-        <article class="timesheet-summary-card"><span>Worked</span><strong id="tsWorkedValue">0.00h</strong><small>Total visible entries.</small></article>
-        <article class="timesheet-summary-card"><span>Project</span><strong id="tsProjectValue">0.00h</strong><small>Project work only.</small></article>
-        <article class="timesheet-summary-card"><span>Support</span><strong id="tsSupportValue">0.00h</strong><small>Department support only.</small></article>
-        <article class="timesheet-summary-card"><span>Training</span><strong id="tsTrainingValue">0.00h</strong><small>Training only.</small></article>
-        <article class="timesheet-summary-card"><span>Other</span><strong id="tsOtherValue">0.00h</strong><small>Other work only.</small></article>
-        <article class="timesheet-summary-card extra"><span>Extra hours balance</span><strong id="tsExtraBalanceValue">0.00h</strong><small>From ledger after save.</small></article>
+      <section class="timesheet-summary-grid" aria-label="This week">
+        <article class="timesheet-summary-card"><span>Allocated</span><strong id="tsAllocatedValue">0.00h</strong><small>After bank holidays and booked leave</small></article>
+        <article class="timesheet-summary-card"><span>Worked</span><strong id="tsWorkedValue">0.00h</strong><small>All entries below</small></article>
+        <article class="timesheet-summary-card"><span>Worked vs allocated</span><strong id="tsBalanceValue">0.00h</strong><small>A guide: extra hours are worked out per day</small></article>
+        <article class="timesheet-summary-card"><span>Extra hours balance</span><strong id="tsExtraBalanceValue">0.00h</strong><small>Updates when you save</small></article>
         <article class="timesheet-summary-card open" id="tsStatusCard"><span>Status</span><strong id="tsStatusValue">Open</strong><small id="tsStatusDetail">Editable</small></article>
-        <article class="timesheet-summary-card"><span>Worked vs allocated</span><strong id="tsBalanceValue">0.00h</strong><small>This is a guide; extra hours are calculated per day by API.</small></article>
       </section>
+      <p class="ts-split"><b>Hours by type</b>
+        <span>Project<strong id="tsProjectValue">0.00h</strong></span>
+        <span>Support<strong id="tsSupportValue">0.00h</strong></span>
+        <span>Training<strong id="tsTrainingValue">0.00h</strong></span>
+        <span>Admin<strong id="tsAdminValue">0.00h</strong></span>
+        <span>Reporting<strong id="tsReportingValue">0.00h</strong></span>
+        <span>Other<strong id="tsOtherValue">0.00h</strong></span></p>
 
       <section class="timesheet-entry-card">
         <div class="timesheet-entry-header">
           <div>
-            <h3>Daily Entries</h3>
-            <p>Each day now shows a live total. Different day colours help separate Monday, Tuesday, Wednesday, etc.</p>
+            <h3>Daily entries</h3>
+            <p>Totals update as you type. Nothing is kept until you save.</p>
           </div>
         </div>
         <div class="timesheet-table-wrap">
-          <table class="timesheet-table">
+          <table class="timesheet-table" id="timesheetTable">
             <thead><tr><th>Work type</th><th>Project</th><th>Department</th><th>Hours</th><th>Notes</th><th>Action</th></tr></thead>
-            <tbody id="timesheetTableBody"></tbody>
           </table>
         </div>
         <div class="timesheet-actions">
@@ -751,14 +750,7 @@ async function tsLoadNotifications() {
     host.style.display = "";
     host.innerHTML = notifications.map(n => {
       const isError = n.level === "error";
-      const col = isError ? "#c0392b" : "#e67e22";
-      const bg  = isError ? "#fef2f2" : "#fffbeb";
-      const bd  = isError ? "#fecaca" : "#fde68a";
-      const icon= isError ? "⚠" : "🔔";
-      return `<div style="background:${bg};border:1px solid ${bd};border-left:4px solid ${col};border-radius:12px;padding:10px 14px;margin-bottom:8px;display:flex;align-items:center;gap:10px;">
-        <span style="font-size:16px;">${icon}</span>
-        <span style="font-size:13px;font-weight:700;color:${col};">${n.message}</span>
-      </div>`;
+      return `<div class="notif-item ${isError ? "notif-error" : "notif-warning"}"><span class="notif-icon">${isError ? "⚠" : "🔔"}</span><span class="notif-text">${n.message}</span></div>`;
     }).join("");
   } catch {}
 }
