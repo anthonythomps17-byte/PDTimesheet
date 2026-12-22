@@ -15,11 +15,11 @@ const WC_KINDS = [["daily", "Daily round-up (suggests updates)"], ["weekly", "We
 const WC_TICKS = [["diary", "Diary notes"], ["timesheets", "Timesheet hours", "timesheets"], ["notes", "Timesheet notes", "timesheets"], ["detail", "Project hours, phases and decisions", "projects"],
   ["costs", "Costs", "costs", true], ["team", "Team workload", "team", true]];
 // Ticked to begin with, for each kind
-const WC_START = { daily: ["diary"], project: ["detail"], ask: ["timesheets", "detail"] };
+const WC_START = { daily: ["diary", "team"], weekly: ["team"], monthly: ["team"], one: ["team"], project: ["detail", "team"], ask: ["timesheets", "detail", "team"] };
 
 // Ready-made questions: [button, question, what it needs ticked]
 const WC_QUESTIONS = [
-  ["What will overrun?", "Which projects are likely to finish late or go over their hours, and why? Put the most urgent first and suggest one action for each.", ["detail"]],
+  ["What will overrun?", "Which projects are likely to finish late or go over their hours, and why? Put the most urgent first and suggest one action for each. Include anyone who is overbooked.", ["detail", "team"]],
   ["Where did my time go?", "Where did my time go in this period, how does it compare with the period before, and what stands out?", ["timesheets", "notes"]],
   ["What are we spending?", "Which projects are close to or over their cost budget, what was spent in this period and with whom, and what should I look into?", ["detail", "costs"], true],
   ["Who has room?", "Who is overloaded and who has room over the coming weeks? Suggest what could move, and say what you would need to know first.", ["team", "detail"], true]];
@@ -90,6 +90,12 @@ const WC_READ = {
   team: "Team workload is planned hours against the hours each person has. Do not guess why someone has fewer hours, and do not judge anyone's performance."
 };
 
+// The app finds these itself (wcFound), so they don't depend on Copilot spotting them in the figures
+const WC_FOUND = "Risks worked out by the app";
+const wcFoundRule = kind => kind === "daily"
+  ? `For each line under "${WC_FOUND}" that isn't already under "Open risks", suggest a "new risk" with exactly that title and rating, and the figures as its note. This applies even if nothing else has changed.`
+  : `Treat every line under "${WC_FOUND}" as a real risk, as well as those under "Open risks". ${["weekly", "monthly"].includes(kind) ? "Put each one in Top risks, by its rating" : "Mention each one that bears on this, with its figures"}, and don't leave one out for being missing from "Open risks".`;
+
 // ── Dates and names ──────────────────────────────────────────────────────────
 
 // Weekly: the seven days to the latest Thursday (today, on a Thursday). Monthly: this month, or last month up to the 10th.
@@ -150,12 +156,34 @@ const wcHrs = h => `${Number(h || 0).toLocaleString("en-GB", { maximumFractionDi
 const wcGbp = n => `${n < 0 ? "-" : ""}\u00a3${Math.abs(n).toLocaleString("en-GB", { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 })}`;
 const wcSpend = s => `${wcGbp(s.total)}${s.lines ? ` (CAPEX ${wcGbp(s.capex)}, OPEX ${wcGbp(s.opex)}; ${s.lines} ${s.lines === 1 ? "line" : "lines"})` : ""}`;
 
+// People with more planned than they have hours for, and projects over their hours or cost budget, from what's ticked.
+// Over budget already is Red, as on the Projects page; overbooked, or heading over, is Amber.
+function wcFound(f, on, code) {
+  const more = f.more || {}, red = [], amber = [];
+  if (on.has("team")) (more.team || []).map(t => {
+    const over = t.weeks.filter(w => w.over), short = w => w.planned - w.available;
+    return { t, over, most: over.reduce((a, w) => !a || short(w) > short(a) ? w : a, null), total: over.reduce((n, w) => n + short(w), 0) };
+  }).filter(x => x.over.length).sort((a, b) => b.total - a.total).forEach(({ t, over, most, total }) =>
+    amber.push(`- ${code(t.person)} is overbooked [Amber]: ${over.length} of the next ${t.weeks.length} weeks, ${wcHrs(total)} too much in all. Weeks starting ${over.map(w => w.week).join(", ")}. Worst is ${most.week}: ${wcHrs(most.planned)} planned, ${wcHrs(most.available)} available`));
+  f.projects.forEach(p => {
+    const d = on.has("detail") && more.projects?.find(x => x.projectId === p.projectId), c = on.has("costs") && more.costs?.projects.find(x => x.projectId === p.projectId);
+    if (d && d.budgetHours > 0 && d.forecastHours > d.budgetHours) {
+      const now = d.bookedHours > d.budgetHours;
+      (now ? red : amber).push(`- ${p.name} is ${now ? "over" : "heading over"} its hours budget [${now ? "Red" : "Amber"}]: ${wcHrs(d.bookedHours)} booked, forecast ${wcHrs(d.forecastHours)}, budget ${wcHrs(d.budgetHours)}`);
+    }
+    if (c && c.budget > 0 && c.spent > c.budget) red.push(`- ${p.name} is over its cost budget [Red]: ${wcGbp(c.spent)} spent, budget ${wcGbp(c.budget)}`);
+  });
+  return [...red, ...amber];
+}
+
 // on: what's ticked. The rest is what the user typed or picked.
 function wcPack(kind, f, { on, subject, question, audience, length, extra }) {
   const more = f.more || {}, diary = on.has("diary");
   const code = n => wcState.codes.get(n) || n || "?";
   const one = s => String(s ?? "").trim().replace(/\s*\n\s*/g, " / ");
-  const reading = Object.keys(WC_READ).filter(k => on.has(k)).map(k => `- ${WC_READ[k]}`);
+  const found = wcFound(f, on, code), got = { team: more.team, costs: more.costs };
+  const reading = Object.keys(WC_READ).filter(k => on.has(k) && (!(k in got) || got[k])).map(k => `- ${WC_READ[k]}`);
+  if (found.length) reading.unshift(`- ${wcFoundRule(kind)}`);
   const wants = kind === "daily" ? [] : [audience && `- Write it for ${audience}.`, length && `- ${length}`].filter(Boolean);
   const also = [...reading, ...wants, ...(extra ? [`- ${one(extra)}`] : [])];
   const out = [WC_ASK[kind], ...(kind === "ask" ? ["", `Question: ${one(question) || "(type your question above)"}`] : []), ...(also.length ? ["", "Also:", ...also] : []), "", "--- FACTS ---",
@@ -163,6 +191,8 @@ function wcPack(kind, f, { on, subject, question, audience, length, extra }) {
   if (kind === "one") out.push(`Person: ${code(f.person)}`);
   if (kind === "project") out.push(`Project: ${subject}`);
   const section = (title, lines) => { if (lines.length) out.push("", `## ${title}`, ...lines); };
+
+  section(WC_FOUND, found);
 
   const statuses = { InProgress: "in progress", Blocked: "blocked", WithOthers: "with others" };
   const task = t => `- ${one(t.title)} [${[code(t.person || f.me), t.projectName, t.status !== "Done" && t.priority !== "Normal" ? `${t.priority.toLowerCase()} priority` : null, statuses[t.status],
