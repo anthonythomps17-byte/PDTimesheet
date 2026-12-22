@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 // The extra facts for Copilot, each only when it's ticked (/api/my-work/facts?include=...):
 //   timesheets  hours by what they were spent on, this period and the one before, and the entries' notes
 //   projects    hours against budget, forecast, phases and what issued meetings decided
+//               (not a manager: your own hours on the project, and decisions from meetings you were in)
 //   costs       budget, spend to date and spend this period, from the cost ledger. Managers only
 //   team        each person's booked hours and their next weeks' planned work against their hours. Managers only
 // Hourly rates, pay and the reasons for leave are never included.
@@ -62,15 +63,18 @@ public static class CopilotFacts
         if (sections.Contains(CopilotRules.Projects))
         {
             var booked = await db.TimesheetEntries.AsNoTracking().Where(e => e.ProjectId != null && ids.Contains(e.ProjectId.Value))
-                .Select(e => new { ProjectId = e.ProjectId!.Value, e.TaskId, e.Hours }).ToListAsync();
+                .Join(db.TimesheetWeeks.AsNoTracking().Where(w => manager || w.UserId == who), e => e.TimesheetWeekId, w => w.TimesheetWeekId,
+                    (e, w) => new { ProjectId = e.ProjectId!.Value, e.TaskId, e.Hours }).ToListAsync();
+            var given = manager ? [] : (await db.ProjectAllocations.AsNoTracking().Where(a => a.UserId == who && ids.Contains(a.ProjectId)).ToListAsync())
+                .GroupBy(a => a.ProjectId).ToDictionary(g => g.Key, g => g.Sum(a => a.AllocatedHours));
             var byTask = booked.Where(e => e.TaskId != null).GroupBy(e => e.TaskId!.Value).ToDictionary(g => g.Key, g => g.Sum(e => e.Hours));
             // Hours left on open tasks, as on the Projects page
-            var left = (await db.Tasks.AsNoTracking().Where(t => t.ProjectId != null && ids.Contains(t.ProjectId.Value) && !t.IsDraft && t.Status != TaskCodes.Done && t.Status != TaskCodes.Cancelled)
+            var left = (await db.Tasks.AsNoTracking().Where(t => (manager || t.AssigneeId == who) && t.ProjectId != null && ids.Contains(t.ProjectId.Value) && !t.IsDraft && t.Status != TaskCodes.Done && t.Status != TaskCodes.Cancelled)
                     .Select(t => new { t.Id, ProjectId = t.ProjectId!.Value, t.EstHours, t.RemainingHours }).ToListAsync())
                 .GroupBy(t => t.ProjectId).ToDictionary(g => g.Key, g => g.Sum(t => t.RemainingHours ?? EstimateRules.DefaultRemaining(t.EstHours, byTask.GetValueOrDefault(t.Id)) ?? 0));
             var phases = await db.ProjectPhases.AsNoTracking().Where(p => ids.Contains(p.ProjectId)).ToListAsync();
             var decisions = !meetingsOn ? [] : await db.Meetings.AsNoTracking()
-                .Where(m => m.ProjectId != null && ids.Contains(m.ProjectId.Value) && m.IssuedAt != null && m.MeetingDate >= start && m.MeetingDate < end)
+                .Where(m => m.ProjectId != null && ids.Contains(m.ProjectId.Value) && m.IssuedAt != null && (manager || m.CreatedById == who || db.MeetingAttendees.Any(a => a.MeetingId == m.Id && a.UserId == who)) && m.MeetingDate >= start && m.MeetingDate < end)
                 .Join(db.MeetingDecisions, m => m.Id, d => d.MeetingId, (m, d) => new { ProjectId = m.ProjectId!.Value, m.MeetingDate, d.SortOrder, d.Text }).ToListAsync();
             detail = projects.Select(p =>
             {
@@ -78,7 +82,7 @@ public static class CopilotFacts
                 return new
                 {
                     p.ProjectId, start = p.StartDate != null ? Ymd(p.StartDate.Value) : null, target = p.TargetEndDate != null ? Ymd(p.TargetEndDate.Value) : null,
-                    budgetHours = p.BudgetHours, bookedHours = Round(done), hoursLeft = Round(left.GetValueOrDefault(p.ProjectId)), forecastHours = Round(done + left.GetValueOrDefault(p.ProjectId)),
+                    mine = !manager, budgetHours = manager ? p.BudgetHours : given.TryGetValue(p.ProjectId, out var planned) ? planned : null, bookedHours = Round(done), hoursLeft = Round(left.GetValueOrDefault(p.ProjectId)), forecastHours = Round(done + left.GetValueOrDefault(p.ProjectId)),
                     phases = phases.Where(f => f.ProjectId == p.ProjectId).OrderBy(f => f.SortOrder).ThenBy(f => f.StartDate)
                         .Select(f => new { name = f.PhaseName, start = Ymd(f.StartDate), end = Ymd(f.EndDate) }),
                     decisions = decisions.Where(d => d.ProjectId == p.ProjectId).OrderBy(d => d.MeetingDate).ThenBy(d => d.SortOrder).Select(d => new { date = Ymd(d.MeetingDate), d.Text })

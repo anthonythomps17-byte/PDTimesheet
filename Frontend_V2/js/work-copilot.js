@@ -4,7 +4,7 @@
 // it. 2: you paste Copilot's reply back and tick the changes you want; nothing changes until then.
 // 3: a report is laid out so it pastes into an email. Everyone is called by their initials.
 // Timesheets, project detail, costs and team workload are added only when ticked, and costs and team
-// only for managers (the server checks). Hourly rates and pay are never included (CopilotFacts.cs).
+// only for managers (the server checks). Anyone else gets only their own tasks, hours and projects. Hourly rates and pay are never included (CopilotFacts.cs).
 // ============================================================
 
 const wcState = { tab: "out", kind: "daily", codes: new Map(), packKey: "", reply: "", plan: null, report: "" };
@@ -17,12 +17,13 @@ const WC_TICKS = [["diary", "Diary notes"], ["timesheets", "Timesheet hours", "t
 // Ticked to begin with, for each kind
 const WC_START = { daily: ["diary", "team"], weekly: ["team"], monthly: ["team"], one: ["team"], project: ["detail", "team"], ask: ["timesheets", "detail", "team"] };
 
-// Ready-made questions: [button, question, what it needs ticked]
+// Ready-made questions: [button, question, what it needs ticked, true for managers only or false for everyone else]
 const WC_QUESTIONS = [
-  ["What will overrun?", "Which projects are likely to finish late or go over their hours, and why? Put the most urgent first and suggest one action for each. Include anyone who is overbooked.", ["detail", "team"]],
+  ["What will overrun?", "Which projects are likely to finish late or go over their hours, and why? Put the most urgent first and suggest one action for each. Include anyone who is overbooked.", ["detail", "team"], true],
   ["Where did my time go?", "Where did my time go in this period, how does it compare with the period before, and what stands out?", ["timesheets", "notes"]],
   ["What are we spending?", "Which projects are close to or over their cost budget, what was spent in this period and with whom, and what should I look into?", ["detail", "costs"], true],
-  ["Who has room?", "Who is overloaded and who has room over the coming weeks? Suggest what could move, and say what you would need to know first.", ["team", "detail"], true]];
+  ["Who has room?", "Who is overloaded and who has room over the coming weeks? Suggest what could move, and say what you would need to know first.", ["team", "detail"], true],
+  ["Am I on track?", "Am I likely to finish my work late or go over my planned hours, and what should I do first?", ["timesheets", "detail"], false]];
 
 const WC_AUDIENCE = [["", "As it's written"], ["my manager", "My manager"], ["senior managers who don't know the detail", "Senior managers"], ["my team", "My team"], ["people outside the department", "Other departments"], ["me only", "Just me"]];
 const WC_LENGTH = [["", "As it's written"], ["Keep it to five or six lines.", "A few lines"], ["Keep it to one page.", "One page"], ["Go into detail, project by project.", "Detailed"]];
@@ -169,7 +170,7 @@ function wcFound(f, on, code) {
     const d = on.has("detail") && more.projects?.find(x => x.projectId === p.projectId), c = on.has("costs") && more.costs?.projects.find(x => x.projectId === p.projectId);
     if (d && d.budgetHours > 0 && d.forecastHours > d.budgetHours) {
       const now = d.bookedHours > d.budgetHours;
-      (now ? red : amber).push(`- ${p.name} is ${now ? "over" : "heading over"} its hours budget [${now ? "Red" : "Amber"}]: ${wcHrs(d.bookedHours)} booked, forecast ${wcHrs(d.forecastHours)}, budget ${wcHrs(d.budgetHours)}`);
+      (now ? red : amber).push(`- ${d.mine ? `${code(f.me)} is ${now ? "over" : "heading over"} their planned hours on ${p.name}` : `${p.name} is ${now ? "over" : "heading over"} its hours budget`} [${now ? "Red" : "Amber"}]: ${wcHrs(d.bookedHours)} booked, forecast ${wcHrs(d.forecastHours)}, ${d.mine ? "planned" : "budget"} ${wcHrs(d.budgetHours)}`);
     }
     if (c && c.budget > 0 && c.spent > c.budget) red.push(`- ${p.name} is over its cost budget [Red]: ${wcGbp(c.spent)} spent, budget ${wcGbp(c.budget)}`);
   });
@@ -211,7 +212,7 @@ function wcPack(kind, f, { on, subject, question, audience, length, extra }) {
     if (!d) return "";
     const over = d.budgetHours > 0 && d.forecastHours > d.budgetHours ? `, OVER by ${wcHrs(d.forecastHours - d.budgetHours)}` : "";
     return `\n  - Dates: ${d.start || "no start"} to ${d.target || "no finish date"}`
-      + `\n  - Hours: ${wcHrs(d.bookedHours)} booked by everyone, ${d.budgetHours > 0 ? `budget ${wcHrs(d.budgetHours)}` : "no hours budget set"}; ${wcHrs(d.hoursLeft)} left on open tasks; forecast ${wcHrs(d.forecastHours)}${over}`
+      + `\n  - ${d.mine ? "My hours" : "Hours"}: ${wcHrs(d.bookedHours)} booked${d.mine ? "" : " by everyone"}, ${d.budgetHours > 0 ? `${d.mine ? "planned" : "budget"} ${wcHrs(d.budgetHours)}` : d.mine ? "none planned for me" : "no hours budget set"}; ${wcHrs(d.hoursLeft)} left on ${d.mine ? "my " : ""}open tasks; forecast ${wcHrs(d.forecastHours)}${over}`
       + d.phases.map(x => `\n  - Phase ${one(x.name)}: ${x.start || "?"} to ${x.end || "?"}${!x.end || !x.start ? "" : x.end < f.today ? " (end date passed)" : x.start > f.today ? "" : " (now)"}`).join("")
       + d.decisions.map(x => `\n  - Decided ${x.date}: ${one(x.text)}`).join("");
   };
@@ -486,8 +487,16 @@ function wcDownload(name, text, type) {
 
 // ── The window ───────────────────────────────────────────────────────────────
 
-function wcOpen() {
-  const manager = mdIsManager(), me = getCurrentUserId();
+async function wcOpen() {
+  if (wcState.opening) return;
+  const manager = mdIsManager(), me = getCurrentUserId(), today = mdYmd(new Date());
+  let projects = mdState.lookups?.projects || [];
+  if (!manager) {   // only the projects they're on
+    wcState.opening = true;
+    try { projects = (await wcFacts(today, today)).projects; }
+    catch (e) { showToast(e.message, "error"); return; }
+    finally { wcState.opening = false; }
+  }
   const people = (mdState.lookups?.people || []).filter(p => p.userId !== me);
   const m = mdModal(`
     <div id="wcBox" class="wc">
@@ -497,17 +506,17 @@ function wcOpen() {
 
       <div data-wc-pane="out" class="wb-form">
         <div class="wb-two">
-          <label>What do you need?<select data-wc-in="kind">${WC_KINDS.filter(k => k[0] !== "one" || people.length).map(([k, t]) => `<option value="${k}">${t}</option>`).join("")}</select></label>
-          <label data-wc-for="project">Project<select data-wc-in="project">${(mdState.lookups?.projects || []).map(p => `<option value="${p.projectId}">${mdEsc(p.name)}</option>`).join("")}</select></label>
+          <label>What do you need?<select data-wc-in="kind">${WC_KINDS.filter(k => k[0] === "one" ? people.length : k[0] === "project" ? projects.length : true).map(([k, t]) => `<option value="${k}">${t}</option>`).join("")}</select></label>
+          <label data-wc-for="project">Project<select data-wc-in="project">${projects.map(p => `<option value="${p.projectId}">${mdEsc(p.name)}</option>`).join("")}</select></label>
           <label data-wc-for="one">Person<select data-wc-in="person">${manager ? people.map(p => `<option value="${p.userId}">${mdEsc(p.name)}</option>`).join("") : ""}</select></label>
         </div>
         <div data-wc-for="ask" class="wb-form">
           <label>Your question<textarea data-wc-in="question" rows="2" maxlength="600" placeholder="For example: which projects need my attention this month?"></textarea></label>
-          <div class="wc-chips">${WC_QUESTIONS.map((q, i) => q[3] && !manager ? "" : `<button type="button" class="secondary-btn" data-wc-ask="${i}">${q[0]}</button>`).join("")}</div>
+          <div class="wc-chips">${WC_QUESTIONS.map((q, i) => (q[3] ?? manager) !== manager ? "" : `<button type="button" class="secondary-btn" data-wc-ask="${i}">${q[0]}</button>`).join("")}</div>
         </div>
         <div class="wb-two"><label>From<input type="date" data-wc-in="from" required /></label><label>To<input type="date" data-wc-in="to" required /></label></div>
         <label data-wc-for="daily weekly monthly ask">Projects<select data-wc-in="scope"><option value="">Mine</option>${manager ? `<option value="all">Every open project</option>` : ""}<option value="pick">Let me choose…</option></select></label>
-        <div class="wc-ticks wc-picks" data-wc-picks hidden>${(mdState.lookups?.projects || []).map(p => `<label><input type="checkbox" data-wc-project="${p.projectId}" /> ${mdEsc(p.name)}</label>`).join("")}</div>
+        <div class="wc-ticks wc-picks" data-wc-picks hidden>${projects.map(p => `<label><input type="checkbox" data-wc-project="${p.projectId}" /> ${mdEsc(p.name)}</label>`).join("")}</div>
         <fieldset class="wc-ticks"><legend>Include</legend>${WC_TICKS.filter(t => !t[3] || manager).map(([k, label]) => `<label data-wc-tick="${k}"><input type="checkbox" data-wc-in="${k}" /> ${label}</label>`).join("")}</fieldset>
         <div class="wb-two" data-wc-for="weekly monthly project one ask">
           <label>Who it's for<select data-wc-in="audience">${WC_AUDIENCE.map(([v, t]) => `<option value="${mdEsc(v)}">${t}</option>`).join("")}</select></label>
@@ -516,7 +525,7 @@ function wcOpen() {
         <label>Anything else to tell Copilot<input data-wc-in="extra" maxlength="400" placeholder="For example: start with the oven project" /></label>
         <div class="wc-saved"><label>Saved choices<select data-wc-in="preset"></select></label><button type="button" class="secondary-btn" data-wc="preset-save">Save these choices</button><button type="button" class="secondary-btn" data-wc="preset-delete" hidden>Delete</button></div>
         <label>What will be copied. Read it before you share it.<textarea data-wc-in="pack" rows="13" spellcheck="false"></textarea></label>
-        <p class="wb-sub">Costs and team workload are only included if you tick them. Pay and hourly rates never are. People in the app are shown by their initials, but check notes for first names, suppliers and anything sensitive. You can edit the text here.</p>
+        <p class="wb-sub">${manager ? "Costs and team workload are only included if they're ticked." : "Only your own work, hours and projects are included, not other people's."} Pay and hourly rates never are. People in the app are shown by their initials, but check notes for first names, suppliers and anything sensitive. You can edit the text here.</p>
         <div class="md-actions"><button type="button" class="primary-btn" data-wc="copy">Copy for Copilot</button><button type="button" class="secondary-btn" data-wc="save">Save as a text file</button><span class="wb-sub" data-wc-count></span></div>
       </div>
 

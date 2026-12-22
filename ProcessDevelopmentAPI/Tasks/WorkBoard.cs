@@ -317,6 +317,7 @@ public static class WorkBoardEndpoints
         // What the page turns into text for the user to read and copy. The app sends nothing to Copilot itself.
         // personId (managers): that person's tasks, for a 1:1. projectId: one project. projectIds: several ("3,7").
         // scope=all (managers): every open project, not only yours. include: CopilotFacts.
+        // Anyone who isn't a manager or admin gets only what is theirs: their own tasks and hours, on projects they're on.
         board.MapGet("/facts", async (DateTime from, DateTime to, int? personId, int? projectId, string? projectIds, string? scope, string? include,
             ClaimsPrincipal user, AppDbContext db, FeatureService features, IConfiguration config) =>
         {
@@ -335,7 +336,9 @@ public static class WorkBoardEndpoints
 
             var q = db.Tasks.AsNoTracking().Where(t => !t.IsDraft && t.Status != TaskCodes.Cancelled &&
                 (t.Status != TaskCodes.Done || (t.CompletedAt >= fromUtc && t.CompletedAt < toUtc)));
-            q = picked != null ? q.Where(t => t.ProjectId != null && picked.Contains(t.ProjectId.Value))
+            var mine = q.Where(t => t.AssigneeId == me || (t.AssigneeId == null && t.ExternalOwnerName == null && t.CreatedById == me));
+            q = !manager ? (picked != null ? mine.Where(t => t.ProjectId != null && picked.Contains(t.ProjectId.Value)) : mine)
+                : picked != null ? q.Where(t => t.ProjectId != null && picked.Contains(t.ProjectId.Value))
                 : personId != null ? q.Where(t => t.AssigneeId == who)
                 : q.Where(t => t.AssigneeId == me || t.AssignedById == me || (t.CreatedById == me && t.CreatedAt >= fromUtc && t.CreatedAt < toUtc) ||
                                db.TaskComments.Any(c => c.TaskId == t.Id && c.UserId == me && c.CreatedAt >= fromUtc && c.CreatedAt < toUtc));
@@ -351,8 +354,14 @@ public static class WorkBoardEndpoints
                 : everyProject && personId == null ? (await db.Projects.AsNoTracking().OrderBy(p => p.ProjectName).ToListAsync()).Where(TaskOps.IsOpenProject).ToList()
                 : (await MyProjects(db, who)).UnionBy((await db.Projects.AsNoTracking().Where(p => taskProjects.Contains(p.ProjectId)).ToListAsync()).Where(TaskOps.IsOpenProject), p => p.ProjectId)
                     .OrderBy(p => p.ProjectName).ToList();
+            if (!manager && picked != null)   // picking a project doesn't open it to someone who isn't on it
+            {
+                var own = (await MyProjects(db, me)).Select(p => p.ProjectId).Concat(taskProjects).ToHashSet();
+                projects = projects.Where(p => own.Contains(p.ProjectId)).ToList();
+            }
             var shownIds = projects.Select(p => p.ProjectId).ToList();
             var latest = (await db.ProjectUpdates.AsNoTracking().Where(u => shownIds.Contains(u.ProjectId)).ToListAsync())
+                .Where(u => manager || projects.Any(p => p.ProjectId == u.ProjectId && p.ProjectManagerUserId == me))   // written by its lead
                 .GroupBy(u => u.ProjectId).ToDictionary(g => g.Key, g => g.OrderByDescending(u => u.MonthYear).First());
             var hours = (await db.TimesheetEntries.AsNoTracking().Where(e => e.EntryDate >= start && e.EntryDate < end && e.ProjectId != null)
                     .Join(db.TimesheetWeeks.Where(w => w.UserId == who), e => e.TimesheetWeekId, w => w.TimesheetWeekId, (e, w) => new { e.ProjectId, e.Hours }).ToListAsync())
