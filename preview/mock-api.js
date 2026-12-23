@@ -31,8 +31,8 @@
   const me = { userId: 1, username: "sample.user", fullName: real?.people[0].fullName || "Sam Sample", departmentId: 1, workingPatternId: 1, roles: ["Admin", "Manager"] };
   const people = real ? [me, ...real.people.slice(1)] : [me, ...["Alex Example", "Jo Placeholder", "Robin Demo"].map((fullName, i) => ({ userId: i + 2, fullName }))];
   const departments = real?.departments || ["Engineering", "Production", "Quality"].map((departmentName, i) => ({ departmentId: i + 1, departmentName, isActive: true }));
-  const projects = real?.projects || ["Widget line upgrade", "Sample oven trial", "Demo packing cell", "Example dust extraction"]
-    .map((projectName, i) => ({ projectId: i + 1, projectCode: `DEMO-${i + 1}`, projectName, isActive: true }));
+  const projects = real?.projects || ["Widget line upgrade", "Sample oven trial", "Demo packing cell", "Example dust extraction", "Sample label printer"]
+    .map((projectName, i) => ({ projectId: i + 1, projectCode: `DEMO-${i + 1}`, projectName, isActive: true, status: i === 4 ? "Complete" : "Active" }));
   const phases = real?.phases || [[1, 1, "Design"], [2, 1, "Install"], [3, 2, "Trials"], [4, 3, "Specification"]]
     .map(([phaseId, projectId, name]) => ({ phaseId, projectId, name }));
   const bankHolidays = [["2026-12-25", "Christmas Day"], ["2026-12-28", "Boxing Day (substitute)"], ["2027-01-01", "New Year's Day"],
@@ -239,7 +239,7 @@
     ["GET", "/api/tasks/my", myTasks],
     ["GET", "/api/tasks/badge", () => ({ toRespond: myTasks().toRespond })],
     ["GET", "/api/tasks/lookups", () => ({
-      projects: projects.map(p => ({ projectId: p.projectId, name: p.projectName })), phases,
+      projects: projects.filter(p => (p.known || p).status !== "Complete").map(p => ({ projectId: p.projectId, name: p.projectName })), phases,
       departments: departments.map(d => ({ departmentId: d.departmentId, name: d.departmentName })),
       nonProjectWorkTypes: ["Admin", "Training", "Reporting", "Other"], people: people.map(p => ({ userId: p.userId, name: p.fullName, myTasks: true })) })],
     ["GET", "/api/tasks/assigned-by-me", (_, __, q) => {

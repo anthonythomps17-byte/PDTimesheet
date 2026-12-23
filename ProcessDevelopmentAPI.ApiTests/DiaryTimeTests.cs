@@ -108,4 +108,33 @@ public class DiaryTimeTests : IDisposable
         Assert.False(project.GetProperty("canUpdate").GetBoolean());
         Assert.Equal(0, project.GetProperty("updates").GetArrayLength());
     }
+
+    [Fact]
+    public async Task Projects_finished_in_the_month_are_in_its_updates()
+    {
+        DateTime D(int back) => DateTime.Today.AddDays(-back);
+        api.Db(db =>
+        {
+            void Add(int id, string name, int lead, string status = "Complete", DateTime? target = null) =>
+                db.Projects.Add(new Project { ProjectId = id, ProjectName = name, ProjectManagerUserId = lead, IsActive = true, Status = status, TargetEndDate = target });
+            Add(10, "Hours", Worker); Add(11, "Planned finish", Worker, target: D(5)); Add(12, "Task", Manager); Add(13, "Old", Worker, target: D(60));
+            Add(14, "Someone else's", Manager, target: D(5)); Add(15, "Given up", Worker, "Inactive", D(5)); Add(16, "Written", Worker);
+            db.TimesheetWeeks.Add(new TimesheetWeek { TimesheetWeekId = 1, UserId = Colleague, WeekStartDate = Monday(D(5)) });
+            db.TimesheetEntries.Add(new TimesheetEntry { TimesheetWeekId = 1, EntryDate = D(5), WorkType = "Project", ProjectId = 10, Hours = 1 });
+            db.TimesheetEntries.Add(new TimesheetEntry { TimesheetWeekId = 1, EntryDate = D(60), WorkType = "Project", ProjectId = 13, Hours = 1 });
+            db.Tasks.Add(new TaskItem { Title = "Fit guard", ProjectId = 12, AssigneeId = Worker, CreatedById = Manager, Status = TaskCodes.Done, CompletedAt = DateTime.UtcNow.AddDays(-5) });
+            db.ProjectUpdates.Add(new ProjectUpdate { ProjectId = 16, MonthYear = "2026-01", UpdateText = "x", CreatedByUserId = Worker, UpdatedAt = DateTime.UtcNow.AddDays(-5) });
+            return db.SaveChanges();
+        });
+        var url = $"/api/my-work/facts?from={Day(20)}&to={Day(0)}";
+        async Task<string[]> Done(int user, string more) => (await api.Get(user, url + more)).GetProperty("projects").EnumerateArray()
+            .Where(p => p.GetProperty("finished").GetBoolean()).Select(p => p.GetProperty("name").GetString()!).ToArray();
+        var from = $"&finishedFrom={Day(20)}";
+        Assert.Equal(["Hours", "Planned finish", "Task", "Written"], await Done(Worker, from));
+        Assert.Empty(await Done(Worker, ""));
+        Assert.Equal(["Hours"], await Done(Colleague, from));   // booked time to it
+        Assert.Equal(["Hours", "Planned finish", "Someone else's", "Task", "Written"], await Done(Manager, from + "&scope=all"));
+        Assert.Empty(await Done(Manager, from + $"&personId={Worker}"));
+        Assert.Equal(200, (await api.Post(Worker, "/api/projects/updates/save", new { projectId = 10, monthYear = "2026-07", updateText = "Complete." })).Status);
+    }
 }

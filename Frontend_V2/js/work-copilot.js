@@ -84,6 +84,7 @@ Rules:
 - Give one "project update" for each project under "Projects" that has news. Leave the others out.
 - "progress": what was completed or moved on in {MONTH}, finished actions first. If an update is already written, build on it, because yours replaces it.
 - "planned": what is outstanding for {NEXT}: open, overdue and blocked actions, anything planned that did not happen, and next steps my diary mentions. Start anything that is your own idea with "Suggested:".
+- A project marked "now COMPLETE" needs an update too: say it is complete and sum up what was delivered. For "planned", give only handover or snagging the facts mention, or leave it out. Do not add a new action for it.
 - Add a "new action" for outstanding work that has no open action yet, 6 at most.
 - Plain UK English, short sentences, people by the initials given. Use project names exactly as written below.
 
@@ -224,8 +225,8 @@ function wcPack(kind, f, { on, subject, question, audience, length, extra }) {
     + t.updates.map(u => `\n  - Update ${u.date} (${code(u.by)}): ${one(u.text)}`).join("");
   const changed = t => t.doneOn || t.added || t.updates.length;
   const words = f.diary.map(d => `${d.text || ""} ${d.log.join(" ")}`).join(" ").toLowerCase();
-  const news = p => p.hours > 0 || p.update?.changed || f.tasks.some(t => t.projectName === p.name && changed(t)) || (diary && words.includes(p.name.toLowerCase()));
-  const project = p => `- ${p.name} [${[p.lead ? `lead ${code(p.lead)}` : null, `RAG ${wcRag(p, f.risks)}`, p.stage, p.finish ? `finish ${p.finish}${p.finishPassed ? ", PASSED" : ""}` : null].filter(Boolean).join("; ")}]`
+  const news = p => (kind === "progress" && p.finished) || p.hours > 0 || p.update?.changed || f.tasks.some(t => t.projectName === p.name && changed(t)) || (diary && words.includes(p.name.toLowerCase()));
+  const project = p => `- ${p.name} [${[p.lead ? `lead ${code(p.lead)}` : null, p.finished ? "now COMPLETE" : `RAG ${wcRag(p, f.risks)}`, p.stage, p.finish ? `finish ${p.finish}${p.finishPassed ? ", PASSED" : ""}` : null].filter(Boolean).join("; ")}]`
     + (kind === "progress" ? monthly(p) : p.update ? `\n  - ${p.update.month} update${p.update.changed ? " (written or changed in this period)" : ""}: ${one(p.update.progress) || "none"}${p.update.planned ? `\n  - Planned next: ${one(p.update.planned)}` : ""}` : "")
     + (on.has("detail") ? detail(p) : "") + (on.has("costs") ? cost(p) : "");
   // This month's update if there is one, and what the last one said would happen
@@ -304,6 +305,7 @@ function wcReadReply(text) {
 }
 
 const WC_TIME_DAYS = 60;   // how far back a reply can put time
+const WC_FACT_DAYS = 100;
 const wcStr = v => typeof v === "string" && v.trim() ? v.trim() : null;
 const wcSame = (a, b) => String(a || "").trim().replace(/\s+/g, " ").toLowerCase() === String(b || "").trim().replace(/\s+/g, " ").toLowerCase();
 const wcRating = v => ({ R: "Red", A: "Amber", G: "Green" })[String(v || "").trim().charAt(0).toUpperCase()] || null;
@@ -348,7 +350,7 @@ function wcPlan(reply, f, codes) {
       const old = p.updates.find(u => u.month === month), next = { progress: progress || old?.progress || "", planned: planned || old?.planned || "" };
       if (old && next.progress === (old.progress || "") && next.planned === (old.planned || "")) continue;
       out.push({ title: `${p.name}: update for ${wcMonth(month)}`, was: old ? [old.progress, old.planned && `Outstanding: ${old.planned}`].filter(Boolean).join("\n") : "", now,
-        note: [old && "This replaces the update that's there now.", old?.submitted && "It has already been submitted.", p.lead && p.lead !== f.me && `${p.lead} leads this project.`].filter(Boolean).join(" ") || null,
+        note: [p.finished && "This project is complete.", old && "This replaces the update that's there now.", old?.submitted && "It has already been submitted.", p.lead && p.lead !== f.me && `${p.lead} leads this project.`].filter(Boolean).join(" ") || null,
         run: () => post("/api/projects/updates/save", { projectId: p.projectId, monthYear: month, updateText: next.progress, plannedText: next.planned, isSubmitted: !!old?.submitted, userId: getCurrentUserId() }) });
     } else if (type === "time") {
       const date = c.date == null || c.date === "" ? today : c.date, options = wtOptions();
@@ -732,7 +734,7 @@ async function wcBuild() {
   const on = new Set(WC_TICKS.map(t => t[0]).filter(k => wcIn(k)?.checked)), include = [...new Set(WC_TICKS.filter(t => t[2] && on.has(t[0])).map(t => t[2]))];
   const scope = wcIn("scope").value, picks = wcPicked(), choosing = !["project", "one"].includes(kind) && scope === "pick";
   const more = (kind === "project" ? `&projectId=${wcIn("project").value}` : kind === "one" ? `&personId=${wcIn("person").value}` : scope === "all" ? "&scope=all" : choosing ? `&projectIds=${picks.join(",")}` : "")
-    + (include.length ? `&include=${include.join(",")}` : "");
+    + (kind === "progress" && !choosing ? `&finishedFrom=${from}` : "") + (include.length ? `&include=${include.join(",")}` : "");
   if (choosing && !picks.length) {
     wcState.packKey = "";
     box.value = "";
@@ -788,7 +790,10 @@ async function wcCheck() {
   try {
     // A week back, so an update already added in the last few days isn't added twice
     const today = mdYmd(new Date()), days = (Array.isArray(reply.changes) ? reply.changes : []).filter(c => wcIsDate(c?.date) && c.date >= wbShift(today, -WC_TIME_DAYS)).map(c => c.date);
-    const f = await wcFacts([wbShift(today, -7), ...days].sort()[0], today);
+    // Projects finished in the months being reported on (the server looks back 100 days at most)
+    const months = (Array.isArray(reply.changes) ? reply.changes : []).filter(c => c?.type === "project update" && wcIsDate(`${c.month}-01`)).map(c => `${c.month}-01`).sort();
+    const finished = months.length ? `&finishedFrom=${[months[0], wbShift(today, -WC_FACT_DAYS)].sort()[1]}` : "";
+    const f = await wcFacts([wbShift(today, -7), ...days].sort()[0], today, finished + (finished && mdIsManager() ? "&scope=all" : ""));
     wcState.plan = wcPlan(reply, f, wcNames(f));
   } catch (e) { host.innerHTML = `<p class="wc-warn">${mdEsc(e.message)}</p>`; return; }
   wcShowPlan((Array.isArray(reply.questions) ? reply.questions : []).map(wcStr).filter(Boolean));

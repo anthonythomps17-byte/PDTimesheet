@@ -18,8 +18,9 @@ window.previewPages = ({ ymd, day, add, today, monday, workday, back, ahead, sta
     [-14, 10, 320, 238, 48000, 31250, "Delivery", "Capital Investment", 1, "No risk"],
     [-8, 6, 140, 126, 9000, 7840, "Development", "R&D / Innovation", 1, "Potential risk"],
     [-20, -1, 210, 236, 22000, 23910, "Delivery", "Process Improvement", 2, "At risk"],
-    [-2, 22, 180, 24, 15000, 1120, "Concept", "Safety & Compliance", 3, "No risk"]];
-  const shares = real ? real.projects.flatMap(p => (p.known.team || []).map(t => ({ userId: t.userId, projectId: p.projectId, allocatedHours: t.hours, userName: name(t.userId) }))) : [[1, 1, 120], [1, 2, 60], [1, 4, 90], [2, 1, 110], [2, 3, 140], [3, 3, 70], [3, 4, 90], [4, 1, 90], [4, 2, 80]]
+    [-2, 22, 180, 24, 15000, 1120, "Concept", "Safety & Compliance", 3, "No risk"],
+    [-12, -1, 60, 54, 6000, 5480, "Delivery", "Process Improvement", 1, "No risk"]];
+  const shares = real ? real.projects.flatMap(p => (p.known.team || []).map(t => ({ userId: t.userId, projectId: p.projectId, allocatedHours: t.hours, userName: name(t.userId) }))) : [[1, 1, 120], [1, 2, 60], [1, 4, 90], [2, 1, 110], [2, 3, 140], [3, 3, 70], [3, 4, 90], [4, 1, 90], [4, 2, 80], [4, 5, 60]]
     .map(([userId, projectId, allocatedHours]) => ({ userId, projectId, allocatedHours, userName: name(userId) }));
   // ── Hours, everyone's: the timesheets here for you, and made up for the rest ──
   const booked = [];
@@ -52,7 +53,7 @@ window.previewPages = ({ ymd, day, add, today, monday, workday, back, ahead, sta
     const [s, e, budgetHours, actualHours, budgetCost, actualCost, lifecycleStage, projectType, pm, riskLevel] = facts[i];
     const left = sum(tasks.filter(t => t.projectId === p.projectId && isOpen(t)).map(view), t => t.remainingHours);
     const fy = d => { const y = day(d).getFullYear() - (day(d).getMonth() < 3 ? 1 : 0); return `${y}/${String((y + 1) % 100).padStart(2, "0")}`; };
-    return { ...p, projectNumber: p.projectCode, internalOrderNumber: `90000${i + 1}`, startDate: wk(s), targetEndDate: add(wk(e), 4), status: "Active", projectFolderUrl: "",
+    return { ...p, projectNumber: p.projectCode, internalOrderNumber: `90000${i + 1}`, startDate: wk(s), targetEndDate: add(wk(e), 4), status: p.status, projectFolderUrl: "",
       lifecycleStage, projectType, startFY: fy(wk(s)), endFY: fy(wk(e)), projectManagerUserId: pm, projectManagerName: name(pm), budgetHours, actualHours,
       remainingHours: budgetHours - actualHours, taskHoursLeft: left, forecastHours: actualHours + left, hoursPercentUsed: Math.round(actualHours / budgetHours * 100),
       budgetCost, actualCost, linkedCost: actualCost, internalOrderCost: 0, remainingCost: budgetCost - actualCost, costPercentUsed: Math.round(actualCost / budgetCost * 100),
@@ -249,12 +250,16 @@ window.previewPages = ({ ymd, day, add, today, monday, workday, back, ahead, sta
     { id: 3, title: "Only one person trained on the new cell", rating: "Green", projectId: null, note: null, closed: false }];
   const proj = n => projects.find(p => p.projectId === n)?.projectName || null;
   const openRisks = () => risks.filter(r => !r.closed).sort((a, b) => ["Red", "Amber", "Green"].indexOf(a.rating) - ["Red", "Amber", "Green"].indexOf(b.rating)).map(r => ({ ...r, projectName: proj(r.projectId) }));
+  const isDone = p => money[p.projectId - 1].status === "Complete";
+  // Marked Complete, and still going in these dates (WorkBoard.cs, Finished)
+  const finishedIn = (p, from, to) => { const has = d => !!d && d >= from && d <= to; return isDone(p) && (has(finishOf(p.projectId)) || allHours().some(e => e.projectId === p.projectId && has(e.entryDate)) || updatesOf(p).some(u => has(u.on))
+    || tasks.some(t => t.projectId === p.projectId && t.status === "Done" && has((t.completedAt || "").slice(0, 10)))); };
   const finishOf = n => money[n - 1].targetEndDate;
   const coming = days => { const to = add(today, days); return [
     ...meetings.filter(m => m.with.includes(1)).map(m => ({ date: m.meetingDate.slice(0, 10), time: m.meetingDate.slice(11, 16), title: m.title, kind: "Meeting", id: m.id })),
     ...holidays.map(h => ({ date: h.startDate, time: null, title: "Your holiday", kind: "Holiday", id: null })),
     ...bankHolidays.map(b => ({ date: b.holidayDate, time: null, title: b.holidayName, kind: "BankHoliday", id: null })),
-    ...projects.map(p => ({ date: finishOf(p.projectId), time: null, title: `${p.projectName}: planned finish`, kind: "Project", id: p.projectId }))
+    ...projects.filter(p => !isDone(p)).map(p => ({ date: finishOf(p.projectId), time: null, title: `${p.projectName}: planned finish`, kind: "Project", id: p.projectId }))
   ].filter(c => c.date && c.date >= today && c.date <= to).sort((a, b) => a.date.localeCompare(b.date) || (a.time || "").localeCompare(b.time || "")); };
   const mineOrGiven = t => t.assigneeId === 1 || t.assignedById === 1;
   function workBoard() {
@@ -328,9 +333,9 @@ window.previewPages = ({ ymd, day, add, today, monday, workday, back, ahead, sta
     const picked = pid ? [pid] : who ? null : (q.get("projectIds") || "").split(",").map(Number).filter(Boolean), some = picked?.length ? picked : null, include = (q.get("include") || "").split(",");
     const within = at => (at || "").slice(0, 10) >= from && (at || "").slice(0, 10) <= to;
     const list = tasks.filter(t => some ? some.includes(t.projectId) : who ? t.assigneeId === who : mineOrGiven(t) || (comments[t.id] || []).some(c => c.userName === me.fullName && within(c.createdAt))).map(view).filter(t => t.status !== "Cancelled" && (t.status !== "Done" || within(t.completedAt)));
-    const ps = projects.filter(p => some ? some.includes(p.projectId) : who ? list.some(t => t.projectId === p.projectId) || money[p.projectId - 1].projectManagerUserId === who : real || q.get("scope") === "all" || money[p.projectId - 1].projectManagerUserId === 1 || shares.some(s => s.userId === 1 && s.projectId === p.projectId) || list.some(t => t.projectId === p.projectId));
+    const ps = projects.filter(p => !some && isDone(p) ? !!q.get("finishedFrom") && !who && finishedIn(p, q.get("finishedFrom"), to) : some ? some.includes(p.projectId) : who ? list.some(t => t.projectId === p.projectId) || money[p.projectId - 1].projectManagerUserId === who : real || q.get("scope") === "all" || money[p.projectId - 1].projectManagerUserId === 1 || shares.some(s => s.userId === 1 && s.projectId === p.projectId) || list.some(t => t.projectId === p.projectId));
     return { more: more4Copilot(include, { from, to, who: who || 1, pid, ps, some, all: q.get("scope") === "all" && !some && !who, onePerson: !!who }), logged: who ? [] : myTime(from, to), ...(who ? { noNotes: [], noHours: [] } : gaps(from, to)), today, from, to, me: me.fullName, person: name(who || 1), people: people.map(p => p.fullName),
-      projects: ps.map(p => ({ projectId: p.projectId, name: p.projectName, lead: name(money[p.projectId - 1].projectManagerUserId), stage: money[p.projectId - 1].lifecycleStage, status: "Active", finish: finishOf(p.projectId), finishPassed: !!finishOf(p.projectId) && finishOf(p.projectId) < today,
+      projects: ps.map(p => ({ projectId: p.projectId, name: p.projectName, lead: name(money[p.projectId - 1].projectManagerUserId), stage: money[p.projectId - 1].lifecycleStage, status: money[p.projectId - 1].status, finished: isDone(p), finish: finishOf(p.projectId), finishPassed: !isDone(p) && !!finishOf(p.projectId) && finishOf(p.projectId) < today,
         hours: sum(Object.values(weeks).flatMap(w => w.entries).filter(e => !who && e.projectId === p.projectId && within(e.entryDate)), e => e.hours), canUpdate: true, update: saidOn(p) && { ...saidOn(p), changed: !!saidOn(p).on && within(saidOn(p).on) }, updates: updatesOf(p).slice(0, 4) })),
       tasks: list.map(t => ({ id: t.id, title: t.title, person: t.assigneeName, projectName: t.projectName, priority: t.priority, status: t.status, dueDate: t.dueDate, overdue: t.overdue, doneOn: t.status === "Done" ? t.completedAt.slice(0, 10) : null,
         added: !t.addedUnknown && within(t.createdAt), blockedReason: t.blockedReason, with: t.status === "WithOthers" ? t.withName : null, chase: t.nextChaseDate, updates: (comments[t.id] || []).filter(c => news(c) && within(c.createdAt)).map(c => ({ date: c.createdAt.slice(0, 10), by: c.userName, text: c.text })) })),

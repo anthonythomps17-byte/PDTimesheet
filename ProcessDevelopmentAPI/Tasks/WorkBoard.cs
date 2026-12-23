@@ -123,6 +123,27 @@ public static class WorkBoardEndpoints
             .Where(TaskOps.IsOpenProject).OrderBy(p => p.ProjectName).ToList();
     }
 
+    // Projects marked Complete that were still going in these dates. The app doesn't record the day a project was
+    // finished, so this goes by hours booked, tasks finished, an update written or the planned finish falling in them.
+    // everyone: any project (managers), otherwise the ones this person leads, is allocated to or worked on in the dates.
+    static async Task<List<Project>> Finished(AppDbContext db, int me, bool everyone, DateTime start, DateTime end)
+    {
+        DateTime fromUtc = Utc(start), toUtc = Utc(end);
+        var done = await db.Projects.AsNoTracking().Where(p => p.Status == "Complete").ToListAsync();
+        if (done.Count == 0) return [];
+        var ids = done.Select(p => p.ProjectId).ToList();
+        var worked = await db.TimesheetEntries.AsNoTracking().Where(e => e.EntryDate >= start && e.EntryDate < end && e.ProjectId != null && ids.Contains(e.ProjectId.Value))
+            .Join(db.TimesheetWeeks, e => e.TimesheetWeekId, w => w.TimesheetWeekId, (e, w) => new { Id = e.ProjectId!.Value, w.UserId }).Distinct().ToListAsync();
+        var tasks = await db.Tasks.AsNoTracking().Where(t => !t.IsDraft && t.Status == TaskCodes.Done && t.CompletedAt >= fromUtc && t.CompletedAt < toUtc && t.ProjectId != null && ids.Contains(t.ProjectId.Value))
+            .Select(t => new { Id = t.ProjectId!.Value, t.AssigneeId }).Distinct().ToListAsync();
+        var written = await db.ProjectUpdates.AsNoTracking().Where(u => ids.Contains(u.ProjectId) && u.UpdatedAt >= fromUtc && u.UpdatedAt < toUtc).Select(u => u.ProjectId).Distinct().ToListAsync();
+        var live = worked.Select(w => w.Id).Concat(tasks.Select(t => t.Id)).Concat(written).ToHashSet();
+        var mine = everyone ? [] : (await db.ProjectAllocations.AsNoTracking().Where(a => a.UserId == me).Select(a => a.ProjectId).ToListAsync())
+            .Concat(worked.Where(w => w.UserId == me).Select(w => w.Id)).Concat(tasks.Where(t => t.AssigneeId == me).Select(t => t.Id)).ToHashSet();
+        return done.Where(p => (everyone || p.ProjectManagerUserId == me || mine.Contains(p.ProjectId))
+            && (live.Contains(p.ProjectId) || ((p.ForecastEndDate ?? p.TargetEndDate) is { } finish && finish >= start && finish < end))).ToList();
+    }
+
     record Coming(string Date, string? Time, string Title, string Kind, int? Id);
 
     // My meetings, booked holidays and bank holidays, and the finish dates of my projects
@@ -389,13 +410,14 @@ public static class WorkBoardEndpoints
         // What the page turns into text for the user to read and copy. The app sends nothing to Copilot itself.
         // personId (managers): that person's tasks, for a 1:1. projectId: one project. projectIds: several ("3,7").
         // scope=all (managers): every open project, not only yours. include: CopilotFacts.
+        // finishedFrom: also projects marked Complete that were still going between then and "to", for the monthly updates.
         // Anyone who isn't a manager or admin gets only what is theirs: their own tasks and hours, on projects they're on.
-        board.MapGet("/facts", async (DateTime from, DateTime to, int? personId, int? projectId, string? projectIds, string? scope, string? include,
+        board.MapGet("/facts", async (DateTime from, DateTime to, int? personId, int? projectId, string? projectIds, string? scope, string? include, DateTime? finishedFrom,
             ClaimsPrincipal user, AppDbContext db, FeatureService features, IConfiguration config) =>
         {
             var me = FeatureAuth.UserId(user)!.Value;
             var manager = FeatureAuth.IsManagerOrAdmin(user);
-            if (WorkBoardRules.CheckRange(from, to) is { } error) return Bad(error);
+            if ((WorkBoardRules.CheckRange(from, to) ?? (finishedFrom != null ? WorkBoardRules.CheckRange(finishedFrom.Value, to) : null)) is { } error) return Bad(error);
             if (personId != null && personId != me && !manager) return Results.Json(new { success = false, message = "Only managers can prepare a 1:1 brief." }, statusCode: 403);
             var sections = CopilotRules.Sections(include);
             var everyProject = scope == "all";
@@ -431,6 +453,8 @@ public static class WorkBoardEndpoints
                 var own = (await MyProjects(db, me)).Select(p => p.ProjectId).Concat(taskProjects).ToHashSet();
                 projects = projects.Where(p => own.Contains(p.ProjectId)).ToList();
             }
+            if (finishedFrom != null && picked == null && personId == null)
+                projects = projects.UnionBy(await Finished(db, me, everyProject, finishedFrom.Value.Date, end), p => p.ProjectId).OrderBy(p => p.ProjectName).ToList();
             var shownIds = projects.Select(p => p.ProjectId).ToList();
             var updates = (await db.ProjectUpdates.AsNoTracking().Where(u => shownIds.Contains(u.ProjectId)).ToListAsync())
                 .Where(u => manager || projects.Any(p => p.ProjectId == u.ProjectId && p.ProjectManagerUserId == me))   // written by its lead
@@ -469,7 +493,7 @@ public static class WorkBoardEndpoints
                 {
                     p.ProjectId, name = p.ProjectName, lead = Name(p.ProjectManagerUserId), stage = p.LifecycleStage, p.Status,
                     finish = Ymd(p.ForecastEndDate ?? p.TargetEndDate),
-                    finishPassed = IsLate(p, today),
+                    finished = p.Status == "Complete", finishPassed = p.Status != "Complete" && IsLate(p, today),
                     hours = hours.GetValueOrDefault(p.ProjectId),
                     canUpdate = p.ProjectManagerUserId == me || manager,   // as CanEditProject
                     update = latest.TryGetValue(p.ProjectId, out var u) ? new { month = u.MonthYear, progress = u.UpdateText, planned = u.PlannedText, submitted = u.IsSubmitted, changed = InPeriod(u.UpdatedAt) } : null,
@@ -487,7 +511,7 @@ public static class WorkBoardEndpoints
                 }),
                 risks = risks.OrderBy(r => WorkBoardRules.Rank(r.Rating)).Select(r => new { r.Id, r.Title, r.Rating, r.ProjectId, projectName = For(projectNames, r.ProjectId), r.Note }),
                 diary = diary.Select(d => new { date = Ymd(d.EntryDate), d.Text, log = WorkBoardRules.SplitLog(d.Log) }),
-                comingUp = personId != null || picked != null ? [] : await ComingUp(db, me, today, today.AddDays(14), await features.IsEnabledAsync(me, FeatureKeys.Meetings), projects)
+                comingUp = personId != null || picked != null ? [] : await ComingUp(db, me, today, today.AddDays(14), await features.IsEnabledAsync(me, FeatureKeys.Meetings), projects.Where(TaskOps.IsOpenProject).ToList())
             });
         }).RequireFeature(FeatureKeys.Copilot);
     }

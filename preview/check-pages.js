@@ -169,6 +169,24 @@ const checks = {
     const june = after.find(u => u.monthYear === "2026-06");
     assert.deepEqual([june.updateText, june.plannedText, june.isSubmitted], ["Layout done.", "Order the drive.", false]);
   },
+  async "A project finished in the month is in its updates, and nowhere else"(p) {
+    await copilot(p);
+    assert.ok(!(await p.inputValue("[data-wc-in=pack]")).includes("Sample label printer"));
+    const progress = async (from, to) => {
+      await p.selectOption("[data-wc-in=kind]", "progress");
+      await p.evaluate(([a, b]) => { wcIn("from").value = a; wcIn("to").value = b; return wcBuild(); }, [from, to]);
+      return p.inputValue("[data-wc-in=pack]");
+    };
+    assert.match(await progress("2026-07-01", "2026-07-15"), /- Sample label printer \[lead SS; now COMPLETE; [^\]]*\]/);
+    assert.ok(!(await progress("2026-03-01", "2026-03-31")).includes("Sample label printer"));   // before it began
+    await reply(p, { changes: [{ type: "project update", month: "2026-07", name: "Sample label printer", set: { progress: "Printer installed. Project complete." } }] });
+    assert.match(await p.locator("[data-wc-plan]").innerText(), /This project is complete/);
+    await p.locator("[data-wc-pick]").check();
+    await p.click("[data-wc=apply]");
+    await p.locator("#wcBox").waitFor({ state: "detached" });
+    const saved = await p.evaluate(() => apiRequest("/api/projects/5/updates"));
+    assert.equal(saved.find(u => u.monthYear === "2026-07").updateText, "Printer installed. Project complete.");
+  },
   async "Summer dates start on the right day"(p) {
     const r = await p.evaluate(() => ({ first: pdYmd(new Date(2026, 6, 1)), month: dashMonthStart(), monday: tsMonday(), today: meToday() }));
     assert.deepEqual(r, { first: "2026-07-01", month: "2026-07-01", monday: MON, today: "2026-07-15" });
