@@ -5,7 +5,7 @@
 // it. 2: you paste Copilot's reply back and tick the changes you want; nothing changes until then.
 // 3: a report is laid out so it pastes into an email. Everyone is called by their initials.
 // Timesheets, project detail, costs and team workload are added only when ticked, and costs and team
-// only for managers (the server checks). Anyone else gets only their own tasks, hours and projects (and, for the monthly project updates, tasks others finished on projects they lead). Hourly rates and pay are never included (CopilotFacts.cs).
+// only for managers (the server checks). Anyone else gets only their own tasks, hours and projects (and, for the monthly project updates, others' tasks on projects they lead). Hourly rates and pay are never included (CopilotFacts.cs).
 // ============================================================
 
 const wcState = { tab: "out", kind: "daily", codes: new Map(), packKey: "", reply: "", plan: null, report: "" };
@@ -83,7 +83,7 @@ Rules:
 - Lines that start "Note:" are background. The diary is private and other people read these updates: leave out personal remarks and comments about people.
 - Give one "project update" for each project under "Projects" that has news. Leave the others out.
 - "progress": what was completed or moved on in {MONTH}, finished actions first, the team's as well as mine. If an update is already written, build on it, because yours replaces it.
-- "planned": what is outstanding for {NEXT}: open, overdue and blocked actions, anything planned that did not happen, and next steps my diary mentions. Start anything that is your own idea with "Suggested:".
+- "planned": what is outstanding for {NEXT}: open, overdue and blocked actions, the team's as well as mine, anything planned that did not happen, and next steps my diary mentions. Start anything that is your own idea with "Suggested:".
 - A project marked "now COMPLETE" needs an update too: say it is complete and sum up what was delivered. For "planned", give only handover or snagging the facts mention, or leave it out. Do not add a new action for it.
 - Add a "new action" for outstanding work that has no open action yet, 6 at most.
 - Plain UK English, short sentences, people by the initials given. Use project names exactly as written below.
@@ -225,7 +225,7 @@ function wcPack(kind, f, { on, subject, question, audience, length, extra }) {
     + t.updates.map(u => `\n  - Update ${u.date} (${code(u.by)}): ${one(u.text)}`).join("");
   const changed = t => t.doneOn || t.added || t.updates.length;
   const words = f.diary.map(d => `${d.text || ""} ${d.log.join(" ")}`).join(" ").toLowerCase();
-  const news = p => (kind === "progress" && (p.finished || f.teamDone.some(t => t.projectName === p.name))) || p.hours > 0 || p.update?.changed || f.tasks.some(t => t.projectName === p.name && changed(t)) || (diary && words.includes(p.name.toLowerCase()));
+  const news = p => (kind === "progress" && (p.finished || [...f.teamDone, ...f.teamOpen].some(t => t.projectName === p.name))) || p.hours > 0 || p.update?.changed || f.tasks.some(t => t.projectName === p.name && changed(t)) || (diary && words.includes(p.name.toLowerCase()));
   const project = p => `- ${p.name} [${[p.lead ? `lead ${code(p.lead)}` : null, p.finished ? "now COMPLETE" : `RAG ${wcRag(p, f.risks)}`, p.stage, p.finish ? `finish ${p.finish}${p.finishPassed ? ", PASSED" : ""}` : null].filter(Boolean).join("; ")}]`
     + (kind === "progress" ? monthly(p) : p.update ? `\n  - ${p.update.month} update${p.update.changed ? " (written or changed in this period)" : ""}: ${one(p.update.progress) || "none"}${p.update.planned ? `\n  - Planned next: ${one(p.update.planned)}` : ""}` : "")
     + (on.has("detail") ? detail(p) : "") + (on.has("costs") ? cost(p) : "");
@@ -283,6 +283,8 @@ function wcPack(kind, f, { on, subject, question, audience, length, extra }) {
   section("Actions finished", f.tasks.filter(t => t.doneOn).map(task));
   if (kind === "progress") section("Actions finished by others on projects I report on", f.teamDone.map(t => `- ${one(t.title)} [${[t.person && code(t.person), t.projectName, `done ${t.doneOn}`].filter(Boolean).join("; ")}]`));
   const open = f.tasks.filter(t => !t.doneOn);
+  // Written as mine are, without the notes: those aren't sent
+  if (kind === "progress") section("Open actions with others on projects I report on", f.teamOpen.map(t => task({ ...t, person: t.person || "Nobody yet", updates: [] })));
   section("Open actions added or updated", open.filter(changed).map(task));
   const soon = wbShift(f.to, 7);
   section("Other open actions", open.filter(t => !changed(t) && (["one", "project", "ask", "progress"].includes(kind) || t.status !== "ToDo" || (t.dueDate && t.dueDate <= soon))).map(task));
@@ -382,6 +384,8 @@ function wcPlan(reply, f, codes) {
       out.push({ title: `${t.title}: add an update`, now: update, run: () => post(`/api/tasks/${t.id}/comments`, { text: update }) });
     } else if (type === "new action" && name) {
       if (f.tasks.some(t => !t.doneOn && (wcSame(t.title, name) || wcSame(seen(t.title), name)))) { skip(name, "Already an open action"); continue; }
+      const theirs = (f.teamOpen || []).find(t => wcSame(t.title, name) || wcSame(seen(t.title), name));
+      if (theirs) { skip(name, `Already an open action${theirs.person ? ` with ${theirs.person}` : ""}`); continue; }
       const notes = [], person = wcStr(set.person), project = wcStr(set.project);
       const p = project ? match((lookups.projects || []), "name", project) : null;
       if (project && (!p || p === "several")) notes.push(`there's no project called “${project}”`);
@@ -607,7 +611,7 @@ async function wcOpen(start = null) {
         <label>Anything else to tell Copilot<input data-wc-in="extra" maxlength="400" placeholder="For example: start with the oven project" /></label>
         <div class="wc-saved"><label>Saved choices<select data-wc-in="preset"></select></label><button type="button" class="secondary-btn" data-wc="preset-save">Save these choices</button><button type="button" class="secondary-btn" data-wc="preset-delete" hidden>Delete</button></div>
         <label>What will be copied. Read it before you share it.<textarea data-wc-in="pack" rows="13" spellcheck="false"></textarea></label>
-        <p class="wb-sub">${manager ? "Costs and team workload are only included if they're ticked." : "Only your own work, hours and projects are included, not other people's. The one exception: monthly project updates list what others finished on projects you lead."} Pay and hourly rates never are. People in the app are shown by their initials, but check notes for first names, suppliers and anything sensitive. You can edit the text here.</p>
+        <p class="wb-sub">${manager ? "Costs and team workload are only included if they're ticked." : "Only your own work, hours and projects are included, not other people's. The one exception: monthly project updates list other people's tasks on projects you lead."} Pay and hourly rates never are. People in the app are shown by their initials, but check notes for first names, suppliers and anything sensitive. You can edit the text here.</p>
         <div class="md-actions"><button type="button" class="primary-btn" data-wc="copy">Copy for Copilot</button><button type="button" class="secondary-btn" data-wc="save">Save as a text file</button><span class="wb-sub" data-wc-count></span></div>
       </div>
 
@@ -737,7 +741,7 @@ async function wcBuild() {
   const on = new Set(WC_TICKS.map(t => t[0]).filter(k => wcIn(k)?.checked)), include = [...new Set(WC_TICKS.filter(t => t[2] && on.has(t[0])).map(t => t[2]))];
   const scope = wcIn("scope").value, picks = wcPicked(), choosing = !["project", "one"].includes(kind) && scope === "pick";
   const more = (kind === "project" ? `&projectId=${wcIn("project").value}` : kind === "one" ? `&personId=${wcIn("person").value}` : scope === "all" ? "&scope=all" : choosing ? `&projectIds=${picks.join(",")}` : "")
-    + (kind === "progress" ? "&teamDone=true" + (choosing ? "" : `&finishedFrom=${from}`) : "") + (include.length ? `&include=${include.join(",")}` : "");
+    + (kind === "progress" ? "&teamTasks=true" + (choosing ? "" : `&finishedFrom=${from}`) : "") + (include.length ? `&include=${include.join(",")}` : "");
   if (choosing && !picks.length) {
     wcState.packKey = "";
     box.value = "";
@@ -796,7 +800,7 @@ async function wcCheck() {
     const today = mdYmd(new Date()), days = (Array.isArray(reply.changes) ? reply.changes : []).filter(c => wcIsDate(c?.date) && c.date >= wbShift(today, -WC_TIME_DAYS)).map(c => c.date);
     // Projects finished in the months being reported on (the server looks back 100 days at most)
     const months = (Array.isArray(reply.changes) ? reply.changes : []).filter(c => c?.type === "project update" && wcIsDate(`${c.month}-01`)).map(c => `${c.month}-01`).sort();
-    const finished = months.length ? `&finishedFrom=${[months[0], wbShift(today, -WC_FACT_DAYS)].sort()[1]}` : "";
+    const finished = months.length ? `&finishedFrom=${[months[0], wbShift(today, -WC_FACT_DAYS)].sort()[1]}&teamTasks=true` : "";
     const f = await wcFacts([wbShift(today, -7), ...days].sort()[0], today, finished + (finished && mdIsManager() ? "&scope=all" : ""));
     wcState.plan = wcPlan(reply, f, wcNames(f));
   } catch (e) { host.innerHTML = `<p class="wc-warn">${mdEsc(e.message)}</p>`; return; }

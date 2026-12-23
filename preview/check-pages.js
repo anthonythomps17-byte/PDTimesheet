@@ -191,6 +191,22 @@ const checks = {
     await reply(p, { changes: [{ type: "new action", name: "Something" }] });
     assert.equal(await p.locator("[data-wc-submit]").count(), 0);
   },
+  async "The team's tasks are in the monthly updates only"(p) {
+    // Stand in for the server, which decides whose tasks these are (DiaryTimeTests.cs)
+    await p.evaluate(() => { const real = window.apiRequest; window.apiRequest = async (url, ...rest) => { const r = await real(url, ...rest);
+      return url.includes("/my-work/facts") && url.includes("teamTasks=true") ? { ...r, teamOpen: [{ title: "Wire the panel", person: "Jo Placeholder", projectName: "Widget line upgrade", priority: "High", status: "Blocked", dueDate: "2026-07-10", overdue: true }],
+        teamDone: [{ title: "Fit the guard", person: "Jo Placeholder", projectName: "Widget line upgrade", doneOn: "2026-07-09" }] } : r; }; });
+    await copilot(p);
+    assert.ok(!/Wire the panel|Fit the guard/.test(await p.inputValue("[data-wc-in=pack]")));
+    await p.selectOption("[data-wc-in=kind]", "progress");
+    await p.waitForFunction(() => /Wire the panel/.test(document.querySelector("[data-wc-in=pack]").value));
+    const pack = await p.inputValue("[data-wc-in=pack]");
+    assert.match(pack, /- Wire the panel \[JP; Widget line upgrade; high priority; blocked; OVERDUE, due 2026-07-10\]/);
+    assert.match(pack, /- Fit the guard \[JP; Widget line upgrade; done 2026-07-09\]/);
+    await reply(p, { changes: [{ type: "project update", month: "2026-07", name: "Widget line upgrade", set: { progress: "Guard fitted." } }, { type: "new action", name: "wire the panel" }] });
+    assert.match(await p.locator("[data-wc-plan]").innerText(), /Already an open action with Jo Placeholder/);
+    assert.equal(await p.locator("[data-wc-pick]").count(), 1);
+  },
   async "A project finished in the month is in its updates, and nowhere else"(p) {
     await copilot(p);
     assert.ok(!(await p.inputValue("[data-wc-in=pack]")).includes("Sample label printer"));

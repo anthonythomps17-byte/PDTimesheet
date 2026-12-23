@@ -139,7 +139,7 @@ public class DiaryTimeTests : IDisposable
     }
 
     [Fact]
-    public async Task A_lead_sees_what_the_team_finished_on_their_projects_only()
+    public async Task A_lead_sees_the_team_s_tasks_on_their_projects_only()
     {
         api.Db(db =>
         {
@@ -148,16 +148,25 @@ public class DiaryTimeTests : IDisposable
             void Add(string title, int project, string status = TaskCodes.Done, int daysAgo = 2, int person = Colleague, bool draft = false) => db.Tasks.Add(new TaskItem
                 { Title = title, ProjectId = project, AssigneeId = person, CreatedById = person, Status = status, IsDraft = draft, CompletedAt = status == TaskCodes.Done ? DateTime.UtcNow.AddDays(-daysAgo) : null });
             Add("Theirs", 1); Add("Open", 1, TaskCodes.ToDo); Add("Long ago", 1, daysAgo: 40); Add("Draft", 1, draft: true); Add("My own", 1, person: Worker); Add("Another lead's", 3);
+            Add("Cancelled", 1, TaskCodes.Cancelled); Add("Open elsewhere", 3, TaskCodes.ToDo); Add("Open draft", 1, TaskCodes.ToDo, draft: true);
+            db.Tasks.Add(new TaskItem { Title = "Stuck", ProjectId = 1, AssigneeId = Colleague, CreatedById = Colleague, Status = TaskCodes.Blocked, BlockedReason = "PRIVATE", Notes = "PRIVATE" });
             return db.SaveChanges();
         });
         var url = $"/api/my-work/facts?from={Day(10)}&to={Day(0)}";
+        async Task<string[]> Open(int user, string more) => (await api.Get(user, url + more)).GetProperty("teamOpen").EnumerateArray().Select(t => t.GetProperty("title").GetString()!).ToArray();
+        Assert.Equal(["Open", "Stuck"], await Open(Worker, "&teamTasks=true"));
+        Assert.Empty(await Open(Worker, ""));
+        Assert.Empty(await Open(Colleague, "&teamTasks=true"));
+        Assert.Empty(await Open(Manager, $"&teamTasks=true&personId={Worker}"));
+        Assert.Equal(["Open", "Open elsewhere", "Stuck"], (await Open(Manager, "&teamTasks=true&scope=all")).Order());
+        Assert.DoesNotContain("PRIVATE", (await api.Get(Worker, url + "&teamTasks=true")).ToString());
         async Task<string[]> Done(int user, string more) => (await api.Get(user, url + more)).GetProperty("teamDone").EnumerateArray().Select(t => t.GetProperty("title").GetString()!).ToArray();
-        Assert.Equal(["Theirs"], await Done(Worker, "&teamDone=true"));
-        Assert.Equal(["Theirs"], await Done(Worker, "&teamDone=true&projectIds=1,3"));
+        Assert.Equal(["Theirs"], await Done(Worker, "&teamTasks=true"));
+        Assert.Equal(["Theirs"], await Done(Worker, "&teamTasks=true&projectIds=1,3"));
         Assert.Empty(await Done(Worker, ""));
         Assert.DoesNotContain("Theirs", (await api.Get(Worker, url)).ToString());
-        Assert.Empty(await Done(Colleague, "&teamDone=true"));
-        Assert.Equal(["Another lead's", "My own", "Theirs"], (await Done(Manager, "&teamDone=true&scope=all")).Order());
-        Assert.Empty(await Done(Manager, $"&teamDone=true&personId={Worker}"));
+        Assert.Empty(await Done(Colleague, "&teamTasks=true"));
+        Assert.Equal(["Another lead's", "My own", "Theirs"], (await Done(Manager, "&teamTasks=true&scope=all")).Order());
+        Assert.Empty(await Done(Manager, $"&teamTasks=true&personId={Worker}"));
     }
 }
