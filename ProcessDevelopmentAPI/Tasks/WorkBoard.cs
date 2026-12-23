@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
 // ============================================================
@@ -38,6 +39,14 @@ public class WorkRisk
 
 public class DiarySaveRequest  { public string? Text { get; set; } public string[]? Log { get; set; } }   // null = leave as it is
 public class DiaryLogRequest   { public string[]? Lines { get; set; } }
+public class DiaryTimeRequest  // one of ProjectId, DepartmentId or WorkType (Admin, Training, Reporting, Other)
+{
+    public decimal Hours        { get; set; }
+    public int?    ProjectId    { get; set; }
+    public int?    DepartmentId { get; set; }
+    public string? WorkType     { get; set; }
+    public string? Notes        { get; set; }
+}
 public class FocusSaveRequest  { public FocusItem[]? Items { get; set; } }
 public class RiskSaveRequest
 {
@@ -138,6 +147,36 @@ public static class WorkBoardEndpoints
         return list.OrderBy(c => c.Date).ThenBy(c => c.Time ?? "").ThenBy(c => c.Title).ToList();
     }
 
+    record Logged(string Date, string What, int? ProjectId, int? DepartmentId, string WorkType, decimal Hours, string? Notes);
+
+    // My own timesheet lines, from one day up to (not including) another
+    static async Task<List<Logged>> MyTime(AppDbContext db, int me, DateTime from, DateTime end)
+    {
+        var rows = await db.TimesheetEntries.AsNoTracking().Where(e => e.EntryDate >= from && e.EntryDate < end)
+            .Join(db.TimesheetWeeks.Where(w => w.UserId == me), e => e.TimesheetWeekId, w => w.TimesheetWeekId, (e, w) => e)
+            .OrderBy(e => e.EntryDate).ThenBy(e => e.TimesheetEntryId).ToListAsync();
+        var projects = await ProjectNames(db, rows.Select(r => r.ProjectId));
+        var departments = rows.Any(r => r.DepartmentId != null) ? await db.Departments.AsNoTracking().ToDictionaryAsync(d => d.DepartmentId, d => d.DepartmentName) : [];
+        return rows.Select(r => new Logged(Ymd(r.EntryDate),
+            For(projects, r.ProjectId) ?? (r.WorkType != TaskCodes.DepartmentSupport ? r.WorkType
+                : "Department support" + (r.DepartmentId != null && departments.TryGetValue(r.DepartmentId.Value, out var d) ? $": {d}" : "")),
+            r.ProjectId, r.DepartmentId, r.WorkType, r.Hours, r.Notes)).ToList();
+    }
+
+    // My working days before today with nothing in the diary, and with no hours on the timesheet
+    static async Task<(List<string> NoNotes, List<string> NoHours)> Gaps(AppDbContext db, int me, DateTime from, DateTime to)
+    {
+        var last = to.Date < DateTime.Today ? to.Date : DateTime.Today.AddDays(-1);
+        var days = await PlannerOps.WorkingDays(db, me, from, last);
+        if (days.Count == 0) return ([], []);
+        DateTime first = days[0], end = last.AddDays(1);
+        var written = (await db.DiaryEntries.AsNoTracking().Where(d => d.UserId == me && d.EntryDate >= first && d.EntryDate < end && (d.Text != null || d.Log != null))
+            .Select(d => d.EntryDate).ToListAsync()).ToHashSet();
+        var worked = (await db.TimesheetEntries.AsNoTracking().Where(e => e.EntryDate >= first && e.EntryDate < end)
+            .Join(db.TimesheetWeeks.Where(w => w.UserId == me), e => e.TimesheetWeekId, w => w.TimesheetWeekId, (e, w) => e.EntryDate).Distinct().ToListAsync()).Select(d => d.Date).ToHashSet();
+        return (days.Where(d => !written.Contains(d)).Select(d => Ymd(d)).ToList(), days.Where(d => !worked.Contains(d)).Select(d => Ymd(d)).ToList());
+    }
+
     static async Task<DiaryEntry> Entry(AppDbContext db, int me, DateTime date)
     {
         var entry = await db.DiaryEntries.FindAsync(me, date.Date);
@@ -232,6 +271,12 @@ public static class WorkBoardEndpoints
             object Row(TaskItem t) => new { t.Id, t.Title, projectName = For(projects, t.ProjectId), person = t.AssigneeId != null && t.AssigneeId != me ? people.GetValueOrDefault(t.AssigneeId.Value) : null };
             var done = tasks.Where(t => t.Status == TaskCodes.Done && t.CompletedAt >= from && t.CompletedAt < to).ToList();
 
+            var lines = await MyTime(db, me, day, next);
+            var monday = day.AddDays(-(((int)day.DayOfWeek + 6) % 7));
+            var submitted = await db.TimesheetWeeks.AsNoTracking().AnyAsync(w => w.UserId == me && w.WeekStartDate == monday && w.Submitted);
+            var month = new DateTime(day.Year, day.Month, 1);
+            var (noNotes, noHours) = await Gaps(db, me, month, month.AddMonths(1).AddDays(-1));
+
             // The days to pick from: the last 60 with something in them
             DateTime since = today.AddDays(-60), sinceUtc = Utc(since);
             var written = await db.DiaryEntries.AsNoTracking().Where(d => d.UserId == me && d.EntryDate >= since && d.EntryDate <= today && (d.Text != null || d.Log != null))
@@ -248,6 +293,7 @@ public static class WorkBoardEndpoints
                 projectUpdates = updates.Select(u => new { projectName = For(projects, u.ProjectId), text = u.UpdateText }),
                 added = tasks.Where(t => t.CreatedAt >= from && t.CreatedAt < to && !done.Contains(t)).Select(Row),
                 time = time.GroupBy(e => For(projects, e.ProjectId) ?? e.WorkType).Select(g => new { what = g.Key, hours = g.Sum(e => e.Hours) }).OrderByDescending(x => x.hours),
+                lines, hours = lines.Sum(l => l.Hours), submitted, noNotes, noHours,
                 days = written.Concat(doneDays.Keys).Append(today).Append(day).Distinct().OrderByDescending(d => d)
                     .Select(d => new { date = Ymd(d), notes = written.Contains(d), done = doneDays.GetValueOrDefault(d) })
             });
@@ -273,6 +319,32 @@ public static class WorkBoardEndpoints
             entry.Log = WorkBoardRules.JoinLog(WorkBoardRules.SplitLog(entry.Log).Concat(r.Lines!));
             await Save(db, entry);
             return Results.Ok(new { success = true, message = "Added to the diary." });
+        });
+
+        // Puts time from the diary on my own timesheet for that day, with the timesheet's usual checks
+        board.MapPost("/diary/{date:datetime}/time", async (DateTime date, DiaryTimeRequest r, ClaimsPrincipal user, AppDbContext db, [FromServices] AllocatedHoursForWeek allocated) =>
+        {
+            var me = FeatureAuth.UserId(user)!.Value;
+            var day = date.Date;
+            if (WorkBoardRules.CheckDiaryDate(day, DateTime.Today) is { } error) return Bad(error);
+            var type = r.ProjectId != null ? "Project" : r.DepartmentId != null ? TaskCodes.DepartmentSupport : TaskOps.WorkTypeOf(r.WorkType);
+            if (type == null) return Bad("Choose what the time was for.");
+            var project = r.ProjectId != null ? await db.Projects.AsNoTracking().FirstOrDefaultAsync(p => p.ProjectId == r.ProjectId) : null;
+            if (r.ProjectId != null && (project == null || !TaskOps.IsOpenProject(project))) return Bad("There's no open project like that.");
+            var department = r.ProjectId == null && r.DepartmentId != null
+                ? await db.Departments.AsNoTracking().Where(d => d.DepartmentId == r.DepartmentId && d.IsActive).Select(d => d.DepartmentName).FirstOrDefaultAsync() : null;
+            if (type == TaskCodes.DepartmentSupport && department == null) return Bad("That department wasn't found.");
+            var hours = Math.Round(r.Hours, 2);
+            var notes = TaskOps.Clean(r.Notes, 1000);
+            var what = project?.ProjectName ?? (department != null ? $"Department support: {department}" : type);
+            // The same line twice is a second click, or a reply applied twice
+            if ((await MyTime(db, me, day, day.AddDays(1))).Any(l => l.WorkType == type && l.ProjectId == project?.ProjectId && (department == null || l.DepartmentId == r.DepartmentId)
+                    && l.Hours == hours && string.Equals(l.Notes ?? "", notes ?? "", StringComparison.OrdinalIgnoreCase)))
+                return Bad($"{hours:0.##}h to {what} is already on the timesheet for that day, with the same note.");
+            var (problem, _, before) = await TaskOps.AddEntry(db, allocated, me, day, hours, type, project?.ProjectId, department != null ? r.DepartmentId : null, notes, null);
+            if (problem != null) return Bad(problem);
+            await db.SaveChangesAsync();
+            return Results.Ok(new { success = true, message = $"Added {hours:0.##}h to {what}. You have {before + hours:0.##}h on the timesheet for {TaskOps.DayText(day)}.", dayHours = before + hours });
         });
 
         // ── Risks ────────────────────────────────────────────────────────────
@@ -360,9 +432,10 @@ public static class WorkBoardEndpoints
                 projects = projects.Where(p => own.Contains(p.ProjectId)).ToList();
             }
             var shownIds = projects.Select(p => p.ProjectId).ToList();
-            var latest = (await db.ProjectUpdates.AsNoTracking().Where(u => shownIds.Contains(u.ProjectId)).ToListAsync())
+            var updates = (await db.ProjectUpdates.AsNoTracking().Where(u => shownIds.Contains(u.ProjectId)).ToListAsync())
                 .Where(u => manager || projects.Any(p => p.ProjectId == u.ProjectId && p.ProjectManagerUserId == me))   // written by its lead
-                .GroupBy(u => u.ProjectId).ToDictionary(g => g.Key, g => g.OrderByDescending(u => u.MonthYear).First());
+                .GroupBy(u => u.ProjectId).ToDictionary(g => g.Key, g => g.OrderByDescending(u => u.MonthYear).ToList());
+            var latest = updates.ToDictionary(g => g.Key, g => g.Value[0]);
             var hours = (await db.TimesheetEntries.AsNoTracking().Where(e => e.EntryDate >= start && e.EntryDate < end && e.ProjectId != null)
                     .Join(db.TimesheetWeeks.Where(w => w.UserId == who), e => e.TimesheetWeekId, w => w.TimesheetWeekId, (e, w) => new { e.ProjectId, e.Hours }).ToListAsync())
                 .GroupBy(e => e.ProjectId!.Value).ToDictionary(g => g.Key, g => g.Sum(e => e.Hours));
@@ -378,16 +451,19 @@ public static class WorkBoardEndpoints
             string? Name(int? id) => id != null ? names.GetValueOrDefault(id.Value) : null;
             var (more, moreNames) = await CopilotFacts.Build(db, config, sections, who, manager, projects, picked != null, everyProject && picked == null && personId == null,
                 projectId != null, personId != null, await features.IsEnabledAsync(me, FeatureKeys.Meetings), start, end, today);
+            // Mine only, like the diary: a 1:1 brief has neither
+            var logged = who == me ? await MyTime(db, me, start, end) : [];
+            var (noNotes, noHours) = who == me ? await Gaps(db, me, start, to.Date) : ([], []);
             // Anyone named in the wording too (a past owner, someone in your notes), so the page can turn them into initials
             var wording = string.Join("\n", comments.Select(c => c.Text).Concat(diary.SelectMany(d => new[] { d.Text, d.Log })).Concat(risks.SelectMany(r => new[] { r.Title, r.Note }))
-                .Concat(tasks.SelectMany(t => new[] { t.Title, t.BlockedReason })).Concat(latest.Values.SelectMany(u => new[] { u.UpdateText, u.PlannedText }))
+                .Concat(logged.Select(l => l.Notes)).Concat(tasks.SelectMany(t => new[] { t.Title, t.BlockedReason })).Concat(updates.Values.SelectMany(l => l.Take(4)).SelectMany(u => new[] { u.UpdateText, u.PlannedText }))
                 .Append(JsonSerializer.Serialize(more, new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping })));
             var named = (await db.Users.AsNoTracking().Select(u => u.FullName).ToListAsync()).Where(n => !string.IsNullOrWhiteSpace(n) && wording.Contains(n, StringComparison.OrdinalIgnoreCase));
             bool InPeriod(DateTime? utc) => utc >= fromUtc && utc < toUtc;
 
             return Results.Ok(new
             {
-                more, today = Ymd(today), from = Ymd(start), to = Ymd(to), me = Name(me), person = Name(who),
+                more, logged, noNotes, noHours, today = Ymd(today), from = Ymd(start), to = Ymd(to), me = Name(me), person = Name(who),
                 people = names.Values.Concat(named).Concat(moreNames).Distinct().OrderBy(n => n),
                 projects = projects.Select(p => new
                 {
@@ -395,8 +471,10 @@ public static class WorkBoardEndpoints
                     finish = Ymd(p.ForecastEndDate ?? p.TargetEndDate),
                     finishPassed = IsLate(p, today),
                     hours = hours.GetValueOrDefault(p.ProjectId),
-                    canUpdate = p.ProjectManagerUserId == me || FeatureAuth.IsAdmin(user),
-                    update = latest.TryGetValue(p.ProjectId, out var u) ? new { month = u.MonthYear, progress = u.UpdateText, planned = u.PlannedText, submitted = u.IsSubmitted, changed = InPeriod(u.UpdatedAt) } : null
+                    canUpdate = p.ProjectManagerUserId == me || manager,   // as CanEditProject
+                    update = latest.TryGetValue(p.ProjectId, out var u) ? new { month = u.MonthYear, progress = u.UpdateText, planned = u.PlannedText, submitted = u.IsSubmitted, changed = InPeriod(u.UpdatedAt) } : null,
+                    // The last few months', so an update for last month can be told from one for this month
+                    updates = updates.GetValueOrDefault(p.ProjectId, []).Take(4).Select(x => new { month = x.MonthYear, progress = x.UpdateText, planned = x.PlannedText, submitted = x.IsSubmitted })
                 }),
                 tasks = tasks.Select(t => new
                 {

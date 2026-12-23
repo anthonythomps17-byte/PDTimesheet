@@ -147,3 +147,24 @@ button.wb-item:hover { border-color: var(--border-strong); }
   .wb-focus-row { grid-template-columns: minmax(0, 1fr); }
   .md-modal.wb-modal-mid, .md-modal.wb-modal-wide { padding: 16px; }
 }
+
+/* Time in the diary, and how the month stands */
+.wt, .wt-month { border-top: 1px solid var(--line); padding-top: 10px; display: grid; gap: 8px; font-size: 13px; }
+.wt p, .wt-month p, .wc-gaps p { margin: 0; }
+.wt strong, .wt-month strong { font-size: 12px; color: var(--muted); }
+.wt-head { display: flex; justify-content: space-between; gap: 8px; }
+.wt ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; overflow-wrap: anywhere; }
+.wt-row { display: grid; grid-template-columns: 76px minmax(0, 1fr) minmax(0, 1.3fr) auto; gap: 8px; align-items: end; background: var(--surface-soft); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px 10px; }
+.wt-row label { display: grid; gap: 3px; font-size: 11px; font-weight: 600; color: var(--muted); min-width: 0; }
+.wt-row input, .wt-row select { width: 100%; min-width: 0; font-weight: 400; }
+.wt-btns { display: flex; align-items: center; gap: 4px; }
+.wt-hint { grid-column: 1 / -1; font-size: 12px; color: var(--amber-dark); }
+.wt-new summary { cursor: pointer; font-size: 12px; font-weight: 600; margin-bottom: 6px; }
+.wt-month { justify-items: start; }
+.wc-gaps { display: grid; gap: 4px; font-size: 13px; background: var(--amber-soft); border: 1px solid var(--amber-line); border-radius: var(--radius-sm); padding: 10px 12px; }
+.wc-gaps[hidden] { display: none; }
+.wc-gaps-ok { background: var(--green-soft); border-color: var(--green-line); }
+.wc-now, .wc-was { white-space: pre-line; }
+.wc-total { font-size: 13px; }
+.wc-total .wc-warn { display: block; }
+@media (max-width: 700px) { .wt-row { grid-template-columns: 76px minmax(0, 1fr); } .wt-note, .wt-btns { grid-column: 1 / -1; } }

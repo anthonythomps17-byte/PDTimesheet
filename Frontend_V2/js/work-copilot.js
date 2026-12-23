@@ -1,6 +1,7 @@
 // ============================================================
 // MY WORK › COPILOT (Copilot feature) — a copy-and-paste round trip with Microsoft Copilot, with no
-// connection between the two. 1: the page writes out your facts and what to ask, you read it and copy
+// connection between the two. A daily reply can also hold the day's time (for the timesheet), and a
+// monthly one the update for each project. 1: the page writes out your facts and what to ask, you read it and copy
 // it. 2: you paste Copilot's reply back and tick the changes you want; nothing changes until then.
 // 3: a report is laid out so it pastes into an email. Everyone is called by their initials.
 // Timesheets, project detail, costs and team workload are added only when ticked, and costs and team
@@ -9,13 +10,13 @@
 
 const wcState = { tab: "out", kind: "daily", codes: new Map(), packKey: "", reply: "", plan: null, report: "" };
 
-const WC_KINDS = [["daily", "Daily round-up (suggests updates)"], ["weekly", "Weekly report"], ["monthly", "Monthly update"], ["project", "Project summary"], ["one", "1:1 brief"], ["ask", "Ask a question"]];
+const WC_KINDS = [["daily", "Daily round-up (suggests updates)"], ["weekly", "Weekly report"], ["monthly", "Monthly report"], ["progress", "Monthly project updates (saves to the app)"], ["project", "Project summary"], ["one", "1:1 brief"], ["ask", "Ask a question"]];
 
 // What can be ticked: [key, label, the server's name for it (none: always sent), managers only]
 const WC_TICKS = [["diary", "Diary notes"], ["timesheets", "Timesheet hours", "timesheets"], ["notes", "Timesheet notes", "timesheets"], ["detail", "Project hours, phases and decisions", "projects"],
   ["costs", "Costs", "costs", true], ["team", "Team workload", "team", true]];
 // Ticked to begin with, for each kind
-const WC_START = { daily: ["diary", "team"], weekly: ["team"], monthly: ["team"], one: ["team"], project: ["detail", "team"], ask: ["timesheets", "detail", "team"] };
+const WC_START = { daily: ["diary", "team"], weekly: ["team"], monthly: ["team"], progress: ["diary", "timesheets", "notes"], one: ["team"], project: ["detail", "team"], ask: ["timesheets", "detail", "team"] };
 
 // Ready-made questions: [button, question, what it needs ticked, true for managers only or false for everyone else]
 const WC_QUESTIONS = [
@@ -38,6 +39,7 @@ Rules:
 - Only suggest a change where something has really changed. Keep each text short and factual, in UK English.
 - Refer to people by the initials given.
 - Use project, action and risk names exactly as written below.
+- Time: where my notes say how long something took and it isn't under "My timesheet" already, give it as a "time" line, in quarter hours. Never guess hours: if my notes describe work but not how long it took, ask in "questions". "total" is the whole day: the hours on my timesheet plus your lines.
 
 Reply with one JSON code block and nothing else, in this shape. Leave out any kind of change you do not need:
 {"questions":["..."],"changes":[
@@ -46,6 +48,7 @@ Reply with one JSON code block and nothing else, in this shape. Leave out any ki
 {"type":"new action","name":"what to do","set":{"priority":"high, normal or low","due":"YYYY-MM-DD","person":"initials","project":"exact name"}},
 {"type":"risk","name":"exact title","set":{"note":"...","rag":"Red, Amber or Green"}},
 {"type":"new risk","name":"title","set":{"note":"...","rag":"Red, Amber or Green","project":"exact name"}},
+{"type":"time","date":"YYYY-MM-DD","lines":[{"hours":1.5,"project":"exact name","note":"what was done"},{"hours":0.5,"work":"one from the list below","note":"..."}],"total":7.5},
 {"type":"diary","lines":["what happened today"]},
 {"type":"focus","items":[{"label":"short heading","text":"what to focus on next working day"}]}
 ]}
@@ -73,6 +76,22 @@ Rules: write in the first person, in plain UK English, and refer to people by in
 Reply with the report in one Markdown code block, using ## headings in this order: Summary, Projects (table with the columns Project | Lead | RAG | This month. ${WC_RAG_RULE}), Health and safety, Services and utilities, Maintenance and reliability, Top risks (two lines only: **Red:** and **Amber:**), Next month (numbered). Use short bullets elsewhere.
 
 Rules: write in plain UK English and refer to people by initials. Write "Nothing to report" if a section is empty. Add no greeting and no sign-off. Do not guess. After the code block, list any gaps under the heading "Check before sending".`,
+  progress: `Below are my diary, finished actions and timesheet for {MONTH}. Write the {MONTH} update for each project, to save in our project app, and say what is outstanding for {NEXT}.
+
+Rules:
+- Use only the facts below. Do not guess. Put anything unclear or missing in "questions".
+- Lines that start "Note:" are background. The diary is private and other people read these updates: leave out personal remarks and comments about people.
+- Give one "project update" for each project under "Projects" that has news. Leave the others out.
+- "progress": what was completed or moved on in {MONTH}, finished actions first. If an update is already written, build on it, because yours replaces it.
+- "planned": what is outstanding for {NEXT}: open, overdue and blocked actions, anything planned that did not happen, and next steps my diary mentions. Start anything that is your own idea with "Suggested:".
+- Add a "new action" for outstanding work that has no open action yet, 6 at most.
+- Plain UK English, short sentences, people by the initials given. Use project names exactly as written below.
+
+Reply with one JSON code block and nothing else, in this shape:
+{"questions":["..."],"changes":[
+{"type":"project update","month":"{YM}","name":"exact name","set":{"progress":"what was completed","planned":"what is outstanding"}},
+{"type":"new action","name":"what to do","set":{"priority":"high, normal or low","due":"YYYY-MM-DD","project":"exact name"}}
+]}`,
   one: `Prepare a one-page brief for my 1:1 with the person named below, using only the facts below.
 
 Cover: progress since last time, overdue or stuck actions, projects they lead, and up to 6 good questions to ask. Plain UK English. Do not judge performance or guess.`,
@@ -104,7 +123,7 @@ function wcPeriod(kind, today) {
   const d = wbDay(today);
   if (kind === "daily") return [today, today];
   if (kind === "weekly") { const to = wbShift(today, -((d.getDay() + 3) % 7)); return [wbShift(to, -6), to]; }
-  if (kind === "monthly") {
+  if (kind === "monthly" || kind === "progress") {
     const m = d.getMonth() - (d.getDate() <= 10 ? 1 : 0);
     const last = mdYmd(new Date(d.getFullYear(), m + 1, 0));
     return [mdYmd(new Date(d.getFullYear(), m, 1)), last > today ? today : last];
@@ -118,6 +137,8 @@ function wcWeekNo(ymd) {   // ISO week
   const jan4 = new Date(d.getFullYear(), 0, 4);
   return 1 + Math.round(((d - jan4) / 864e5 - 3 + (jan4.getDay() + 6) % 7) / 7);
 }
+
+const wcMonth = (ym, plus = 0) => new Date(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) - 1 + plus, 1).toLocaleDateString("en-GB", { month: "long", year: "numeric" });
 
 // Initials for everyone, each different: "SS", and "SSa" when two people would share it
 function wcCodes(names) {
@@ -187,7 +208,8 @@ function wcPack(kind, f, { on, subject, question, audience, length, extra }) {
   if (found.length) reading.unshift(`- ${wcFoundRule(kind)}`);
   const wants = kind === "daily" ? [] : [audience && `- Write it for ${audience}.`, length && `- ${length}`].filter(Boolean);
   const also = [...reading, ...wants, ...(extra ? [`- ${one(extra)}`] : [])];
-  const out = [WC_ASK[kind], ...(kind === "ask" ? ["", `Question: ${one(question) || "(type your question above)"}`] : []), ...(also.length ? ["", "Also:", ...also] : []), "", "--- FACTS ---",
+  const month = f.to.slice(0, 7);
+  const out = [WC_ASK[kind].replaceAll("{MONTH}", wcMonth(month)).replaceAll("{NEXT}", wcMonth(month, 1)).replaceAll("{YM}", month), ...(kind === "ask" ? ["", `Question: ${one(question) || "(type your question above)"}`] : []), ...(also.length ? ["", "Also:", ...also] : []), "", "--- FACTS ---",
     `Today: ${f.today}. Period: ${f.from} to ${f.to}${kind === "weekly" ? ` (week ${wcWeekNo(f.to)})` : ""}. My initials: ${code(f.me)}.`];
   if (kind === "one") out.push(`Person: ${code(f.person)}`);
   if (kind === "project") out.push(`Project: ${subject}`);
@@ -204,8 +226,14 @@ function wcPack(kind, f, { on, subject, question, audience, length, extra }) {
   const words = f.diary.map(d => `${d.text || ""} ${d.log.join(" ")}`).join(" ").toLowerCase();
   const news = p => p.hours > 0 || p.update?.changed || f.tasks.some(t => t.projectName === p.name && changed(t)) || (diary && words.includes(p.name.toLowerCase()));
   const project = p => `- ${p.name} [${[p.lead ? `lead ${code(p.lead)}` : null, `RAG ${wcRag(p, f.risks)}`, p.stage, p.finish ? `finish ${p.finish}${p.finishPassed ? ", PASSED" : ""}` : null].filter(Boolean).join("; ")}]`
-    + (p.update ? `\n  - ${p.update.month} update${p.update.changed ? " (written or changed in this period)" : ""}: ${one(p.update.progress) || "none"}${p.update.planned ? `\n  - Planned next: ${one(p.update.planned)}` : ""}` : "")
+    + (kind === "progress" ? monthly(p) : p.update ? `\n  - ${p.update.month} update${p.update.changed ? " (written or changed in this period)" : ""}: ${one(p.update.progress) || "none"}${p.update.planned ? `\n  - Planned next: ${one(p.update.planned)}` : ""}` : "")
     + (on.has("detail") ? detail(p) : "") + (on.has("costs") ? cost(p) : "");
+  // This month's update if there is one, and what the last one said would happen
+  const monthly = p => {
+    const now = p.updates.find(u => u.month === month), last = p.updates.find(u => u.month < month);
+    return (now ? `\n  - ${now.month} update already written: ${one(now.progress) || "none"}${now.planned ? `\n  - Planned next in it: ${one(now.planned)}` : ""}` : "")
+      + (last?.planned ? `\n  - Planned in the ${last.month} update: ${one(last.planned)}` : "");
+  };
   const of = (list, p) => (list || []).find(x => x.projectId === p.projectId);
   const detail = p => {
     const d = of(more.projects, p);
@@ -224,10 +252,21 @@ function wcPack(kind, f, { on, subject, question, audience, length, extra }) {
   };
   const suppliers = s => s.suppliers.length ? `. Most with: ${s.suppliers.map(x => `${one(x.name)} ${wcGbp(x.amount)}`).join(", ")}` : "";
 
-  const quiet = kind === "daily" && !on.has("detail") && !on.has("costs");   // only what changed
+  const quiet = ["daily", "progress"].includes(kind) && !on.has("detail") && !on.has("costs");   // only what changed
   const shown = quiet ? f.projects.filter(news) : f.projects;
   section("Projects", shown.map(project));
   if (quiet) section("Other project names (no change in this period)", f.projects.filter(p => !news(p)).map(p => `- ${p.name}`));
+  if (kind === "daily") {
+    // A project mentioned in the diary that isn't one of mine can still have time put to it
+    const options = wtOptions(), mine = new Set(f.projects.map(p => p.name));
+    const named = [...new Set(f.diary.flatMap(d => wtFind([d.text, ...d.log].join("\n"), options)).map(x => options.find(o => o.value === x.value)).filter(o => o?.value[0] === "p" && !mine.has(o.label)).map(o => o.label))];
+    section("Other projects my notes may mean, for time only", named.map(n => `- ${n}`));
+    section("My timesheet", [...new Set([f.to, ...f.logged.map(l => l.date)])].sort().flatMap(date => {
+      const lines = f.logged.filter(l => l.date === date);
+      return [`- ${date}, total so far ${wcHrs(wtSum(lines))}`, ...lines.map(l => `  - ${one(l.what)}, ${wcHrs(l.hours)}${l.notes ? `: ${one(l.notes)}` : ""}`)];
+    }));
+    section('"work" for time that isn\'t on a project', [`- ${options.filter(o => o.value[0] !== "p").map(o => o.label).join("; ")}`]);
+  }
   if (on.has("costs") && more.costs?.elsewhere?.lines) section("Spending this period not on these projects", [`- ${wcSpend(more.costs.elsewhere)}${suppliers(more.costs.elsewhere)}`]);
   const ts = more.timesheets;
   if (ts && (on.has("timesheets") || on.has("notes"))) {
@@ -244,7 +283,7 @@ function wcPack(kind, f, { on, subject, question, audience, length, extra }) {
   const open = f.tasks.filter(t => !t.doneOn);
   section("Open actions added or updated", open.filter(changed).map(task));
   const soon = wbShift(f.to, 7);
-  section("Other open actions", open.filter(t => !changed(t) && (["one", "project", "ask"].includes(kind) || t.status !== "ToDo" || (t.dueDate && t.dueDate <= soon))).map(task));
+  section("Other open actions", open.filter(t => !changed(t) && (["one", "project", "ask", "progress"].includes(kind) || t.status !== "ToDo" || (t.dueDate && t.dueDate <= soon))).map(task));
   section("Open risks", f.risks.map(r => `- ${one(r.title)} [${r.rating}${r.projectName ? `; ${r.projectName}` : ""}]${r.note ? `: ${one(r.note)}` : ""}`));
   section("Coming up", f.comingUp.map(c => `- ${c.date}${c.time ? ` ${c.time}` : ""} ${one(c.title)}`));
   if (diary) section("Diary", f.diary.flatMap(d => [
@@ -264,6 +303,7 @@ function wcReadReply(text) {
   catch { throw new Error(`The reply isn't in the right format. Ask Copilot: "Reply again with only the JSON code block."`); }
 }
 
+const WC_TIME_DAYS = 60;   // how far back a reply can put time
 const wcStr = v => typeof v === "string" && v.trim() ? v.trim() : null;
 const wcSame = (a, b) => String(a || "").trim().replace(/\s+/g, " ").toLowerCase() === String(b || "").trim().replace(/\s+/g, " ").toLowerCase();
 const wcRating = v => ({ R: "Red", A: "Amber", G: "Green" })[String(v || "").trim().charAt(0).toUpperCase()] || null;
@@ -278,8 +318,10 @@ function wcPlan(reply, f, codes) {
   // Copilot saw names as initials, so compare titles the same way
   const seen = s => wcAnon(s, codes);
   const match = (list, key, name) => { const hits = list.filter(x => wcSame(x[key], name) || wcSame(seen(x[key]), name)); return hits.length === 1 ? hits[0] : hits.length ? "several" : null; };
+  const left = [...f.logged];   // timesheet lines a suggestion hasn't been matched with yet
   const post = (path, body, method = "POST") => apiRequest(path, { method, body: JSON.stringify(body) });
 
+  wcState.times = {};
   for (const c of Array.isArray(reply?.changes) ? reply.changes : []) {
     if (!c || typeof c !== "object") continue;
     const type = String(c.type || "").toLowerCase().trim(), name = wcStr(c.name), set = c.set && typeof c.set === "object" ? c.set : {};
@@ -296,6 +338,38 @@ function wcPlan(reply, f, codes) {
       out.push({ title: `${p.name}: add to this month's update`, was: now ? [now.progress, now.planned && `Planned: ${now.planned}`].filter(Boolean).join(" ") : "",
         now: [progress, planned && `Planned: ${planned}`].filter(Boolean).join(" "), note: now?.submitted ? "This month's update has been submitted, and this changes it." : null,
         run: () => post("/api/projects/updates/save", { projectId: p.projectId, monthYear: month, updateText: next.progress, plannedText: next.planned, isSubmitted: !!now?.submitted, userId: getCurrentUserId() }) });
+    } else if (type === "project update") {
+      const p = match(f.projects, "name", name), progress = wcStr(set.progress), planned = wcStr(set.planned), month = wcStr(c.month);
+      const now = [progress, planned && `Outstanding: ${planned}`].filter(Boolean).join("\n");
+      if (!p || p === "several") { skip(name || "Project", "There's no open project of yours with this name"); continue; }
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month || "") || month > today.slice(0, 7)) { skip(p.name, "It doesn't say which month it's for"); continue; }
+      if (!now) continue;
+      if (!p.canUpdate) { out.push({ title: `${p.name}: ${wcMonth(month)}`, skip: `Only the project lead${p.lead ? `, ${p.lead},` : ""} can save its update. You could send them this`, now }); continue; }
+      const old = p.updates.find(u => u.month === month), next = { progress: progress || old?.progress || "", planned: planned || old?.planned || "" };
+      if (old && next.progress === (old.progress || "") && next.planned === (old.planned || "")) continue;
+      out.push({ title: `${p.name}: update for ${wcMonth(month)}`, was: old ? [old.progress, old.planned && `Outstanding: ${old.planned}`].filter(Boolean).join("\n") : "", now,
+        note: [old && "This replaces the update that's there now.", old?.submitted && "It has already been submitted.", p.lead && p.lead !== f.me && `${p.lead} leads this project.`].filter(Boolean).join(" ") || null,
+        run: () => post("/api/projects/updates/save", { projectId: p.projectId, monthYear: month, updateText: next.progress, plannedText: next.planned, isSubmitted: !!old?.submitted, userId: getCurrentUserId() }) });
+    } else if (type === "time") {
+      const date = c.date == null || c.date === "" ? today : c.date, options = wtOptions();
+      if (!wcIsDate(date) || date > today || date < f.from) { skip("Time", `The day “${c.date}” can't be used. It has to be in the last ${WC_TIME_DAYS} days`); continue; }
+      const day = f.logged.filter(l => l.date === date);
+      const sum = wcState.times[date] ||= { had: wtSum(day), all: 0, said: null };
+      if (Number(c.total) > 0) sum.said = Number(c.total);
+      for (const l of Array.isArray(c.lines) ? c.lines : []) {
+        const what = wcStr(l?.project) || wcStr(l?.work), raw = parseFloat(l?.hours), hours = wtQuarter(raw), note = wcStr(l?.note)?.slice(0, 1000) || null;
+        const title = `Timesheet, ${wbShort(date)}: ${mdHours(raw > 0 ? hours : 0)} to ${what || "?"}`;
+        const o = what && match(options.filter(x => (x.value[0] === "p") === !!wcStr(l.project)), "label", what);
+        if (!(raw > 0 && raw <= 15)) { skip(title, "The hours aren't right"); continue; }
+        if (!o || o === "several") { skip(title, o ? "More than one project has this name" : "There's nothing with this name to put time to"); continue; }
+        const same = left.findIndex(x => x.date === date && Number(x.hours) === hours && wtValue(x) === o.value);
+        if (same >= 0) { left.splice(same, 1); skip(title, "It's on the timesheet already"); continue; }
+        const already = wtSum(day.filter(x => wtValue(x) === o.value));
+        sum.all += hours;
+        out.push({ title: `Timesheet, ${wbShort(date)}: ${mdHours(hours)} to ${o.label}`, now: note || "No note", time: { date, hours },
+          note: [already ? `${mdHours(already)} is on the timesheet for this already. Only tick it if this is extra.` : null, hours !== raw ? `Rounded from ${raw}h to the nearest quarter hour.` : null].filter(Boolean).join(" ") || null,
+          run: () => wtAdd(date, { hours, value: o.value, note }) });
+      }
     } else if (type === "action") {
       const t = match(f.tasks.filter(x => !x.doneOn), "title", name), update = wcStr(set.update);
       if (!t || t === "several") { skip(name || "Action", t ? "More than one open action has this title" : "There's no open action with this title"); continue; }
@@ -487,8 +561,10 @@ function wcDownload(name, text, type) {
 
 // ── The window ───────────────────────────────────────────────────────────────
 
-async function wcOpen() {
+// start: { kind, period: [from, to] }, to open it ready for one job
+async function wcOpen(start = null) {
   if (wcState.opening) return;
+  if (start) Object.assign(wcState, { tab: "out", kind: start.kind, period: start.period });
   const manager = mdIsManager(), me = getCurrentUserId(), today = mdYmd(new Date());
   let projects = mdState.lookups?.projects || [];
   if (!manager) {   // only the projects they're on
@@ -515,7 +591,8 @@ async function wcOpen() {
           <div class="wc-chips">${WC_QUESTIONS.map((q, i) => (q[3] ?? manager) !== manager ? "" : `<button type="button" class="secondary-btn" data-wc-ask="${i}">${q[0]}</button>`).join("")}</div>
         </div>
         <div class="wb-two"><label>From<input type="date" data-wc-in="from" required /></label><label>To<input type="date" data-wc-in="to" required /></label></div>
-        <label data-wc-for="daily weekly monthly ask">Projects<select data-wc-in="scope"><option value="">Mine</option>${manager ? `<option value="all">Every open project</option>` : ""}<option value="pick">Let me choose…</option></select></label>
+        <div class="wc-gaps" data-wc-gaps hidden></div>
+        <label data-wc-for="daily weekly monthly progress ask">Projects<select data-wc-in="scope"><option value="">Mine</option>${manager ? `<option value="all">Every open project</option>` : ""}<option value="pick">Let me choose…</option></select></label>
         <div class="wc-ticks wc-picks" data-wc-picks hidden>${projects.map(p => `<label><input type="checkbox" data-wc-project="${p.projectId}" /> ${mdEsc(p.name)}</label>`).join("")}</div>
         <fieldset class="wc-ticks"><legend>Include</legend>${WC_TICKS.filter(t => !t[3] || manager).map(([k, label]) => `<label data-wc-tick="${k}"><input type="checkbox" data-wc-in="${k}" /> ${label}</label>`).join("")}</fieldset>
         <div class="wb-two" data-wc-for="weekly monthly project one ask">
@@ -530,7 +607,7 @@ async function wcOpen() {
       </div>
 
       <div data-wc-pane="in" class="wb-form">
-        <label>Paste Copilot's whole reply to a daily round-up<textarea data-wc-in="reply" rows="7" spellcheck="false"></textarea></label>
+        <label>Paste Copilot's whole reply to a daily round-up or monthly project updates<textarea data-wc-in="reply" rows="7" spellcheck="false"></textarea></label>
         <div class="md-actions"><button type="button" class="secondary-btn" data-wc="check">Check it</button></div>
         <div data-wc-plan></div>
       </div>
@@ -586,7 +663,8 @@ function wcTab(tab) {
 
 function wcDefaults() {
   const kind = wcState.kind = wcIn("kind").value;
-  const [from, to] = wcPeriod(kind, mdYmd(new Date()));
+  const [from, to] = wcState.period || wcPeriod(kind, mdYmd(new Date()));
+  wcState.period = null;
   wcIn("from").value = from;
   wcIn("to").value = to;
   WC_TICKS.forEach(([k]) => { if (wcIn(k)) wcIn(k).checked = (WC_START[kind] || []).includes(k); });
@@ -650,6 +728,7 @@ const wcNames = f => wcCodes([...f.people, ...(mdState.lookups?.people || []).ma
 async function wcBuild() {
   const kind = wcIn("kind").value, box = wcIn("pack"), from = wcIn("from").value, to = wcIn("to").value;
   if (!from || !to) return;
+  wcGaps(kind, null);
   const on = new Set(WC_TICKS.map(t => t[0]).filter(k => wcIn(k)?.checked)), include = [...new Set(WC_TICKS.filter(t => t[2] && on.has(t[0])).map(t => t[2]))];
   const scope = wcIn("scope").value, picks = wcPicked(), choosing = !["project", "one"].includes(kind) && scope === "pick";
   const more = (kind === "project" ? `&projectId=${wcIn("project").value}` : kind === "one" ? `&personId=${wcIn("person").value}` : scope === "all" ? "&scope=all" : choosing ? `&projectIds=${picks.join(",")}` : "")
@@ -671,6 +750,7 @@ async function wcBuild() {
     if (wcState.packKey !== key || !box.isConnected) return;   // something else was picked meanwhile
     wcState.codes = wcNames(f);
     box.value = wcPack(kind, f, { on, subject: wcIn("project").selectedOptions[0]?.textContent, question: wcIn("question").value, audience: wcIn("audience").value, length: wcIn("length").value, extra: wcIn("extra").value.trim() });
+    wcGaps(kind, f);
     box.disabled = false;
     wcReady(true);
     wcCount();
@@ -679,6 +759,16 @@ async function wcBuild() {
     box.value = "";
     document.querySelector("#wcBox [data-wc-count]").textContent = e.message;
   }
+}
+// Before the month's updates: is the diary complete?
+function wcGaps(kind, f) {
+  const el = document.querySelector("#wcBox [data-wc-gaps]");
+  el.hidden = kind !== "progress" || !f;
+  if (el.hidden) return;
+  const days = (list, what) => list.length ? `<p>No ${what} for ${list.map(d => `<button type="button" class="wb-link" data-wc-day="${d}">${wbShort(d)}</button>`).join(", ")}.</p>` : "";
+  const gaps = days(f.noNotes, "diary notes") + days(f.noHours, "hours");
+  el.classList.toggle("wc-gaps-ok", !gaps);
+  el.innerHTML = gaps ? `<strong>Your diary isn't complete for these dates</strong>${gaps}<p>Open a day to fill it in, or carry on without it.</p>` : `<strong>Your diary is complete for these dates.</strong>`;
 }
 // Nothing can be copied while the text is being put together
 const wcReady = on => ["copy", "save"].forEach(k => { document.querySelector(`#wcBox [data-wc="${k}"]`).disabled = !on; });
@@ -697,7 +787,8 @@ async function wcCheck() {
   host.innerHTML = `<p class="md-muted">Checking against your board…</p>`;
   try {
     // A week back, so an update already added in the last few days isn't added twice
-    const today = mdYmd(new Date()), f = await wcFacts(wbShift(today, -7), today);
+    const today = mdYmd(new Date()), days = (Array.isArray(reply.changes) ? reply.changes : []).filter(c => wcIsDate(c?.date) && c.date >= wbShift(today, -WC_TIME_DAYS)).map(c => c.date);
+    const f = await wcFacts([wbShift(today, -7), ...days].sort()[0], today);
     wcState.plan = wcPlan(reply, f, wcNames(f));
   } catch (e) { host.innerHTML = `<p class="wc-warn">${mdEsc(e.message)}</p>`; return; }
   wcShowPlan((Array.isArray(reply.questions) ? reply.questions : []).map(wcStr).filter(Boolean));
@@ -708,12 +799,25 @@ const wcNotes = (title, list) => list.length ? `<div class="wc-notes"><strong>${
 function wcShowPlan(questions = []) {
   const host = document.querySelector("#wcBox [data-wc-plan]"), plan = wcState.plan;
   host.innerHTML = wcNotes("Copilot's questions", questions)
+    + Object.keys(wcState.times || {}).filter(d => plan.some(c => c.time?.date === d) || wcState.times[d].said).map(d => `<p class="wc-total" data-wc-total="${d}"></p>`).join("")
     + (plan.length ? `<div class="wc-plan">${plan.map((c, i) => c.skip
-        ? `<div class="wc-change wc-skip"><span>–</span><div><b>${mdEsc(c.title)}</b><span>Skipped: ${mdEsc(c.skip)}.</span></div></div>`
-        : `<label class="wc-change"><input type="checkbox" data-wc-pick="${i}" /><div><b>${mdEsc(c.title)}</b>${c.was ? `<span class="wc-was">Now: ${mdEsc(c.was)}</span>` : ""}<span>${mdEsc(c.now)}</span>
+        ? `<div class="wc-change wc-skip"><span>–</span><div><b>${mdEsc(c.title)}</b><span>Skipped: ${mdEsc(c.skip)}.</span>${c.now ? `<span class="wc-now">${mdEsc(c.now)}</span>` : ""}</div></div>`
+        : `<label class="wc-change"><input type="checkbox" data-wc-pick="${i}" /><div><b>${mdEsc(c.title)}</b>${c.was ? `<span class="wc-was">Now: ${mdEsc(c.was)}</span>` : ""}<span class="wc-now">${mdEsc(c.now)}</span>
             ${c.note ? `<span class="wc-warn">${mdEsc(c.note)}</span>` : ""}${c.failed ? `<span class="wc-warn">Didn't save: ${mdEsc(c.failed)}</span>` : ""}</div></label>`).join("")}</div>`
       : `<p class="md-muted">No changes suggested.</p>`)
     + (plan.some(c => !c.skip) ? `<div class="md-actions"><button type="button" class="primary-btn" data-wc="apply">Apply ticked changes</button></div>` : "");
+  host.onchange = wcTotals;
+  wcTotals();
+}
+
+// The day's hours: on the timesheet, plus what's ticked
+function wcTotals() {
+  const ticked = [...document.querySelectorAll("#wcBox [data-wc-pick]:checked")].map(x => wcState.plan[Number(x.dataset.wcPick)].time).filter(Boolean);
+  document.querySelectorAll("#wcBox [data-wc-total]").forEach(el => {
+    const d = el.dataset.wcTotal, t = wcState.times[d], add = wtSum(ticked.filter(x => x.date === d)), full = t.had + t.all;
+    el.innerHTML = `<b>${wbLong(d)}: ${mdHours(t.had + add)}</b> (${mdHours(t.had)} on the timesheet, ${mdHours(add)} ticked${t.all > add ? ` of ${mdHours(t.all)} suggested` : ""})`
+      + (t.said && Math.abs(t.said - full) > 0.01 ? `<span class="wc-warn">Copilot's total was ${mdHours(t.said)}, but this comes to ${mdHours(full)}. Check nothing is missing or counted twice.</span>` : "");
+  });
 }
 
 async function wcApply(button) {
@@ -722,7 +826,7 @@ async function wcApply(button) {
   button.disabled = true;
   let done = 0;
   for (const c of picked) {
-    try { await c.run(); done++; c.done = true; } catch (e) { c.failed = e.message; }
+    try { await c.run(); done++; c.done = true; if (c.time) { const t = wcState.times[c.time.date]; t.had += c.time.hours; t.all -= c.time.hours; } } catch (e) { c.failed = e.message; }
   }
   mdRefresh();
   const failed = picked.length - done;
@@ -778,6 +882,7 @@ function wcClick(e) {
   const b = e.target.closest("button");
   if (!b) return;
   if (b.dataset.wcTab) wcTab(b.dataset.wcTab);
+  else if (b.dataset.wcDay) { mdCloseModal(); wbDiary(b.dataset.wcDay); }
   else if (b.dataset.wc === "close") mdCloseModal();
   else if (b.dataset.wcAsk) {
     const [, question, needs] = WC_QUESTIONS[Number(b.dataset.wcAsk)];

@@ -235,9 +235,11 @@ window.previewPages = ({ ymd, day, add, today, monday, workday, back, ahead, sta
 
   // ── The My Work board: diary, risks, focus and the facts for Copilot ──
   const month0 = today.slice(0, 7), said = {};
-  const saidOn = p => said[p.projectId] || (real ? projects[p.projectId - 1].known.update : null) || (real ? null : { month: month0, progress: "On plan. Layout agreed.", planned: "Start the install.", submitted: true });
+  const known = p => (real ? projects[p.projectId - 1].known.update : null) || (real ? null : { month: month0, progress: "On plan. Layout agreed.", planned: "Start the install.", submitted: true });
+  const updatesOf = p => { const l = Object.values(said[p.projectId] || {}), k = known(p); return (k && !l.some(u => u.month === k.month) ? [...l, k] : l).sort((a, b) => b.month.localeCompare(a.month)); };
+  const saidOn = p => updatesOf(p)[0] || null;
   const diary = real ? {} : {
-    [today]: { text: "Drive supplier phoned: Alex Example has the revised price and it should be here on Friday.\nNote: canteen is closed next week.", log: [] },
+    [today]: { text: "Drive supplier phoned: Alex Example has the revised price and it should be here on Friday.\nSample oven trial write-up 1.5h, then 30 mins admin.\nNote: canteen is closed next week.", log: [] },
     [back(1)]: { text: "Trial recipe agreed with Production. Second run looks better than the first.", log: ["Oven trial recipe agreed"] }
   };
   const focus = real ? {} : { [today]: [{ label: "Oven trial", text: "Finish the write-up" }, { label: "Widget line", text: "Get comments back on the guarding layout" }, { label: "Packing cell", text: "Check the floor markings" }] };
@@ -263,6 +265,27 @@ window.previewPages = ({ ymd, day, add, today, monday, workday, back, ahead, sta
   }
   const news = c => !(c.isSystem && c.text.includes("→ Done"));   // finished tasks are listed as finished
   const on = (at, d) => (at || "").slice(0, 10) === d;
+  // My timesheet lines, and my working days before today with no notes or no hours
+  const myTime = (from, to) => Object.values(weeks).flatMap(w => w.entries).filter(e => e.entryDate >= from && e.entryDate <= to).sort((a, b) => a.entryDate.localeCompare(b.entryDate)).map(e => ({ date: e.entryDate,
+    what: proj(e.projectId) || (e.workType === "DepartmentSupport" ? `Department support: ${departments.find(x => x.departmentId === e.departmentId)?.departmentName || "?"}` : e.workType), projectId: e.projectId, departmentId: e.departmentId, workType: e.workType, hours: e.hours, notes: e.notes }));
+  function gaps(from, to) {
+    const noNotes = [], noHours = [], has = new Set(myTime(from, to).map(l => l.date));
+    for (let s = from; s <= to && s < today; s = add(s, 1)) {
+      if ([0, 6].includes(day(s).getDay()) || bankHolidays.some(b => b.holidayDate === s) || holidays.some(h => h.startDate <= s && (h.endDate || h.startDate) >= s && !h.isHalfDay)) continue;
+      if (!diary[s]?.text && !diary[s]?.log.length) noNotes.push(s);
+      if (!has.has(s)) noHours.push(s);
+    }
+    return { noNotes, noHours };
+  }
+  function diaryTime(d, b) {
+    const w = weeks[monday(d)] ||= { submitted: false, submittedAt: null, entries: [] }, lines = myTime(d, d), what = proj(b.projectId) || b.workType || "Department support";
+    const workType = b.projectId ? "Project" : b.departmentId ? "DepartmentSupport" : b.workType;
+    if (w.submitted) oops("That week's timesheet is submitted. Reopen it on the Timesheets page before logging more time.");
+    if (!(b.hours > 0) || b.hours > 15) oops("Enter the hours to log.");
+    if (lines.some(l => l.workType === workType && l.projectId === (b.projectId || null) && l.departmentId === (b.departmentId || null) && l.hours === b.hours && (l.notes || "") === (b.notes || ""))) oops(`${b.hours}h to ${what} is already on the timesheet for that day, with the same note.`);
+    w.entries.push({ entryDate: d, hours: b.hours, notes: b.notes || null, workType, projectId: b.projectId || null, departmentId: b.departmentId || null, taskId: null });
+    return ok(`Added ${b.hours}h to ${what}. You have ${sum(lines, l => l.hours) + b.hours}h on the timesheet that day.`);
+  }
   function diaryDay(d) {
     const all = tasks.filter(mineOrGiven).map(view), row = t => ({ id: t.id, title: t.title, projectName: t.projectName, person: t.assigneeId === 1 ? null : t.assigneeName });
     const done = all.filter(t => t.status === "Done" && on(t.completedAt, d)), hrs = Object.values(weeks).flatMap(w => w.entries).filter(e => e.entryDate === d);
@@ -270,7 +293,7 @@ window.previewPages = ({ ymd, day, add, today, monday, workday, back, ahead, sta
     return { date: d, today, text: diary[d]?.text || null, log: diary[d]?.log || [], done: done.map(row), projectUpdates: projects.map(p => [p, saidOn(p)]).filter(([, u]) => u?.on === d).map(([p, u]) => ({ projectName: p.projectName, text: u.progress })),
       meetings: meetings.filter(m => m.with.includes(1) && on(m.meetingDate, d)).map(m => ({ id: m.id, title: m.title, time: m.meetingDate.slice(11, 16) })),
       updates: tasks.flatMap(t => (comments[t.id] || []).filter(c => c.userName === me.fullName && news(c) && on(c.createdAt, d)).map(c => ({ id: t.id, title: t.title, text: c.text }))),
-      added: all.filter(t => !t.addedUnknown && on(t.createdAt, d) && !done.includes(t)).map(row), time: group(hrs, e => proj(e.projectId) || e.workType, e => e.hours).map(([what, hours]) => ({ what, hours })),
+      added: all.filter(t => !t.addedUnknown && on(t.createdAt, d) && !done.includes(t)).map(row), lines: myTime(d, d), hours: sum(hrs, e => e.hours), submitted: !!weeks[monday(d)]?.submitted, ...gaps(`${d.slice(0, 7)}-01`, ymd(new Date(Number(d.slice(0, 4)), Number(d.slice(5, 7)), 0))), time: group(hrs, e => proj(e.projectId) || e.workType, e => e.hours).map(([what, hours]) => ({ what, hours })),
       days: days.map(x => ({ date: x, notes: !!(diary[x]?.text || diary[x]?.log.length), done: all.filter(t => t.assigneeId === 1 && t.status === "Done" && on(t.completedAt, x)).length })) };
   }
   // What CopilotFacts.cs adds when it's ticked
@@ -306,9 +329,9 @@ window.previewPages = ({ ymd, day, add, today, monday, workday, back, ahead, sta
     const within = at => (at || "").slice(0, 10) >= from && (at || "").slice(0, 10) <= to;
     const list = tasks.filter(t => some ? some.includes(t.projectId) : who ? t.assigneeId === who : mineOrGiven(t) || (comments[t.id] || []).some(c => c.userName === me.fullName && within(c.createdAt))).map(view).filter(t => t.status !== "Cancelled" && (t.status !== "Done" || within(t.completedAt)));
     const ps = projects.filter(p => some ? some.includes(p.projectId) : who ? list.some(t => t.projectId === p.projectId) || money[p.projectId - 1].projectManagerUserId === who : real || q.get("scope") === "all" || money[p.projectId - 1].projectManagerUserId === 1 || shares.some(s => s.userId === 1 && s.projectId === p.projectId) || list.some(t => t.projectId === p.projectId));
-    return { more: more4Copilot(include, { from, to, who: who || 1, pid, ps, some, all: q.get("scope") === "all" && !some && !who, onePerson: !!who }), today, from, to, me: me.fullName, person: name(who || 1), people: people.map(p => p.fullName),
+    return { more: more4Copilot(include, { from, to, who: who || 1, pid, ps, some, all: q.get("scope") === "all" && !some && !who, onePerson: !!who }), logged: who ? [] : myTime(from, to), ...(who ? { noNotes: [], noHours: [] } : gaps(from, to)), today, from, to, me: me.fullName, person: name(who || 1), people: people.map(p => p.fullName),
       projects: ps.map(p => ({ projectId: p.projectId, name: p.projectName, lead: name(money[p.projectId - 1].projectManagerUserId), stage: money[p.projectId - 1].lifecycleStage, status: "Active", finish: finishOf(p.projectId), finishPassed: !!finishOf(p.projectId) && finishOf(p.projectId) < today,
-        hours: sum(Object.values(weeks).flatMap(w => w.entries).filter(e => !who && e.projectId === p.projectId && within(e.entryDate)), e => e.hours), canUpdate: true, update: saidOn(p) && { ...saidOn(p), changed: !!saidOn(p).on && within(saidOn(p).on) } })),
+        hours: sum(Object.values(weeks).flatMap(w => w.entries).filter(e => !who && e.projectId === p.projectId && within(e.entryDate)), e => e.hours), canUpdate: true, update: saidOn(p) && { ...saidOn(p), changed: !!saidOn(p).on && within(saidOn(p).on) }, updates: updatesOf(p).slice(0, 4) })),
       tasks: list.map(t => ({ id: t.id, title: t.title, person: t.assigneeName, projectName: t.projectName, priority: t.priority, status: t.status, dueDate: t.dueDate, overdue: t.overdue, doneOn: t.status === "Done" ? t.completedAt.slice(0, 10) : null,
         added: !t.addedUnknown && within(t.createdAt), blockedReason: t.blockedReason, with: t.status === "WithOthers" ? t.withName : null, chase: t.nextChaseDate, updates: (comments[t.id] || []).filter(c => news(c) && within(c.createdAt)).map(c => ({ date: c.createdAt.slice(0, 10), by: c.userName, text: c.text })) })),
       risks: openRisks().filter(r => some ? some.includes(r.projectId) : who ? ps.some(p => p.projectId === r.projectId) : true),
@@ -316,7 +339,7 @@ window.previewPages = ({ ymd, day, add, today, monday, workday, back, ahead, sta
   }
 
   return [
-    ["POST", "/api/projects/updates/save", (_, b) => { said[b.projectId] = { month: b.monthYear, progress: b.updateText, planned: b.plannedText, submitted: b.isSubmitted, on: today }; return ok("Draft saved"); }],
+    ["POST", "/api/projects/updates/save", (_, b) => { (said[b.projectId] ||= {})[b.monthYear] = { month: b.monthYear, progress: b.updateText, planned: b.plannedText, submitted: b.isSubmitted, on: today }; return ok("Draft saved"); }],
     ["GET", "/api/users", () => users], ["GET", "/api/admin/users", () => users],
     ["GET", "/api/admin/users/:id", ([n]) => ({ ...users[n - 1], salaryNumber: `S00${n}`, hourlyRate: 20 })],
     ["GET", "/api/admin/roles", () => ["Admin", "Manager", "User"].map((roleName, i) => ({ roleId: i + 1, roleName }))],
@@ -337,7 +360,7 @@ window.previewPages = ({ ymd, day, add, today, monday, workday, back, ahead, sta
       atRiskCount: money.filter(p => p.riskColour === "red").length, potentialRiskCount: money.filter(p => p.riskColour === "amber").length, projects: money, userLoading: load.map(l => ({ userId: l.userId, fullName: l.userName, availableHours: 1695, allocatedHours: l.planned, loadingPercent: Math.round(l.planned / 16.95), unallocatedHours: 1695 - l.planned })) })],
     ["GET", "/api/resource-loading", () => load],
     ["GET", "/api/projects/:id/allocations", ([n]) => shares.filter(s => s.projectId === Number(n))],
-    ["GET", "/api/projects/:id/updates", ([n]) => [saidOn({ projectId: Number(n) })].filter(Boolean).map(u => ({ projectUpdateId: 1, projectId: Number(n), monthYear: u.month, updateText: u.progress, plannedText: u.planned, isSubmitted: u.submitted, createdByUserId: 1, authorName: me.fullName, createdAt: stamp(back(4)), updatedAt: null }))],
+    ["GET", "/api/projects/:id/updates", ([n]) => updatesOf({ projectId: Number(n) }).map(u => ({ projectUpdateId: 1, projectId: Number(n), monthYear: u.month, updateText: u.progress, plannedText: u.planned, isSubmitted: u.submitted, createdByUserId: 1, authorName: me.fullName, createdAt: stamp(back(4)), updatedAt: null }))],
     ["GET", "/api/projects/:id/phases", ([n]) => phaseView(Number(n))],
     ["GET", "/api/projects/:id/estimate", ([n]) => estimate(Number(n))],
     ["GET", "/api/projects/:id/notes", ([n]) => notes[n] || []],
@@ -384,6 +407,7 @@ window.previewPages = ({ ymd, day, add, today, monday, workday, back, ahead, sta
     ["GET", "/api/my-work/diary/:date", ([d]) => diaryDay(d)],
     ["PUT", "/api/my-work/diary/:date", ([d], b) => { Object.assign(diary[d] ||= { text: "", log: [] }, b); return ok("Diary saved."); }],
     ["POST", "/api/my-work/diary/:date/log", ([d], b) => { (diary[d] ||= { text: "", log: [] }).log.push(...b.lines); return ok("Added to the diary."); }],
+    ["POST", "/api/my-work/diary/:date/time", ([d], b) => diaryTime(d, b)],
     ["POST", "/api/my-work/risks", (_, b) => { risks.push({ id: id(), ...b }); return ok("Risk added."); }],
     ["PUT", "/api/my-work/risks/:id", ([n], b) => { Object.assign(risks.find(r => r.id === Number(n)), b); return ok(b.closed ? "Risk closed." : "Risk saved."); }],
     ["DELETE", "/api/my-work/risks/:id", ([n]) => { risks.splice(risks.findIndex(r => r.id === Number(n)), 1); return ok("Risk deleted."); }],

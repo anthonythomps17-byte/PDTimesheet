@@ -230,35 +230,43 @@ async function wbDiary(date = mdYmd(new Date())) {
           </div>
           <label class="wb-diary-notes">Your notes<textarea rows="6" maxlength="20000" placeholder="How did the day go? Progress, thoughts, things to remember."></textarea></label>
           <p class="wb-sub"><span data-wbd-state>Only you see your diary.</span></p>
+          <section class="wt" aria-label="Time"></section>
           <div class="wb-diary-body"></div>
+          <section class="wt-month" aria-label="This month"></section>
         </div>
       </div>`);
     m.firstElementChild.classList.add("wb-modal-wide");
     m.pdOnClose = wbDiarySave;   // closing by Escape or a click outside saves too
     m.addEventListener("click", wbDiaryClick);
     m.querySelector("input[type=date]").onchange = e => { if (e.target.value) wbDiary(e.target.value); };
+    m.addEventListener("input", wtEdited);
     let timer;
     m.querySelector("textarea").addEventListener("input", () => {
       m.querySelector("[data-wbd-state]").textContent = "Not saved yet…";
       clearTimeout(timer);
-      timer = setTimeout(wbDiarySave, 1200);
+      timer = setTimeout(() => { wtDraw(); wbDiarySave(); }, 1200);
     });
   } else {
     // Never leave a day whose notes didn't save
     if (!await wbDiarySave()) return;
   }
   wbState.diaryAsked = date;
+  const box = () => document.getElementById("wbDiary");
   try {
     const d = await apiRequest(`/api/my-work/diary/${date}`);
-    if (wbState.diaryAsked !== date) return;   // another day was picked meanwhile
+    if (wbState.diaryAsked !== date || !box()) return;   // another day was picked meanwhile
+    // The same day again (time was added): keep anything typed meanwhile
+    const typed = wbState.diary?.date === date && box().dataset.day === date ? box().querySelector("textarea").value : null;
     wbState.diary = d;
     wbDiaryShow();
+    if (typed != null && typed.trim() !== (d.text || "")) { box().querySelector("textarea").value = typed; wtDraw(); wbDiarySave(); }
   } catch (e) { showToast(e.message, "error"); }
 }
 
 function wbDiaryShow() {
   const box = document.getElementById("wbDiary"), d = wbState.diary;
   if (!box) return;
+  box.dataset.day = d.date;
   box.querySelector("h3").textContent = wbLong(d.date) + (d.date === d.today ? " (today)" : "");
   box.querySelector("input[type=date]").value = d.date;
   box.querySelector('[data-wbd="1"]').disabled = d.date >= d.today;
@@ -272,11 +280,12 @@ function wbDiaryShow() {
     + list("Tasks finished", d.done, task)
     + list("Task updates and changes", d.updates, u => `<b>${mdEsc(u.title)}</b>: ${mdEsc(u.text)}`)
     + list("Project updates", d.projectUpdates, u => `<b>${mdEsc(u.projectName || "Project")}</b>: ${mdEsc(u.text)}`)
-    + list("Tasks added", d.added, task)
-    + list("Hours on the timesheet", d.time, t => `${mdEsc(({ DepartmentSupport: "Department support" })[t.what] || t.what)} <b>${mdHours(t.hours)}</b>`);
+    + list("Tasks added", d.added, task);
+  wtDraw();
+  box.querySelector(".wt-month").innerHTML = wtMonthHtml(d);
   box.querySelector(".wb-diary-body").innerHTML =
     (d.log.length ? `<section><strong>What happened</strong><ul class="wb-log">${d.log.map((l, i) => `<li>${mdEsc(l)}<button type="button" class="wb-x" data-wbd-line="${i}" aria-label="Remove this line">×</button></li>`).join("")}</ul></section>` : "")
-    + (auto || `<p class="md-muted">Nothing recorded in the app for this day yet. Finished tasks, updates, meetings and hours show here by themselves.</p>`);
+    + (auto || `<p class="md-muted">Nothing recorded in the app for this day yet. Finished tasks, updates and meetings show here by themselves.</p>`);
   box.querySelector(".wb-days").innerHTML = d.days.map(x => `
     <button type="button" data-wbd-day="${x.date}" class="${x.date === d.date ? "active" : ""}">${wbShort(x.date)}
       <small>${[x.notes ? "Notes" : "", x.done ? `${x.done} done` : ""].filter(Boolean).join(" · ")}</small></button>`).join("");
@@ -313,6 +322,13 @@ async function wbDiaryClick(e) {
   if (b.dataset.wbd === "close") { if (await wbDiarySave()) mdCloseModal(); }
   else if (b.dataset.wbd && d) wbDiary(wbShift(d.date, Number(b.dataset.wbd)));
   else if (b.dataset.wbdDay) wbDiary(b.dataset.wbdDay);
+  else if ("wbdUpdates" in b.dataset) {
+    if (!await wbDiarySave()) return;
+    const end = new Date(wbDay(d.date).getFullYear(), wbDay(d.date).getMonth() + 1, 0), last = mdYmd(end);
+    mdCloseModal();
+    wcOpen({ kind: "progress", period: [`${d.date.slice(0, 7)}-01`, last > d.today ? d.today : last] });
+  }
+  else if (b.closest("[data-wt-row]")) wtClick(b);
   else if (b.dataset.mdOpen) { if (await wbDiarySave()) { mdCloseModal(); mdOpenTask(Number(b.dataset.mdOpen)); } }
   else if (b.dataset.wbdLine) {
     try {

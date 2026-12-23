@@ -180,6 +180,21 @@ public static partial class PlannerOps
         }).ToList();
     }
 
+    // The days the person was due to work, from one day to another: not bank holidays or full days of booked holiday
+    public static async Task<List<DateTime>> WorkingDays(AppDbContext db, int userId, DateTime from, DateTime to)
+    {
+        if (to.Date < from.Date) return [];
+        DateTime first = from.Date, end = to.Date.AddDays(1);
+        var patternId = await db.Users.AsNoTracking().Where(u => u.UserId == userId).Select(u => u.WorkingPatternId).FirstOrDefaultAsync();
+        var patterns = await db.WorkingPatterns.AsNoTracking().Where(w => w.IsActive && (w.WorkingPatternId == patternId || w.IsDefault)).ToListAsync();
+        var pattern = patterns.FirstOrDefault(w => w.WorkingPatternId == patternId) ?? patterns.FirstOrDefault(w => w.IsDefault);
+        var bank = (await db.BankHolidays.AsNoTracking().Where(b => b.HolidayDate >= first && b.HolidayDate < end).Select(b => b.HolidayDate).ToListAsync()).Select(d => d.Date).ToHashSet();
+        var off = await db.HolidayRequests.AsNoTracking()
+            .Where(h => h.UserId == userId && h.Status == "Booked" && !h.IsHalfDay && h.StartDate < end && h.EndDate >= first).ToListAsync();
+        return Enumerable.Range(0, (end - first).Days).Select(i => first.AddDays(i))
+            .Where(d => WorksOn(pattern, d.DayOfWeek) && !bank.Contains(d) && !off.Any(h => h.StartDate.Date <= d && h.EndDate.Date >= d)).ToList();
+    }
+
     // The day a block is on, or a non-working day
     public static async Task<PlannerDay> DayOf(AppDbContext db, IConfiguration config, int userId, DateTime date) =>
         (await Week(db, config, userId, date)).FirstOrDefault(d => d.Date == date.Date)
