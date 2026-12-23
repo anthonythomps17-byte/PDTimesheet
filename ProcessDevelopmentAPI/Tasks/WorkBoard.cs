@@ -411,8 +411,9 @@ public static class WorkBoardEndpoints
         // personId (managers): that person's tasks, for a 1:1. projectId: one project. projectIds: several ("3,7").
         // scope=all (managers): every open project, not only yours. include: CopilotFacts.
         // finishedFrom: also projects marked Complete that were still going between then and "to", for the monthly updates.
-        // Anyone who isn't a manager or admin gets only what is theirs: their own tasks and hours, on projects they're on.
-        board.MapGet("/facts", async (DateTime from, DateTime to, int? personId, int? projectId, string? projectIds, string? scope, string? include, DateTime? finishedFrom,
+        // teamDone: also what other people finished on the projects this person leads (managers: any shown), for the same.
+        // Apart from that, anyone who isn't a manager or admin gets only what is theirs: their own tasks and hours, on projects they're on.
+        board.MapGet("/facts", async (DateTime from, DateTime to, int? personId, int? projectId, string? projectIds, string? scope, string? include, DateTime? finishedFrom, bool? teamDone,
             ClaimsPrincipal user, AppDbContext db, FeatureService features, IConfiguration config) =>
         {
             var me = FeatureAuth.UserId(user)!.Value;
@@ -469,7 +470,14 @@ public static class WorkBoardEndpoints
             else if (personId != null) risks = risks.Where(r => r.ProjectId != null && shownIds.Contains(r.ProjectId.Value)).ToList();
             var diary = await db.DiaryEntries.AsNoTracking().Where(d => d.UserId == me && d.EntryDate >= start && d.EntryDate < end && (d.Text != null || d.Log != null))
                 .OrderBy(d => d.EntryDate).ToListAsync();
-            var names = await UserNames(db, tasks.SelectMany(t => new[] { t.AssigneeId, t.WithUserId }).Concat(comments.Select(c => (int?)c.UserId))
+            // Title, who and when only: not the comments, hours or open tasks
+            var led = teamDone == true && personId == null ? projects.Where(p => manager || p.ProjectManagerUserId == me).Select(p => p.ProjectId).ToList() : [];
+            var have = tasks.Select(t => t.Id).ToHashSet();
+            var team = led.Count == 0 ? [] : (await db.Tasks.AsNoTracking()
+                    .Where(t => !t.IsDraft && t.Status == TaskCodes.Done && t.CompletedAt >= fromUtc && t.CompletedAt < toUtc && t.ProjectId != null && led.Contains(t.ProjectId.Value))
+                    .OrderBy(t => t.CompletedAt).ThenBy(t => t.Id).ToListAsync())
+                .Where(t => !have.Contains(t.Id)).TakeLast(300).ToList();
+            var names = await UserNames(db, tasks.Concat(team).SelectMany(t => new[] { t.AssigneeId, t.WithUserId }).Concat(comments.Select(c => (int?)c.UserId))
                 .Concat(projects.Select(p => p.ProjectManagerUserId)).Append(me).Append(who));
             var projectNames = await ProjectNames(db, tasks.Select(t => t.ProjectId).Concat(risks.Select(r => r.ProjectId)));
             string? Name(int? id) => id != null ? names.GetValueOrDefault(id.Value) : null;
@@ -480,7 +488,7 @@ public static class WorkBoardEndpoints
             var (noNotes, noHours) = who == me ? await Gaps(db, me, start, to.Date) : ([], []);
             // Anyone named in the wording too (a past owner, someone in your notes), so the page can turn them into initials
             var wording = string.Join("\n", comments.Select(c => c.Text).Concat(diary.SelectMany(d => new[] { d.Text, d.Log })).Concat(risks.SelectMany(r => new[] { r.Title, r.Note }))
-                .Concat(logged.Select(l => l.Notes)).Concat(tasks.SelectMany(t => new[] { t.Title, t.BlockedReason })).Concat(updates.Values.SelectMany(l => l.Take(4)).SelectMany(u => new[] { u.UpdateText, u.PlannedText }))
+                .Concat(logged.Select(l => l.Notes)).Concat(tasks.Concat(team).SelectMany(t => new[] { t.Title, t.BlockedReason })).Concat(updates.Values.SelectMany(l => l.Take(4)).SelectMany(u => new[] { u.UpdateText, u.PlannedText }))
                 .Append(JsonSerializer.Serialize(more, new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping })));
             var named = (await db.Users.AsNoTracking().Select(u => u.FullName).ToListAsync()).Where(n => !string.IsNullOrWhiteSpace(n) && wording.Contains(n, StringComparison.OrdinalIgnoreCase));
             bool InPeriod(DateTime? utc) => utc >= fromUtc && utc < toUtc;
@@ -509,6 +517,7 @@ public static class WorkBoardEndpoints
                     with = t.Status == TaskCodes.WithOthers ? Name(t.WithUserId) ?? t.WithName : null, chase = t.Status == TaskCodes.WithOthers ? Ymd(t.NextChaseDate) : null,
                     updates = comments.Where(c => c.TaskId == t.Id).Select(c => new { date = Ymd(Local(c.CreatedAt)), by = Name(c.UserId), c.Text })
                 }),
+                teamDone = team.Select(t => new { t.Title, person = Name(t.AssigneeId) ?? t.ExternalOwnerName, projectName = projects.First(p => p.ProjectId == t.ProjectId).ProjectName, doneOn = Ymd(Local(t.CompletedAt!.Value)) }),
                 risks = risks.OrderBy(r => WorkBoardRules.Rank(r.Rating)).Select(r => new { r.Id, r.Title, r.Rating, r.ProjectId, projectName = For(projectNames, r.ProjectId), r.Note }),
                 diary = diary.Select(d => new { date = Ymd(d.EntryDate), d.Text, log = WorkBoardRules.SplitLog(d.Log) }),
                 comingUp = personId != null || picked != null ? [] : await ComingUp(db, me, today, today.AddDays(14), await features.IsEnabledAsync(me, FeatureKeys.Meetings), projects.Where(TaskOps.IsOpenProject).ToList())

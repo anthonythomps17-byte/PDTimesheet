@@ -137,4 +137,27 @@ public class DiaryTimeTests : IDisposable
         Assert.Empty(await Done(Manager, from + $"&personId={Worker}"));
         Assert.Equal(200, (await api.Post(Worker, "/api/projects/updates/save", new { projectId = 10, monthYear = "2026-07", updateText = "Complete." })).Status);
     }
+
+    [Fact]
+    public async Task A_lead_sees_what_the_team_finished_on_their_projects_only()
+    {
+        api.Db(db =>
+        {
+            db.Projects.Add(new Project { ProjectId = 3, ProjectName = "Not theirs", ProjectManagerUserId = Manager, IsActive = true, Status = "Active" });
+            db.ProjectAllocations.Add(new ProjectAllocation { ProjectId = 3, UserId = Worker });
+            void Add(string title, int project, string status = TaskCodes.Done, int daysAgo = 2, int person = Colleague, bool draft = false) => db.Tasks.Add(new TaskItem
+                { Title = title, ProjectId = project, AssigneeId = person, CreatedById = person, Status = status, IsDraft = draft, CompletedAt = status == TaskCodes.Done ? DateTime.UtcNow.AddDays(-daysAgo) : null });
+            Add("Theirs", 1); Add("Open", 1, TaskCodes.ToDo); Add("Long ago", 1, daysAgo: 40); Add("Draft", 1, draft: true); Add("My own", 1, person: Worker); Add("Another lead's", 3);
+            return db.SaveChanges();
+        });
+        var url = $"/api/my-work/facts?from={Day(10)}&to={Day(0)}";
+        async Task<string[]> Done(int user, string more) => (await api.Get(user, url + more)).GetProperty("teamDone").EnumerateArray().Select(t => t.GetProperty("title").GetString()!).ToArray();
+        Assert.Equal(["Theirs"], await Done(Worker, "&teamDone=true"));
+        Assert.Equal(["Theirs"], await Done(Worker, "&teamDone=true&projectIds=1,3"));
+        Assert.Empty(await Done(Worker, ""));
+        Assert.DoesNotContain("Theirs", (await api.Get(Worker, url)).ToString());
+        Assert.Empty(await Done(Colleague, "&teamDone=true"));
+        Assert.Equal(["Another lead's", "My own", "Theirs"], (await Done(Manager, "&teamDone=true&scope=all")).Order());
+        Assert.Empty(await Done(Manager, $"&teamDone=true&personId={Worker}"));
+    }
 }

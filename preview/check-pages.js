@@ -169,6 +169,28 @@ const checks = {
     const june = after.find(u => u.monthYear === "2026-06");
     assert.deepEqual([june.updateText, june.plannedText, june.isSubmitted], ["Layout done.", "Order the drive.", false]);
   },
+  async "Project updates are drafts unless Submit is ticked"(p) {
+    const update = (name, progress) => ({ changes: [{ type: "project update", month: "2026-06", name, set: { progress } }] });
+    const state = id => p.evaluate(n => apiRequest(`/api/projects/${n}/updates`), id).then(l => l.find(u => u.monthYear === "2026-06")?.isSubmitted);
+    const run = async (json, submit) => {
+      await copilot(p);
+      await reply(p, json);
+      await p.locator("[data-wc-pick]").first().check();
+      assert.equal(await p.locator("[data-wc-submit]").isChecked(), false);   // asked for each time
+      if (submit) await p.check("[data-wc-submit]");
+      await p.click("[data-wc=apply]");
+      await p.locator("#wcBox").waitFor({ state: "detached" });
+    };
+    await run(update("Widget line upgrade", "One"), true);
+    assert.equal(await state(1), true);
+    await run(update("Sample oven trial", "Two"), false);
+    assert.equal(await state(2), false);
+    await run(update("Sample oven trial", "Two"), true);     // the same draft can still be submitted
+    assert.equal(await state(2), true);
+    await copilot(p);
+    await reply(p, { changes: [{ type: "new action", name: "Something" }] });
+    assert.equal(await p.locator("[data-wc-submit]").count(), 0);
+  },
   async "A project finished in the month is in its updates, and nowhere else"(p) {
     await copilot(p);
     assert.ok(!(await p.inputValue("[data-wc-in=pack]")).includes("Sample label printer"));

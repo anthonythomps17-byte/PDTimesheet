@@ -168,3 +168,7 @@ button.wb-item:hover { border-color: var(--border-strong); }
 .wc-total { font-size: 13px; }
 .wc-total .wc-warn { display: block; }
 @media (max-width: 700px) { .wt-row { grid-template-columns: 76px minmax(0, 1fr); } .wt-note, .wt-btns { grid-column: 1 / -1; } }
+.wc-submit { display: flex; align-items: flex-start; gap: 10px; font-size: 13px; border-top: 1px solid var(--line); padding-top: 12px; }
+.wb-form .wc-submit { display: flex; font-size: 13px; font-weight: 400; }
+.wc-submit b { display: block; color: var(--text); }
+.wc-submit input { width: auto; flex-shrink: 0; margin-top: 2px; }

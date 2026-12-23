@@ -5,7 +5,7 @@
 // it. 2: you paste Copilot's reply back and tick the changes you want; nothing changes until then.
 // 3: a report is laid out so it pastes into an email. Everyone is called by their initials.
 // Timesheets, project detail, costs and team workload are added only when ticked, and costs and team
-// only for managers (the server checks). Anyone else gets only their own tasks, hours and projects. Hourly rates and pay are never included (CopilotFacts.cs).
+// only for managers (the server checks). Anyone else gets only their own tasks, hours and projects (and, for the monthly project updates, tasks others finished on projects they lead). Hourly rates and pay are never included (CopilotFacts.cs).
 // ============================================================
 
 const wcState = { tab: "out", kind: "daily", codes: new Map(), packKey: "", reply: "", plan: null, report: "" };
@@ -82,7 +82,7 @@ Rules:
 - Use only the facts below. Do not guess. Put anything unclear or missing in "questions".
 - Lines that start "Note:" are background. The diary is private and other people read these updates: leave out personal remarks and comments about people.
 - Give one "project update" for each project under "Projects" that has news. Leave the others out.
-- "progress": what was completed or moved on in {MONTH}, finished actions first. If an update is already written, build on it, because yours replaces it.
+- "progress": what was completed or moved on in {MONTH}, finished actions first, the team's as well as mine. If an update is already written, build on it, because yours replaces it.
 - "planned": what is outstanding for {NEXT}: open, overdue and blocked actions, anything planned that did not happen, and next steps my diary mentions. Start anything that is your own idea with "Suggested:".
 - A project marked "now COMPLETE" needs an update too: say it is complete and sum up what was delivered. For "planned", give only handover or snagging the facts mention, or leave it out. Do not add a new action for it.
 - Add a "new action" for outstanding work that has no open action yet, 6 at most.
@@ -225,7 +225,7 @@ function wcPack(kind, f, { on, subject, question, audience, length, extra }) {
     + t.updates.map(u => `\n  - Update ${u.date} (${code(u.by)}): ${one(u.text)}`).join("");
   const changed = t => t.doneOn || t.added || t.updates.length;
   const words = f.diary.map(d => `${d.text || ""} ${d.log.join(" ")}`).join(" ").toLowerCase();
-  const news = p => (kind === "progress" && p.finished) || p.hours > 0 || p.update?.changed || f.tasks.some(t => t.projectName === p.name && changed(t)) || (diary && words.includes(p.name.toLowerCase()));
+  const news = p => (kind === "progress" && (p.finished || f.teamDone.some(t => t.projectName === p.name))) || p.hours > 0 || p.update?.changed || f.tasks.some(t => t.projectName === p.name && changed(t)) || (diary && words.includes(p.name.toLowerCase()));
   const project = p => `- ${p.name} [${[p.lead ? `lead ${code(p.lead)}` : null, p.finished ? "now COMPLETE" : `RAG ${wcRag(p, f.risks)}`, p.stage, p.finish ? `finish ${p.finish}${p.finishPassed ? ", PASSED" : ""}` : null].filter(Boolean).join("; ")}]`
     + (kind === "progress" ? monthly(p) : p.update ? `\n  - ${p.update.month} update${p.update.changed ? " (written or changed in this period)" : ""}: ${one(p.update.progress) || "none"}${p.update.planned ? `\n  - Planned next: ${one(p.update.planned)}` : ""}` : "")
     + (on.has("detail") ? detail(p) : "") + (on.has("costs") ? cost(p) : "");
@@ -281,6 +281,7 @@ function wcPack(kind, f, { on, subject, question, audience, length, extra }) {
     + `\n  - Planned / available by week: ${t.weeks.map(w => `${w.week} ${wcHrs(w.planned)} / ${wcHrs(w.available)}${w.over ? " OVER" : ""}`).join("; ")}`
     + (t.work.length ? `\n  - Project work planned in those weeks: ${t.work.map(w => `${one(w.name)} ${wcHrs(w.hours)}`).join(", ")}` : "")));
   section("Actions finished", f.tasks.filter(t => t.doneOn).map(task));
+  if (kind === "progress") section("Actions finished by others on projects I report on", f.teamDone.map(t => `- ${one(t.title)} [${[t.person && code(t.person), t.projectName, `done ${t.doneOn}`].filter(Boolean).join("; ")}]`));
   const open = f.tasks.filter(t => !t.doneOn);
   section("Open actions added or updated", open.filter(changed).map(task));
   const soon = wbShift(f.to, 7);
@@ -348,10 +349,12 @@ function wcPlan(reply, f, codes) {
       if (!now) continue;
       if (!p.canUpdate) { out.push({ title: `${p.name}: ${wcMonth(month)}`, skip: `Only the project lead${p.lead ? `, ${p.lead},` : ""} can save its update. You could send them this`, now }); continue; }
       const old = p.updates.find(u => u.month === month), next = { progress: progress || old?.progress || "", planned: planned || old?.planned || "" };
-      if (old && next.progress === (old.progress || "") && next.planned === (old.planned || "")) continue;
+      const same = old && next.progress === (old.progress || "") && next.planned === (old.planned || "");
+      if (same && old.submitted) continue;
       out.push({ title: `${p.name}: update for ${wcMonth(month)}`, was: old ? [old.progress, old.planned && `Outstanding: ${old.planned}`].filter(Boolean).join("\n") : "", now,
-        note: [p.finished && "This project is complete.", old && "This replaces the update that's there now.", old?.submitted && "It has already been submitted.", p.lead && p.lead !== f.me && `${p.lead} leads this project.`].filter(Boolean).join(" ") || null,
-        run: () => post("/api/projects/updates/save", { projectId: p.projectId, monthYear: month, updateText: next.progress, plannedText: next.planned, isSubmitted: !!old?.submitted, userId: getCurrentUserId() }) });
+        note: [p.finished && "This project is complete.", same ? "It's saved already, as a draft." : old && "This replaces the update that's there now.", old?.submitted && "It has already been submitted.", p.lead && p.lead !== f.me && `${p.lead} leads this project.`].filter(Boolean).join(" ") || null,
+        update: true,
+        run: submit => post("/api/projects/updates/save", { projectId: p.projectId, monthYear: month, updateText: next.progress, plannedText: next.planned, isSubmitted: submit || !!old?.submitted, userId: getCurrentUserId() }) });
     } else if (type === "time") {
       const date = c.date == null || c.date === "" ? today : c.date, options = wtOptions();
       if (!wcIsDate(date) || date > today || date < f.from) { skip("Time", `The day “${c.date}” can't be used. It has to be in the last ${WC_TIME_DAYS} days`); continue; }
@@ -604,7 +607,7 @@ async function wcOpen(start = null) {
         <label>Anything else to tell Copilot<input data-wc-in="extra" maxlength="400" placeholder="For example: start with the oven project" /></label>
         <div class="wc-saved"><label>Saved choices<select data-wc-in="preset"></select></label><button type="button" class="secondary-btn" data-wc="preset-save">Save these choices</button><button type="button" class="secondary-btn" data-wc="preset-delete" hidden>Delete</button></div>
         <label>What will be copied. Read it before you share it.<textarea data-wc-in="pack" rows="13" spellcheck="false"></textarea></label>
-        <p class="wb-sub">${manager ? "Costs and team workload are only included if they're ticked." : "Only your own work, hours and projects are included, not other people's."} Pay and hourly rates never are. People in the app are shown by their initials, but check notes for first names, suppliers and anything sensitive. You can edit the text here.</p>
+        <p class="wb-sub">${manager ? "Costs and team workload are only included if they're ticked." : "Only your own work, hours and projects are included, not other people's. The one exception: monthly project updates list what others finished on projects you lead."} Pay and hourly rates never are. People in the app are shown by their initials, but check notes for first names, suppliers and anything sensitive. You can edit the text here.</p>
         <div class="md-actions"><button type="button" class="primary-btn" data-wc="copy">Copy for Copilot</button><button type="button" class="secondary-btn" data-wc="save">Save as a text file</button><span class="wb-sub" data-wc-count></span></div>
       </div>
 
@@ -734,7 +737,7 @@ async function wcBuild() {
   const on = new Set(WC_TICKS.map(t => t[0]).filter(k => wcIn(k)?.checked)), include = [...new Set(WC_TICKS.filter(t => t[2] && on.has(t[0])).map(t => t[2]))];
   const scope = wcIn("scope").value, picks = wcPicked(), choosing = !["project", "one"].includes(kind) && scope === "pick";
   const more = (kind === "project" ? `&projectId=${wcIn("project").value}` : kind === "one" ? `&personId=${wcIn("person").value}` : scope === "all" ? "&scope=all" : choosing ? `&projectIds=${picks.join(",")}` : "")
-    + (kind === "progress" && !choosing ? `&finishedFrom=${from}` : "") + (include.length ? `&include=${include.join(",")}` : "");
+    + (kind === "progress" ? "&teamDone=true" + (choosing ? "" : `&finishedFrom=${from}`) : "") + (include.length ? `&include=${include.join(",")}` : "");
   if (choosing && !picks.length) {
     wcState.packKey = "";
     box.value = "";
@@ -783,6 +786,7 @@ function wcCount() {
 async function wcCheck() {
   const host = document.querySelector("#wcBox [data-wc-plan]");
   wcState.plan = null;
+  wcState.submit = false;   // asked for afresh each time
   let reply;
   try { reply = wcReadReply(wcIn("reply").value); }
   catch (e) { host.innerHTML = `<p class="wc-warn">${mdEsc(e.message)}</p>`; return; }
@@ -810,6 +814,7 @@ function wcShowPlan(questions = []) {
         : `<label class="wc-change"><input type="checkbox" data-wc-pick="${i}" /><div><b>${mdEsc(c.title)}</b>${c.was ? `<span class="wc-was">Now: ${mdEsc(c.was)}</span>` : ""}<span class="wc-now">${mdEsc(c.now)}</span>
             ${c.note ? `<span class="wc-warn">${mdEsc(c.note)}</span>` : ""}${c.failed ? `<span class="wc-warn">Didn't save: ${mdEsc(c.failed)}</span>` : ""}</div></label>`).join("")}</div>`
       : `<p class="md-muted">No changes suggested.</p>`)
+    + (plan.some(c => c.update) ? `<label class="wc-submit"><input type="checkbox" data-wc-submit ${wcState.submit ? "checked" : ""} /><span><b>Submit the ticked project updates</b>The monthly report only picks up submitted updates. Leave this off to save them as drafts and check them on the Projects page first.</span></label>` : "")
     + (plan.some(c => !c.skip) ? `<div class="md-actions"><button type="button" class="primary-btn" data-wc="apply">Apply ticked changes</button></div>` : "");
   host.onchange = wcTotals;
   wcTotals();
@@ -828,10 +833,11 @@ function wcTotals() {
 async function wcApply(button) {
   const picked = [...document.querySelectorAll("#wcBox [data-wc-pick]:checked")].map(x => wcState.plan[Number(x.dataset.wcPick)]);
   if (!picked.length) { showToast("Tick the changes you want first.", "info"); return; }
+  const submit = wcState.submit = !!document.querySelector("#wcBox [data-wc-submit]")?.checked;
   button.disabled = true;
   let done = 0;
   for (const c of picked) {
-    try { await c.run(); done++; c.done = true; if (c.time) { const t = wcState.times[c.time.date]; t.had += c.time.hours; t.all -= c.time.hours; } } catch (e) { c.failed = e.message; }
+    try { await c.run(submit); done++; c.done = true; if (c.time) { const t = wcState.times[c.time.date]; t.had += c.time.hours; t.all -= c.time.hours; } } catch (e) { c.failed = e.message; }
   }
   mdRefresh();
   const failed = picked.length - done;
