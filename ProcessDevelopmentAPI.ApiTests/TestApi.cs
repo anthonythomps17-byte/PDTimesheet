@@ -43,7 +43,7 @@ public class TestApi : WebApplicationFactory<Program>
         Db(db =>
         {
             // Some tables are mapped twice, so the script repeats them
-            foreach (var sql in db.Database.GenerateCreateScript().Split(";\n\n"))
+            foreach (var sql in db.Database.GenerateCreateScript().ReplaceLineEndings("\n").Split(";\n\n"))
                 try { db.Database.ExecuteSqlRaw(sql.Replace("{", "{{").Replace("}", "}}")); }
                 catch (SqliteException e) when (e.Message.Contains("already exists")) { }
             db.Database.ExecuteSqlRaw("DROP TABLE IF EXISTS Departments");
