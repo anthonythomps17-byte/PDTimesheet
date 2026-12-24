@@ -254,4 +254,34 @@ public class ReportsAndAccountsTests : ReviewFixes
         var dates = api.Db(db => db.CostReports.OrderBy(c => c.RequisitionNumber).Select(c => c.RequisitionDate).ToList());
         Assert.Equal([new DateTime(2026, 6, 5), new DateTime(2026, 6, 7), DateTime.Today], dates);
     }
+
+    [Fact]
+    public async Task Holiday_groups_are_added_changed_removed_and_brought_back()
+    {
+        const string address = "/api/admin/holiday-groups/save";
+        object Group(int id, string name, int max, bool active = true) => new { departmentHolidayCapId = id, holidayGroupName = name, maxPeopleOff = max, isActive = active };
+        Task<(int Status, JsonElement Body)> SaveGroups(params object[] groups) => api.Post(Admin, address, new { groups });
+        List<(int Id, string Name, int Max, bool Active)> Saved() => api.Db(db => db.DepartmentHolidayCaps.OrderBy(c => c.DepartmentHolidayCapId).ToList())
+            .Select(c => (c.DepartmentHolidayCapId, c.HolidayGroupName, c.MaxPeopleOff, c.IsActive)).ToList();
+
+        Assert.Equal(403, (await api.Post(Worker, address, new { groups = new[] { Group(0, "Night", 1) } })).Status);
+        Assert.Equal(200, (await SaveGroups(Group(0, " Night ", 2), Group(0, "Days", 1), Group(0, "Never saved", 1, active: false))).Status);
+        var (night, days) = (Saved()[0].Id, Saved()[1].Id);
+        Assert.Equal([(night, "Night", 2, true), (days, "Days", 1, true)], Saved());
+
+        // Members stay in their group when it is renamed, or removed and brought back
+        Assert.Equal(200, (await api.Post(Admin, "/api/admin/user-holiday-groups/save", new { assignments = new[] { new { userId = Worker, holidayGroupId = night } } })).Status);
+        Assert.Equal(200, (await SaveGroups(Group(night, "Nights", 0), Group(days, "Days", 1, active: false))).Status);
+        Assert.Equal([(night, "Nights", 0, true), (days, "Days", 1, false)], Saved());
+        Assert.Equal(200, (await SaveGroups(Group(night, "Nights", 0), Group(0, "days", 3))).Status);
+        Assert.Equal([(night, "Nights", 0, true), (days, "days", 3, true)], Saved());
+        Assert.Equal(night, api.Db(db => db.HolidayGroupUsers.Single(g => g.UserId == Worker).DepartmentHolidayCapId));
+
+        // Refused, and nothing in the same save is kept
+        var before = Saved();
+        foreach (var bad in new[] { Group(days, "NIGHTS", 1), Group(0, "Nights", 1), Group(days, "", 1), Group(days, "Days", -1), Group(999, "Gone", 1), Group(0, new string('x', 101), 1) })
+            Assert.Equal(400, (await SaveGroups(Group(night, "Nights", 5), bad)).Status);
+        Assert.Equal(400, (await SaveGroups()).Status);
+        Assert.Equal(before, Saved());
+    }
 }

@@ -2681,6 +2681,46 @@ app.MapPost("/api/costs/reports/delete", async (DeleteCostReportRequest request,
 // MISSING ENDPOINTS
 // ============================================================
 
+// Names, limits and active or not. Who is in each group is saved by /user-holiday-groups/save below.
+app.MapPost("/api/admin/holiday-groups/save", async (SaveHolidayGroupsRequest request, AppDbContext db) =>
+{
+    IResult Bad(string message) => Results.BadRequest(new { success = false, message });
+    var caps = await db.DepartmentHolidayCaps.ToListAsync();
+    var changes = new List<(DepartmentHolidayCap? Cap, string Name, HolidayGroupSaveRequest Item)>();
+
+    foreach (var item in request.Groups ?? [])
+    {
+        var name = (item.HolidayGroupName ?? "").Trim();
+        var isNew = (item.DepartmentHolidayCapId ?? 0) <= 0;
+        if (isNew && !item.IsActive) continue;   // added on the page, then removed before saving
+        if (name == "") return Bad("Every holiday group needs a name.");
+        if (name.Length > 100) return Bad("A holiday group's name can be 100 characters at most.");
+        if (item.MaxPeopleOff < 0) return Bad($"The limit for '{name}' can't be below 0.");
+
+        var sameName = caps.FirstOrDefault(c => string.Equals(c.HolidayGroupName, name, StringComparison.OrdinalIgnoreCase));
+        // A new group with a removed one's name brings the removed one back: names are unique in the database
+        var cap = isNew ? sameName : caps.FirstOrDefault(c => c.DepartmentHolidayCapId == item.DepartmentHolidayCapId);
+        if (!isNew && cap == null) return Bad($"'{name}' no longer exists. Refresh the page and try again.");
+        if (sameName != null && (isNew ? sameName.IsActive : sameName != cap)
+            || changes.Any(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase)))
+            return Bad($"There is already a holiday group called '{name}'.");
+        changes.Add((cap, name, item));
+    }
+    if (changes.Count == 0) return Bad("No holiday groups provided.");
+
+    foreach (var (existing, name, item) in changes)
+    {
+        var cap = existing;
+        if (cap == null) db.DepartmentHolidayCaps.Add(cap = new DepartmentHolidayCap { CreatedAt = DateTime.UtcNow });
+        else cap.UpdatedAt = DateTime.UtcNow;
+        cap.HolidayGroupName = name;
+        cap.MaxPeopleOff = item.MaxPeopleOff;
+        cap.IsActive = item.IsActive;
+    }
+    await db.SaveChangesAsync();
+    return Results.Ok(new { success = true, message = "Holiday groups saved." });
+});
+
 app.MapPost("/api/admin/user-holiday-groups/save", async (SaveUserHolidayGroupAssignmentsRequest request, AppDbContext db) =>
 {
     if (request.Assignments == null || !request.Assignments.Any())

@@ -1564,7 +1564,7 @@ function adminNormaliseGroup(group) {
     holidayGroupId: adminGroupId(group),
     holidayGroupName: adminGroupName(group),
     groupName: adminGroupName(group),
-    maxPeopleOff: Number(adminPick(group, "maxPeopleOff", "MaxPeopleOff") || 1),
+    maxPeopleOff: Number(adminPick(group, "maxPeopleOff", "MaxPeopleOff")),
     isActive: adminBool(adminPick(group, "isActive", "IsActive")),
     members: adminAsArray(group.members || group.Members, "members", "Members"),
     userIds: adminAsArray(group.userIds || group.UserIds, "userIds", "UserIds").map(Number)
@@ -1664,7 +1664,7 @@ function adminRenderGroups() {
   host.innerHTML = adminState.groups.map(group => {
     const id = adminGroupId(group);
     const name = adminGroupName(group);
-    const max = Number(adminPick(group, "maxPeopleOff", "MaxPeopleOff") || 1);
+    const max = Number(adminPick(group, "maxPeopleOff", "MaxPeopleOff"));
     const active = adminBool(adminPick(group, "isActive", "IsActive"));
 
     return `
@@ -2057,8 +2057,8 @@ async function adminSaveAllocations() {
 function adminBindEvents() {
   document.getElementById("nuCreateBtn")?.addEventListener("click", () => adminCreateUser());
   document.getElementById("addHolidayGroupBtn")?.addEventListener("click", adminAddGroupRow);
-  document.getElementById("saveHolidayGroupsBtn")?.addEventListener("click", () => adminSaveGroups().catch(e => showToast(e.message, "error")), { once: true });
-  document.getElementById("saveHolidayAssignmentsBtn")?.addEventListener("click", () => adminSaveAssignments().catch(e => showToast(e.message, "error")), { once: true });
+  document.getElementById("saveHolidayGroupsBtn")?.addEventListener("click", () => adminSaveGroups().catch(e => showToast(e.message, "error")));
+  document.getElementById("saveHolidayAssignmentsBtn")?.addEventListener("click", () => adminSaveAssignments().catch(e => showToast(e.message, "error")));
   document.getElementById("refreshAdminBtn")?.addEventListener("click", () => adminModule.load(true));
 
   document.getElementById("holidayGroupsEditor")?.addEventListener("click", event => {
